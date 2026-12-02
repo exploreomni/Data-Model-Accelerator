@@ -24,4 +24,4 @@ The Windows path is a preview for scoped local work. Optional validation engines
 
 ## Maintainer verification
 
-From the DMA checkout, run `py -3 -I -S -B -m unittest discover -s tests -p "test_windows*.py" -v` on a Windows 11 x64 machine with a fixed local NTFS temporary directory. Check the native test results and skips separately from the routing simulations. Both accelerators carry their own copy of the same first-party Windows file helper so either can run on its own.
+Run the portable routing tests from the DMA checkout with `python -I -S -B -m unittest discover -s tests -p "test_windows*.py" -v`. On Windows 11 x64 with a fixed local NTFS temporary directory, also run `py -3 -I -S -B tests/native_windows_guided_smoke.py -v`. The native test exercises Windows locks, private state and recovery in the real filesystem. Both accelerators carry their own copy of the same first-party Windows file helper so either can run on its own.

@@ -2,7 +2,6 @@
 from contextlib import contextmanager, redirect_stdout
 import io
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -182,24 +181,3 @@ class WindowsGuidedTests(unittest.TestCase):
             self.assertEqual((output / path).read_bytes(), item['content'])
         with self.assertRaises(ValueError):
             handoff.write_handoff(result, output)
-
-
-@unittest.skipUnless(os.name == 'nt', 'Requires a native Windows 11 x64 local NTFS workspace')
-class NativeWindowsGuidedSmoke(unittest.TestCase):
-    def test_private_run_recovery_and_writer_contention(self):
-        with tempfile.TemporaryDirectory() as temp:
-            workspace = Path(temp)
-            self.assertEqual(workflow_files.workspace_check(workspace)['platform']['status'], 'preview')
-            source, run = workspace / 'source', workspace / 'run'
-            source.mkdir()
-            (source / 'fact.sql').write_bytes(b'select 1\r\n')
-            state = guided.start_engagement(source, run)
-            self.assertEqual(guided.status_engagement(run)['state_sha256'], state['state_sha256'])
-            with guided._lock(run):
-                with self.assertRaisesRegex(ValueError, 'Another workflow writer'):
-                    guided.resume_engagement(run)
-            (run / 'state.json').unlink()
-            resumed = guided.resume_engagement(run)
-            self.assertEqual(resumed['revision'], state['revision'] + 1)
-            self.assertEqual(resumed['source_fingerprint'], state['source_fingerprint'])
-            self.assertFalse(resumed['readiness']['execution_authorized'])
