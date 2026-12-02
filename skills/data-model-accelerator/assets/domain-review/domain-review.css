@@ -64,4 +64,4 @@ button.iso{padding:6px 12px;border:1px solid var(--acc);border-radius:6px;backgr
 .pinfo{cursor:pointer}.pinfo circle{fill:#fff;stroke:#b9b2bf;stroke-width:1.2}.pinfo text{font:italic 700 11px Georgia,serif;fill:#6b7584;pointer-events:none}
 .pinfo:hover circle,.pinfo:focus circle{fill:#e8306e;stroke:#e8306e}.pinfo:hover text,.pinfo:focus text{fill:#fff}
 svg.hl .pn:not(.on){opacity:.22}svg.hl .pe:not(.on){opacity:.1}svg.hl .pe.on .edge{stroke:#e8306e;stroke-width:2;marker-end:url(#ahp)}
-.nd:focus{outline:none}.nd:focus-visible .bg{stroke-width:3}
+.nd:focus{outline:none}.nd:focus-visible .bg,.pn [data-act="lineage"]:focus-visible .bg{stroke-width:3}

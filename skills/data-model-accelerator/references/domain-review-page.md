@@ -165,13 +165,16 @@ safe integers or null. Unknown counts are not zero coverage.
 
 Each area's `pipeline` is the end-to-end lineage of its gold tables: every model they are built
 from, through all layers, including gold tables built on other gold tables (for example a reused
-fact under a report table) and the staging and integration models behind those. When `pipeline`
-is omitted it is derived that way. The area of tables shared from other domains (`shared: true`)
-shows the pipeline that builds them as well; a page written before this rule, with an empty
-shared pipeline, is given the derived one. Every model on the page must appear in at least one
-area's pipeline: `write_package` refuses a draft with a model outside every pipeline
-(`pipeline_gaps`), so the page always shows the full lineage of the models the in-scope
-dashboards need. A practical layout is one area per in-scope dashboard (or group of dashboards
+fact under a report table) and the staging and integration models behind those. The renderer derives
+omitted pipelines and upgrades empty shared pipelines in older pages. For supplied pipelines it
+preserves the listed models and adds any missing recorded dependencies, even when another area
+already shows them. Automatically derived areas group models with no recorded path to a gold table
+under **Models awaiting gold-table placement**. This also supports a staging-only design draft.
+When subject areas are authored, rendering and packaging require every model to appear in an
+area's pipeline. Coverage describes the models and dependencies recorded in the review.
+Verifying an older package still checks its manifest and page structure. Promotion checks the
+actual embedded pipelines. Rebuild an incomplete older draft and review its new manifest.
+A practical layout is one area per in-scope dashboard (or group of dashboards
 that read the same tables), named after it, plus an area for tables shared from other domains.
 
 Topic `base` identifies an occurrence, while `base_view` and `base_model_ids` identify the

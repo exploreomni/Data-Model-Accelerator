@@ -125,10 +125,9 @@ def placeholder_label(text):
     return head[:80] or 'TODO'
 
 
-def _upstream(models, start):
-    """Every model ``start`` is built from, end to end: through all layers, including gold tables built on other gold
-    tables (for example a reused fact under a report table) and everything that builds those."""
-    seen, stack = set(), list(models[start]['dep'])
+def _pipeline_models(models, roots):
+    """Follow recorded dependencies from the area's models, including across gold boundaries."""
+    seen, stack = set(), list(roots)
     while stack:
         current = stack.pop()
         if current in seen or current not in models:
@@ -143,6 +142,12 @@ def pipeline_gaps(page):
     the models the in-scope dashboards need, so every model must appear in at least one area's pipeline."""
     shown = {m for a in page.get('areas') or [] for m in a.get('pipeline') or []}
     return sorted(m['id'] for m in page.get('models') or [] if m['id'] not in shown)
+
+
+def _require_pipeline_coverage(page):
+    gaps = pipeline_gaps(page)
+    require(not gaps, 'Every model must appear in a subject area pipeline (end-to-end lineage): '
+            + ', '.join(gaps[:10]) + (f' (and {len(gaps) - 10} more)' if len(gaps) > 10 else ''))
 
 
 def _model(row):
@@ -201,7 +206,7 @@ def _reading_order(data):
               'text': f'start with the {opened} open decision{"s" if opened != 1 else ""}, then the assumed ones'}]
     if areas:
         order.append({'view': 'model', 'label': 'Data model', 'text': 'pipeline and relationships per subject area, starting with '
-                      + ' and '.join(areas) + '; click any table for grain, keys, columns, lineage and code'})
+                      + ' and '.join(areas) + '. Select a pipeline table to trace it or use its info button for details.'})
     if data['legacy']:
         order.append({'view': 'legacy', 'label': 'Legacy coverage', 'text': 'every legacy model behind the dashboards and what replaces it'})
     order.append({'view': 'code', 'label': 'Code & files', 'text': 'files to apply, source tables to add and placeholders to replace'})
@@ -267,21 +272,30 @@ def normalise(data):
     for area in areas:
         _text(area.get('id'), 'Area id', empty=False); _text(area.get('name'), 'Area name', empty=False)
         area['shared'] = bool(area.get('shared'))
-        gold = _list(area.get('gold') or [], 'Area gold')
+        area['gold'] = gold = _list(area.get('gold') or [], 'Area gold')
         require(all(g in by_id and by_id[g]['layer'] == 'gold' for g in gold), 'Area gold tables must be gold models: ' + area['id'])
         # Every area, including the one for tables shared from other domains, shows the end-to-end pipeline that
         # builds its gold tables. Pages written before this rule stored an empty pipeline for the shared area.
-        if 'pipeline' not in area or (area['shared'] and not area['pipeline']):
-            area['pipeline'] = sorted(set(gold).union(*[_upstream(by_id, g) for g in gold]))
-        require(all(p in by_id for p in area['pipeline']), 'Area pipeline references an absent model: ' + area['id'])
-        require(set(gold) <= set(area['pipeline']), 'Area pipeline must include its gold tables: ' + area['id'])
+        supplied = _list(area.get('pipeline', []), 'Area pipeline')
+        require(all(isinstance(p, str) and p in by_id for p in supplied),
+                'Area pipeline references an absent model: ' + area['id'])
+        if 'pipeline' not in area or (area['shared'] and not supplied):
+            area['pipeline'] = sorted(_pipeline_models(by_id, gold))
+        else:
+            require(set(gold) <= set(supplied), 'Area pipeline must include its gold tables: ' + area['id'])
+            # Older nonempty lists may stop at a gold-to-gold dependency. Keep their authored
+            # order and additional models, then add the recorded ancestors needed in this area.
+            area['pipeline'] = list(dict.fromkeys(supplied)) + sorted(_pipeline_models(by_id, supplied) - set(supplied))
         if 'erd' not in area:
             own = set(gold)
             area['erd'] = sorted(own | {x for r in rels if r['from'] in own or r['to'] in own for x in (r['from'], r['to'])})
         require(all(x in by_id for x in area['erd']), 'Area relationship view references an absent model: ' + area['id'])
-        for member in area['pipeline']:
-            if by_id[member]['area'] is None:
-                by_id[member]['area'] = area['id']
+    # A shared gold table remains at home in its declared area when another area's pipeline consumes it.
+    for membership in ('gold', 'pipeline'):
+        for area in sorted(areas, key=lambda a: a['shared']):
+            for member in area.get(membership) or []:
+                if by_id[member]['area'] is None:
+                    by_id[member]['area'] = area['id']
     area_ids = {a['id'] for a in areas}
     for model in models:
         require(model['area'] is None or model['area'] in area_ids, 'Model area is not declared: ' + model['id'])
@@ -419,6 +433,7 @@ def _encode(value):
 def render(data):
     """Return START_HERE.html for page data. The page is validated before it is returned."""
     page = normalise(data)
+    _require_pipeline_coverage(page)
     template = (ASSETS / 'domain-review.html').read_text(encoding='utf-8')
     for token in TEMPLATE_TOKENS:
         require(template.count(token) == 1, 'Domain review template is missing ' + token)
@@ -531,9 +546,6 @@ def _docs_from_directory(root):
 def write_package(data, output, *, docs=None, scan=True):
     """Write a new review version folder. Refuses to overwrite; writes atomically via a sibling temp folder."""
     page = normalise(data)
-    gaps = pipeline_gaps(page)
-    require(not gaps, 'Every model must appear in a subject area pipeline (end-to-end lineage): '
-            + ', '.join(gaps[:10]) + (f' (and {len(gaps) - 10} more)' if len(gaps) > 10 else ''))
     output = Path(output)
     require(output.parent.is_dir(), 'Output parent must exist')
     require(not output.exists(), 'Output exists; choose a new version folder')
@@ -658,7 +670,15 @@ def promote(draft, review, output):
     verify_package(draft)
     summary = check_review_record(review, manifest_sha256(draft))
     from modeling_lints import lint_page, require_gate
-    require_gate(lint_page(page_data((draft / 'START_HERE.html').read_text(encoding='utf-8'))))
+    embedded = page_data((draft / 'START_HERE.html').read_text(encoding='utf-8'))
+    _require_pipeline_coverage(embedded)
+    models = {m['id']: m for m in embedded['models']}
+    for area in embedded['areas']:
+        shown = set(area.get('pipeline', []))
+        expected = _pipeline_models(models, shown | set(area.get('gold', [])))
+        require(shown == expected, f"Stored pipeline for {area['id']} omits recorded lineage. "
+                'Rebuild the draft and review its new manifest before promotion.')
+    require_gate(lint_page(embedded))
     require(output.parent.is_dir(), 'Domain folder must exist')
     require(VERSION_NAME.fullmatch(output.name) is not None, 'Output must be a version folder named v<N>')
     require(not output.exists(), 'Output exists; a version folder is never overwritten')
@@ -900,10 +920,15 @@ def _areas(review, models, domain, overlay):
         return areas
     own = sorted(m['id'] for m in models.values() if m['layer'] == 'gold' and m['domain'] == domain)
     other = sorted(m['id'] for m in models.values() if m['layer'] == 'gold' and m['domain'] != domain)
-    areas = [{'id': re.sub(r'[^A-Za-z0-9_.-]', '_', domain), 'name': human(domain).capitalize(), 'gold': own}]
+    domain_area = {'id': re.sub(r'[^A-Za-z0-9_.-]', '_', domain), 'name': human(domain).capitalize(), 'gold': own}
+    areas = [domain_area] if own else []
     if other:
         areas.append({'id': 'shared', 'name': 'Shared interfaces (other domains)', 'gold': other, 'shared': True})
-    return areas
+    pending = sorted(set(models) - _pipeline_models(models, own + other))
+    if pending:
+        area_id = 'unplaced-models' if domain_area['id'] != 'unplaced-models' else 'unplaced-models-2'
+        areas.append({'id': area_id, 'name': 'Models awaiting gold-table placement', 'gold': [], 'pipeline': pending})
+    return areas or [domain_area]
 
 
 def _dashboards(review, overlay):
@@ -956,7 +981,8 @@ def project(review, files, *, domain=None, overlay=None, known_models=(), infer_
     """
     overlay = dict(overlay or {})
     require(isinstance(review, dict), 'Review must be an object')
-    domain = _owning_domain(review, domain or (overlay.get('meta') or {}).get('domain'))
+    domain = _owning_domain(review, domain or (overlay.get('meta') or {}).get('domain')
+                            or (review.get('domain_review') or {}).get('domain'))
     review_meta = review.get('review_meta') or {}
     by_path = {f['path']: f for f in files}
     sql_by_stem = collections.defaultdict(list)

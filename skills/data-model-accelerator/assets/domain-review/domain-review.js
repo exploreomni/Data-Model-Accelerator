@@ -79,27 +79,51 @@ function lineageOf(id){return new Set([...upstream(id),...downstream(id)])}
 function pav(z){const v=[],w=[];z.forEach(x=>{v.push(x);w.push(1);while(v.length>1&&v[v.length-2]>v[v.length-1]){const b2=v.pop(),bw=w.pop(),a2=v.pop(),aw=w.pop();v.push((a2*aw+b2*bw)/(aw+bw));w.push(aw+bw)}});
  const out=[];v.forEach((x,i)=>{for(let k=0;k<w[i];k++)out.push(x)});return out}
 function layoutPipe(ids){const {NW,NH,GAP,CG,LG,PAD,TOP}=PL,R=NH+GAP,S=new Set(ids.filter(i=>M[i]));
- const deps=id=>M[id].dep.filter(d=>S.has(d)&&d!==id),step=Object.create(null);
- const st=id=>{if(step[id]!=null)return step[id];step[id]=1;let k=1;deps(id).forEach(d=>{if(M[d].layer===M[id].layer)k=Math.max(k,st(d)+1)});return step[id]=k};
- const cols=[];LAYERS.forEach(l=>{const its=[...S].filter(i=>M[i].layer===l);if(!its.length)return;const n=Math.max(...its.map(st));
-  for(let k=1;k<=n;k++)cols.push({layer:l,step:k,ids:its.filter(i=>step[i]===k).sort((x,y)=>(isShared(M[x])-isShared(M[y]))||x.localeCompare(y))})});
- const edges=[];S.forEach(t=>deps(t).forEach(s=>edges.push([s,t])));
+ const edges=[];S.forEach(t=>M[t].dep.forEach(s=>{if(S.has(s))edges.push([s,t])}));
  const nb=Object.create(null),preds=Object.create(null),succs=Object.create(null);S.forEach(i=>{nb[i]=[];preds[i]=[];succs[i]=[]});
  edges.forEach(([s,t])=>{nb[s].push(t);nb[t].push(s);preds[t].push(s);succs[s].push(t)});
+ const cols=[];
+ for(const layer of LAYERS){
+  const members=[...S].filter(id=>M[id].layer===layer);
+  const pending=new Map(members.map(id=>[id,preds[id].filter(dep=>M[dep].layer===layer).length]));
+  const step=new Map(members.map(id=>[id,1])),ready=members.filter(id=>!pending.get(id));
+  for(let i=0;i<ready.length;i++){
+   const id=ready[i];
+   for(const next of succs[id]){
+    if(M[next].layer!==layer)continue;
+    step.set(next,Math.max(step.get(next),step.get(id)+1));
+    pending.set(next,pending.get(next)-1);
+    if(!pending.get(next))ready.push(next);
+   }
+  }
+  const groups=new Map();
+  for(const id of members){
+   // Cycles and models depending on them have no finite same-layer dependency step.
+   const rank=pending.get(id)?Infinity:step.get(id);
+   if(!groups.has(rank))groups.set(rank,[]);
+   groups.get(rank).push(id);
+  }
+  for(const [rank,items] of [...groups].sort(([a],[b])=>a-b)){
+   items.sort((x,y)=>(isShared(M[x])-isShared(M[y]))||x.localeCompare(y));
+   cols.push({layer,step:Number.isFinite(rank)?rank:'unresolved',ids:items});
+  }
+ }
  const ci=Object.create(null);cols.forEach((c,k)=>c.ids.forEach(i=>ci[i]=k));
  const Y=Object.create(null);cols.forEach(c=>c.ids.forEach((i,r)=>Y[i]=TOP+r*R));
- const crossings=()=>{let n=0;for(let i=0;i<edges.length;i++)for(let j=i+1;j<edges.length;j++){const [a1,b1]=edges[i],[a2,b2]=edges[j];
+ // Scoring every pair on every sweep stalls large diagrams. They still receive two alignment sweeps.
+ const scoreCrossings=edges.length<=512;
+ const crossings=()=>{if(!scoreCrossings)return null;let n=0;for(let i=0;i<edges.length;i++)for(let j=i+1;j<edges.length;j++){const [a1,b1]=edges[i],[a2,b2]=edges[j];
   if(ci[a1]===ci[a2]&&ci[b1]===ci[b2]&&a1!==a2&&b1!==b2&&(Y[a1]-Y[a2])*(Y[b1]-Y[b2])<0)n++}return n};
  const snap=()=>({o:cols.map(c=>c.ids.slice()),y:Object.assign(Object.create(null),Y)});
  let best=snap(),bestX=crossings();
  const big=cols.reduce((m,c)=>c.ids.length>m.ids.length?c:m,cols[0]||{ids:[]});
- for(let it=0;it<12&&cols.length>1;it++){const seq=it%2?cols.slice().reverse():cols;
+ for(let it=0;it<(scoreCrossings?12:2)&&cols.length>1;it++){const seq=it%2?cols.slice().reverse():cols;
   seq.forEach(c=>{if(it===0&&c===big)return;
    const des=Object.create(null);c.ids.forEach(i=>{const n=nb[i];des[i]=n.length?n.reduce((s2,x)=>s2+Y[x],0)/n.length:Y[i]});
    c.ids.sort((x,y)=>des[x]-des[y]||Y[x]-Y[y]);
    const fit=pav(c.ids.map((i,r)=>des[i]-r*R));c.ids.forEach((i,r)=>Y[i]=fit[r]+r*R)});
   const lo=Math.min(...Object.values(Y));Object.keys(Y).forEach(i=>Y[i]=Y[i]-lo+TOP);
-  const x=crossings();if(x<bestX||(x===bestX&&it>0)){best=snap();bestX=x}}
+  const x=crossings();if(!scoreCrossings||x<bestX||(x===bestX&&it>0)){best=snap();bestX=x}}
  cols.forEach((c,k)=>c.ids=best.o[k]);Object.assign(Y,best.y);Object.keys(Y).forEach(i=>Y[i]=Math.round(Y[i]));
  const X=Object.create(null),bands=[];let x=PAD;
  LAYERS.forEach(l=>{const lc=cols.filter(c=>c.layer===l);if(!lc.length)return;
@@ -108,7 +132,7 @@ function layoutPipe(ids){const {NW,NH,GAP,CG,LG,PAD,TOP}=PL,R=NH+GAP,S=new Set(i
  const W=Math.max(x-LG+PAD,NW+4*PAD),H=Math.max(TOP+R,...Object.values(Y).map(y=>y+NH+PAD+6));
  return {ids:[...S],cols,bands,edges,X,Y,W,H,preds,succs,crossings:bestX}}
 function pnode(id,x,y,sel){const {NW,NH}=PL,m=M[id],k=kind(m),c=COL[k]||COL.reuse,sub=subl(m)+(m.src.length?' · '+m.src.length+' source table'+(m.src.length>1?'s':''):''),ix=x+NW-17,iy=y+NH/2;
- return `<g class="nd k-${k} pn${sel?' focus':''}" data-id="${e(id)}" ${act('lineage',id)} role="button" tabindex="0" aria-label="${e('Filter to the lineage of '+id)}"><rect class="bg" x="${x}" y="${y}" width="${NW}" height="${NH}" rx="5" style="stroke:${c}"/><rect x="${x}" y="${y}" width="5" height="${NH}" rx="2" style="fill:${c}"/><text class="t1" x="${x+14}" y="${y+16}">${e(tr(id,44))}</text><text class="t2" x="${x+14}" y="${y+29}">${e(tr(sub,54))}</text><title>${e(`${id} · ${subl(m)}${m.src.length?'\nSources: '+m.src.join(', '):''}`)}</title><g class="pinfo" ${act('model',id)} role="button" tabindex="0" aria-label="${e('Details of '+id)}"><circle cx="${ix}" cy="${iy}" r="8"/><text x="${ix}" y="${iy+4}" text-anchor="middle">i</text><title>Details</title></g></g>`}
+ return `<g class="nd k-${k} pn${sel?' focus':''}" data-id="${e(id)}" role="group"><g ${act('lineage',id)} role="button" tabindex="0" aria-label="${e('Filter to the lineage of '+id)}"><rect class="bg" x="${x}" y="${y}" width="${NW}" height="${NH}" rx="5" style="stroke:${c}"/><rect x="${x}" y="${y}" width="5" height="${NH}" rx="2" style="fill:${c}"/><text class="t1" x="${x+14}" y="${y+16}">${e(tr(id,44))}</text><text class="t2" x="${x+14}" y="${y+29}">${e(tr(sub,54))}</text><title>${e(`${id} · ${subl(m)}${m.src.length?'\nSources: '+m.src.join(', '):''}`)}</title></g><g class="pinfo" ${act('model',id)} role="button" tabindex="0" aria-label="${e('Details of '+id)}"><circle cx="${ix}" cy="${iy}" r="8"/><text x="${ix}" y="${iy+4}" text-anchor="middle">i</text><title>Details</title></g></g>`}
 let PIPE=null,PZ=1,LIN=null,HIST=[],PEND=null,DRAG=null;const Z={full:1,foc:1,lin:1};
 const zkey=()=>LIN?'lin':FOC?'foc':'full';
 function pipeline(a){const {NW,NH}=PL,ids=LIN?[...lineageOf(LIN)]:a.pipeline,L=layoutPipe(ids);PIPE=L;
@@ -116,14 +140,14 @@ function pipeline(a){const {NW,NH}=PL,ids=LIN?[...lineageOf(LIN)]:a.pipeline,L=l
  L.bands.forEach(b=>{s+=`<rect class="band b-${b.layer}" id="band-${b.layer}" x="${b.x}" y="4" width="${b.w}" height="${L.H-8}" rx="10"/><text class="bh" x="${b.x+PL.PAD}" y="24">${LNAME[b.layer].toUpperCase()} (${LROLE[b.layer]}) · ${b.n} table${b.n===1?'':'s'}</text>`;
   b.cols.forEach(c=>s+=`<text class="lh" x="${c.x}" y="46">${c.layer.toUpperCase()} · step ${c.step} · ${c.ids.length} model${c.ids.length===1?'':'s'}</text>`)});
  L.edges.forEach(([f,t])=>{const x1=L.X[f]+NW,y1=L.Y[f]+NH/2,x2=L.X[t]-2,y2=L.Y[t]+NH/2,bend=x2>x1?(x2-x1)/2:90;
-  const d=x2>x1?`M${x1} ${y1} C${x1+bend} ${y1} ${x2-bend} ${y2} ${x2} ${y2}`:`M${x1} ${y1} C${x1+bend} ${y1} ${x2-bend} ${y2} ${x2} ${y2}`;
+  const d=`M${x1} ${y1} C${x1+bend} ${y1} ${x2-bend} ${y2} ${x2} ${y2}`;
   s+=`<g class="pe" data-s="${e(f)}" data-t="${e(t)}"><path d="${d}" class="relhit"><title>${e(f+' → '+t)}</title></path><path d="${d}" class="edge arr"/></g>`});
  L.ids.forEach(id=>s+=pnode(id,L.X[id],L.Y[id],LIN?id===LIN:id===FOC));
  const nu=LIN?upstream(LIN).size-1:0,nd=LIN?downstream(LIN).size-1:0;
  const bar=LIN?`<div class="lbar" id="lbar"><span>Lineage of <code>${e(LIN)}</code> · ${nu} upstream · ${nd} downstream</span><span class="lbtn">${HIST.length?`<button type="button" ${act('linback','')}>← Back</button>`:''}<button type="button" ${act('linclose','')}>× Close lineage view</button></span></div>`:'';
  return `<p class="note">Scroll, or drag the background, to move around. Pinch, or hold Ctrl/⌘ and scroll, to zoom. Hover a table to trace its lineage, click it to show only its lineage, and use ⓘ for its details. Arrows point from a table to the table built on it.</p>
  <div class="ptools bo"><div class="pjump" id="pjump">Jump to: ${L.bands.map(b=>`<button type="button" ${act('jump',b.layer)}>${LNAME[b.layer]} <span>${b.n}</span></button>`).join(' / ')}</div><div class="pzoom"><button type="button" ${act('zoom','out')} aria-label="Zoom out" title="Zoom out">−</button><span id="pzl">${Math.round(Z[zkey()]*100)}%</span><button type="button" ${act('zoom','in')} aria-label="Zoom in" title="Zoom in">+</button><button type="button" ${act('zoom','fit')}>Fit</button><button type="button" ${act('zoom','100')}>100%</button></div></div>
- <div class="pframe bo" id="pframe">${bar}<svg id="psvg" viewBox="0 0 ${L.W} ${L.H}" width="${L.W}" height="${L.H}" role="img" aria-label="Pipeline">${s}</svg></div>`}
+ <div class="pframe bo" id="pframe">${bar}<svg id="psvg" viewBox="0 0 ${L.W} ${L.H}" width="${L.W}" height="${L.H}" role="group" aria-label="Pipeline">${s}</svg></div>`}
 const barH=()=>{const b=byId('lbar');return b&&b.offsetHeight||0};
 function sizeTo(z){const f=byId('pframe'),svg=byId('psvg');if(!PIPE||!svg||!svg.style)return;PZ=z;Z[zkey()]=z;svg.style.width=Math.round(PIPE.W*z)+'px';svg.style.height=Math.round(PIPE.H*z)+'px';
  const l=byId('pzl');if(l)l.textContent=Math.round(z*100)+'%';checkJump()}
@@ -159,7 +183,7 @@ function openLineage(id){if(!M[id])return;closeInsp();if(LIN)HIST.push(LIN);else
  LIN=id;Z.lin=1;syncFilter();drawArea(MA,'pipeline')}
 let BASE=null;
 function lineageBack(){if(!HIST.length)return;LIN=HIST.pop();Z.lin=1;syncFilter();drawArea(MA,'pipeline')}
-function closeLineage(){LIN=null;HIST=[];PEND=BASE;BASE=null;syncFilter();drawArea(MA,'pipeline')}
+function closeLineage(sub='pipeline'){LIN=null;HIST=[];PEND=BASE;BASE=null;syncFilter();drawArea(MA,sub)}
 function erd(a){
  const g=new Set(a.gold),ids=a.erd.filter(i=>M[i]),isDim=i=>M[i].type==='dimension';
  const rels=D.rels.filter(r=>ids.includes(r.from)&&ids.includes(r.to)&&(a.focus?(r.from===a.focus||r.to===a.focus):(g.has(r.from)||a.shared)));
@@ -274,10 +298,10 @@ function drawArea(id,sub){const base=D.areas.find(x=>x.id===id);if(!base)return;
  document.querySelectorAll('#apills button').forEach(x=>{x.classList.toggle('on',x.dataset.a===id&&!FOC&&!LIN);x.classList.toggle('home',x.dataset.a===id&&!!(FOC||LIN))});
  byId('spills').innerHTML=subs.map(([k,l])=>`<button type="button" class="${k===MS?'on':''}" ${act('sub',k)}>${l}</button>`).join('');
  const head={pipeline:'Pipeline — staging (bronze) → integration (silver) → warehouse (gold)',rel:'Gold relationships — facts and extended tables → dimensions',topics:'Semantic topics — topic → base view → joined views'}[MS];
- let note;
- if(a.focus){const up=a.pipeline.filter(x=>x!==a.focus),n=l=>up.filter(x=>M[x].layer===l).length,s=(k,w)=>k===1?w:w+'s';
+ let note='';
+ if(!LIN&&a.focus){const up=a.pipeline.filter(x=>x!==a.focus),n=l=>up.filter(x=>M[x].layer===l).length,s=(k,w)=>k===1?w:w+'s';
   note=`<div class="fnote">Filtered to <code>${e(a.focus)}</code> (${e(a.name)}). ${MS==='pipeline'?`Showing it and its ${up.length} upstream ${s(up.length,'model')}: ${n('bronze')} bronze, ${n('silver')} silver, ${n('gold')} gold.`:MS==='rel'?`Showing it and the ${a.erd.length-1} ${s(a.erd.length-1,'table')} related to it.`:`Showing the ${tps.length} ${s(tps.length,'topic')} that ${tps.length===1?'uses':'use'} it.`}${hasPipe?'':' It has no upstream models in this review; its pipeline belongs to its own domain.'} <a href="#" ${act('clear','')}>Clear filter</a></div>`}
- else note=base.shared?`<p class="note">Warehouse tables owned by other domains that the ${e(D.meta.domain_label)} tables and topics are built on or join to, with the pipeline that builds them.</p>`:(tps.length?`<p class="note">Semantic topics in this area: ${tps.map(t=>topicLink(t.topic)).join(', ')}</p>`:'');
+ else if(!LIN)note=base.shared?`<p class="note">Warehouse tables owned by other domains that the ${e(D.meta.domain_label)} tables and topics are built on or join to, with the pipeline that builds them.</p>`:(tps.length?`<p class="note">Semantic topics in this area: ${tps.map(t=>topicLink(t.topic)).join(', ')}</p>`:'');
  byId('abody').innerHTML=`<h3 class="ah">${head}</h3>${note}${MS==='pipeline'?pipeline(a):MS==='rel'?erd(a):topicLineage(a)}`;
  if(MS==='pipeline')pipeInit()}
 
@@ -388,10 +412,11 @@ function rTodos(){byId('v-todos').innerHTML=`<h1>Open items</h1><p class="meta">
 
 /* ---------- events ---------- */
 const R={overview:rOverview,model:rModel,code:rCode,decisions:rDecisions,legacy:rLegacy,dict:rDict,valid:rValid,todos:rTodos};
-const ACTIONS={show:v=>{closeInsp();show(v)},model:insp,topic:inspTopic,area:pickArea,isolate:v=>{closeInsp();show('model');setFocus(v);window.scrollTo(0,0)},clear:()=>setFocus(''),sub:v=>drawArea(MA,v),
- lineage:openLineage,linback:lineageBack,linclose:closeLineage,jump,zoom:v=>v==='fit'?fitZoom():zoomTo(v==='100'?1:v==='in'?PZ*1.2:PZ/1.2),
+const ACTIONS={show:v=>{closeInsp();show(v)},model:insp,topic:inspTopic,area:pickArea,isolate:v=>{closeInsp();show('model');setFocus(v);window.scrollTo(0,0)},clear:()=>setFocus(''),sub:v=>LIN&&v!=='pipeline'?closeLineage(v):drawArea(MA,v),
+ lineage:openLineage,linback:lineageBack,linclose:()=>closeLineage(),jump,zoom:v=>v==='fit'?fitZoom():zoomTo(v==='100'?1:v==='in'?PZ*1.2:PZ/1.2),
  file:v=>{closeInsp();show('code');openFile(v)},decision:goDec,close:closeInsp};
 document.addEventListener('click',ev=>{const t=ev.target.closest('[data-act]');if(!t)return;ev.preventDefault();ACTIONS[t.dataset.act]?.(t.dataset.v)});
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape')closeInsp();
- if((ev.key==='Enter'||ev.key===' ')&&ev.target.dataset&&ev.target.dataset.act){ev.preventDefault();ev.target.click()}});
+ if((ev.key==='Enter'||ev.key===' ')&&ev.target.dataset?.act){
+  ev.preventDefault();ACTIONS[ev.target.dataset.act]?.(ev.target.dataset.v)}});
 show(location.hash.slice(1)||'overview');

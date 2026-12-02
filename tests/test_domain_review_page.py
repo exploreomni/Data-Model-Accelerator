@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'))
 import domain_review_page as page_module
@@ -295,6 +296,7 @@ class DomainReviewPageTests(unittest.TestCase):
         self.assertIn('stg_crm__customers', own['pipeline'])
         # the shared area shows the pipeline that builds its tables too
         self.assertEqual(shared['pipeline'], ['stg_crm__customers', 'wh_customers__customers_dim'])
+        self.assertEqual(next(m['area'] for m in page['models'] if m['id'] == 'wh_customers__customers_dim'), shared['id'])
         self.assertEqual(page_module.pipeline_gaps(page), [])
 
     def test_pages_with_an_empty_shared_pipeline_get_the_end_to_end_pipeline(self):
@@ -302,13 +304,42 @@ class DomainReviewPageTests(unittest.TestCase):
         data['areas'][1]['pipeline'] = []
         self.assertEqual(page_module.normalise(data)['areas'][1]['pipeline'], ['wh_customers__customers_dim'])
 
+    def test_saved_area_recovers_ancestors_even_when_another_area_shows_them(self):
+        data = gold_filter_page()
+        reporting = data['areas'][0]
+        reporting['pipeline'] = list(reporting['gold'])
+        self.assertEqual(page_module.pipeline_gaps(data), [])
+        embedded = page_module.page_data(page_module.render(data))
+        self.assertEqual(embedded['areas'][0]['pipeline'], reporting['gold'] + ['int_orders__orders', 'stg_shop__orders'])
+
     def test_package_refuses_a_model_outside_every_pipeline(self):
         data = copy.deepcopy(self.page)
-        data['areas'][0]['pipeline'] = [m for m in data['areas'][0]['pipeline'] if m != 'stg_shop__orders']
-        self.assertEqual(page_module.pipeline_gaps(page_module.normalise(copy.deepcopy(data))), ['stg_shop__orders'])
+        data['models'].append(dict(data['models'][0], id='stg_shop__unassigned'))
+        self.assertEqual(page_module.pipeline_gaps(page_module.normalise(data)), ['stg_shop__unassigned'])
         with self.assertRaisesRegex(ValueError, 'end-to-end lineage'):
             page_module.write_package(data, self.root / 'v1')
         self.assertFalse((self.root / 'v1').exists())
+        with self.assertRaisesRegex(ValueError, 'end-to-end lineage'):
+            page_module.render(data)
+
+    def test_design_only_and_mixed_drafts_show_unplaced_models_without_inventing_dependencies(self):
+        warehouse = {'id': 'fct_orders', 'layer': 'gold', 'grain': 'one row per order'}
+        for name, gold in [('early', []), ('mixed', [warehouse])]:
+            with self.subTest(name=name):
+                source = {'domain_review': {'domain': 'orders'}, 'requested_stages': ['design'], 'models': [
+                    {'id': 'stg_orders', 'layer': 'bronze'},
+                    {'id': 'int_orders', 'layer': 'silver', 'depends_on': ['stg_orders']}, *gold]}
+                page = page_module.project(source, [])
+                draft = self.root / name
+                page_module.write_package(page, draft)
+                self.assertEqual(page_module.verify_package(draft)['status'], 'pass')
+                data = page_module.page_data((draft / 'START_HERE.html').read_text())
+                pending = next(a for a in data['areas'] if a['id'] == 'unplaced-models')
+                self.assertEqual(pending['gold'], [])
+                self.assertEqual(pending['pipeline'], ['int_orders', 'stg_orders'])
+                self.assertEqual([(m['id'], d) for m in data['models'] for d in m['dep']], [('int_orders', 'stg_orders')])
+                if gold:
+                    self.assertEqual(data['areas'][0]['pipeline'], ['fct_orders'])
 
     def test_render_is_self_contained_and_checks_its_counts(self):
         html = page_module.render(self.page)
@@ -480,6 +511,38 @@ console.log(JSON.stringify(out));
         self.assertEqual(result['cleared'], {'lin': None, 'foc': None, 'input': ''})
 
     @unittest.skipUnless(NODE, 'Node is not installed')
+    def test_long_pipeline_and_cyclic_dependencies_have_stable_layout(self):
+        result = self._run_page_script(r"""
+const ids = [];
+for (let i = 5000; i >= 0; i--) {
+  const id = 'stage' + i;
+  M[id] = {id, layer:'silver', domain:D.meta.domain, dep:i ? ['stage' + (i-1)] : []};
+  ids.push(id);
+}
+const chain = layoutPipe(ids);
+M.stage0.dep = ['stage1'];
+const cycle = layoutPipe(['stage0', 'stage1', 'stage2']);
+console.log(JSON.stringify({last:chain.cols.at(-1).ids, lastStep:chain.cols.at(-1).step,
+  unresolved:cycle.cols.map(c => c.step), edges:cycle.edges.length}));
+""")
+        self.assertEqual(result, {'last': ['stage5000'], 'lastStep': 5001, 'unresolved': ['unresolved'], 'edges': 3})
+
+    @unittest.skipUnless(NODE, 'Node is not installed')
+    def test_leaving_lineage_restores_the_filter_for_the_destination_view(self):
+        result = self._run_page_script(r"""
+show('model');
+const gold = 'wh_orders__orders_fct', silver = 'int_orders__orders';
+setFocus(gold);
+openLineage(silver);
+const body = el('abody').innerHTML;
+ACTIONS.sub('rel');
+console.log(JSON.stringify({body, sub:MS, lin:LIN, field:el('gfilter').value}));
+""")
+        self.assertNotIn('Filtered to', result['body'])
+        self.assertIn('Lineage of <code>int_orders__orders</code>', result['body'])
+        self.assertEqual((result['sub'], result['lin'], result['field']), ('rel', None, 'wh_orders__orders_fct'))
+
+    @unittest.skipUnless(NODE, 'Node is not installed')
     def test_pipeline_click_filters_lineage_with_history_and_zoom_memory(self):
         result = self._run_page_script(r"""
 show('model');
@@ -612,6 +675,24 @@ class DomainReviewPromoteTests(unittest.TestCase):
         page_module.write_package(self.page, other, docs={'DESIGN.md': b'# Earlier design\n'})
         with self.assertRaisesRegex(ValueError, 'different draft'):
             page_module.promote(self.draft, self.record(draft=other), self.domain / 'v1')
+        self.assertFalse((self.domain / 'v1').exists())
+
+    def test_legacy_draft_verifies_but_partial_embedded_lineage_requires_new_review(self):
+        html = page_module.render(self.page)
+        data = page_module.page_data(html)
+        data['areas'][0]['pipeline'].remove('int_orders__orders')
+        data['areas'][1]['pipeline'].append('int_orders__orders')
+        self.assertEqual(page_module.pipeline_gaps(data), [])
+        legacy_html = re.sub(r'(?<=id="domain-review-data">).*?(?=</script>)',
+                             lambda _: page_module._encode(data), html, flags=re.S)
+        archived = self.root / 'legacy-draft'
+        with mock.patch.object(page_module, 'render', return_value=legacy_html):
+            page_module.write_package(self.page, archived)
+        manifest = page_module.manifest_sha256(archived)
+        self.assertEqual(page_module.verify_package(archived)['status'], 'pass')
+        with self.assertRaisesRegex(ValueError, 'Stored pipeline.*omits recorded lineage'):
+            page_module.promote(archived, self.record(draft=archived), self.domain / 'v1')
+        self.assertEqual(page_module.manifest_sha256(archived), manifest)
         self.assertFalse((self.domain / 'v1').exists())
 
     def test_promote_refuses_open_findings_unfixed_blockers_and_bare_acceptances(self):
