@@ -47,6 +47,21 @@ class OmniHandoffTests(unittest.TestCase):
         self.assertEqual('pending',self.result['summary']['native_status'])
         self.assertFalse(self.result['summary']['acceptance_ready'])
 
+    def test_inventory_path_and_registered_view_reach_the_handoff_together(self):
+        path = 'warehouse.core/events.view'
+        view_id = 'warehouse_core__events'
+        self.files[path] = self.files.pop('events.view')
+        self.files['activity.topic'] = self.files['activity.topic'].replace('events', view_id)
+        self.context['bindings'][view_id] = self.context['bindings'].pop('events')
+        self.context['view_names'] = {path: view_id}
+        result = handoff.build_handoff(self.state, self.files, self.context)
+        summary = result['summary']
+        record = next(r for r in summary['inputs']['model_files'] if r['path'] == path)
+        self.assertEqual(view_id, record['native_view_id'])
+        self.assertEqual(path, summary['views'][view_id]['source_path'])
+        self.assertEqual(view_id, summary['topics'][0]['base_view'])
+        self.assertEqual(self.files[path].encode(), result['artifacts']['omni/model/' + path]['content'])
+
     def test_topic_trees_are_pinned_and_legacy_reviews_remain_verifiable(self):
         summary=copy.deepcopy(self.result['summary'])
         trees=summary['topic_trees']

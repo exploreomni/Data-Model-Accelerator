@@ -1,5 +1,8 @@
 # Looker → Snowflake → Omni: bounded syntax contract
 
+Before emitting Omni files, [inventory the destination and bind existing views](omni-delivery.md#reuse-an-existing-model). Match each reused relation to its canonical native view and compare the selected fields. Keep source Explore names and role aliases as lineage. Generate additional shared fields as minimal extensions and join-dependent measures inside the consuming Topic. A verified existing Topic can satisfy the handoff without a new view.
+
+
 Primary documentation checked **2026-09-09**. The fragments below adapt documented syntax for a synthetic billing domain. They define a subset an offline renderer may exercise; they are not outputs from native Looker or Omni validation.
 
 ## Preserve the Looker behavior being moved
@@ -134,6 +137,7 @@ Looker explores are requirements, not a topic inventory. Evaluate reuse under [t
 | `always_filter` | Required but editable filter. Consider Omni `default_filters` with `required: true` when behavior is equivalent; never silently freeze its value. |
 | `conditionally_filter` | Conditional requirement with alternative fields. Preserve the alternatives as a migration requirement; an optional default is not equivalent. Record a gap if the selected Omni route cannot reproduce it. |
 | Dashboard filter | Preserve default, editability, scope and interaction; assess independently of row security. |
+| LookML `parameter` or filter-only `filter` | When the source supplies a query input, map it to an Omni view's `filters` entry. Preserve the source ID, typed options, default, selection scope and affected queries. Verify each templated branch against source evidence. Hand off the Topic-qualified field as `filter_only_field` so artifact controls can use it. |
 | Access filter / grant | Retain the security boundary and require persona-based native verification. |
 
 Behavior checked 2026-10-28 against [Looker required filters](https://docs.cloud.google.com/looker/docs/creating-required-filters-with-lookml) and [Omni default filters](https://docs.omni.co/modeling/topics/parameters/default-filters). This mapping is guidance; native parity remains separate.

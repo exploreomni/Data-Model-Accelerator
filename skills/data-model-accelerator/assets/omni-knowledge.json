@@ -398,7 +398,11 @@
           "documented": true,
           "evidence_ids": [
             "checker",
-            "generator"
+            "destination_capture",
+            "generator",
+            "native_identity",
+            "reuse_impact",
+            "view_reuse"
           ],
           "implemented": [
             "snowflake",
@@ -417,7 +421,9 @@
         "inspect": {
           "documented": true,
           "evidence_ids": [
-            "inventory"
+            "destination_capture",
+            "inventory",
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -457,7 +463,8 @@
         "preserve": {
           "documented": true,
           "evidence_ids": [
-            "inventory"
+            "inventory",
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -599,8 +606,10 @@
         "inspect": {
           "documented": true,
           "evidence_ids": [
+            "destination_capture",
+            "inventory",
             "lifecycle",
-            "inventory"
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -687,7 +696,11 @@
           "documented": true,
           "evidence_ids": [
             "checker",
-            "generator"
+            "destination_capture",
+            "generator",
+            "native_identity",
+            "reuse_impact",
+            "view_reuse"
           ],
           "implemented": [
             "snowflake",
@@ -706,7 +719,9 @@
         "inspect": {
           "documented": true,
           "evidence_ids": [
-            "inventory"
+            "destination_capture",
+            "inventory",
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -746,7 +761,8 @@
         "preserve": {
           "documented": true,
           "evidence_ids": [
-            "inventory"
+            "inventory",
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -815,8 +831,12 @@
           "documented": true,
           "evidence_ids": [
             "checker",
+            "destination_capture",
             "generator",
-            "queries"
+            "native_identity",
+            "queries",
+            "reuse_impact",
+            "view_reuse"
           ],
           "implemented": [
             "snowflake",
@@ -835,7 +855,9 @@
         "inspect": {
           "documented": true,
           "evidence_ids": [
-            "inventory"
+            "destination_capture",
+            "inventory",
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -875,7 +897,8 @@
         "preserve": {
           "documented": true,
           "evidence_ids": [
-            "inventory"
+            "inventory",
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -947,7 +970,11 @@
           "documented": true,
           "evidence_ids": [
             "checker",
-            "generator"
+            "destination_capture",
+            "generator",
+            "native_identity",
+            "reuse_impact",
+            "view_reuse"
           ],
           "implemented": [
             "snowflake",
@@ -966,7 +993,9 @@
         "inspect": {
           "documented": true,
           "evidence_ids": [
-            "inventory"
+            "destination_capture",
+            "inventory",
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -1006,7 +1035,8 @@
         "preserve": {
           "documented": true,
           "evidence_ids": [
-            "inventory"
+            "inventory",
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -1144,7 +1174,11 @@
           "documented": true,
           "evidence_ids": [
             "checker",
-            "generator"
+            "destination_capture",
+            "generator",
+            "native_identity",
+            "reuse_impact",
+            "view_reuse"
           ],
           "implemented": [
             "snowflake",
@@ -1163,7 +1197,9 @@
         "inspect": {
           "documented": true,
           "evidence_ids": [
-            "inventory"
+            "destination_capture",
+            "inventory",
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -1203,7 +1239,8 @@
         "preserve": {
           "documented": true,
           "evidence_ids": [
-            "inventory"
+            "inventory",
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -1272,7 +1309,11 @@
           "documented": true,
           "evidence_ids": [
             "checker",
-            "generator"
+            "destination_capture",
+            "generator",
+            "native_identity",
+            "reuse_impact",
+            "view_reuse"
           ],
           "implemented": [
             "snowflake",
@@ -1292,7 +1333,9 @@
         "inspect": {
           "documented": true,
           "evidence_ids": [
-            "inventory"
+            "destination_capture",
+            "inventory",
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -1332,7 +1375,8 @@
         "preserve": {
           "documented": true,
           "evidence_ids": [
-            "inventory"
+            "inventory",
+            "native_identity"
           ],
           "implemented": [
             "snowflake",
@@ -1523,7 +1567,7 @@
     },
     "scopes": {
       "path": "references/omni-modeler-scopes.md",
-      "sha256": "1647694cdb5f70d6580109a82e358e6e0003bb50136ccc33eb59e28d5d233e85",
+      "sha256": "2b9130a4cb5e30d305574c792003edb53af5d9b347cd6f733caf13810277aa90",
       "source_ids": [
         "layers",
         "model_settings",
@@ -1551,22 +1595,27 @@
     "checker": {
       "description": "Bounded omni-static-v2-2026-10-05 core/query static contract; local synthetic tests, no native acceptance.",
       "path": "scripts/omni_contract.py",
-      "sha256": "29082fe8cf9febf926e7c178d98ae53188f55e3d8c7cee32205a304b93c33289"
+      "sha256": "31e1a588adca922d76dcf4b556534e373f62c60871fdc8b98ba8c943e88499a7"
+    },
+    "destination_capture": {
+      "description": "Scoped authored/effective capture and byte pins for existing destinations.",
+      "path": "scripts/omni_destination.py",
+      "sha256": "e39edf5055dc9a78bd32de93ee160039ac9cbbb565be42b579c4fac5c7beaf12"
     },
     "generator": {
       "description": "Explicit reviewed physical, inherited and query mappings; synthetic candidate generation tests.",
       "path": "scripts/generate_omni_model.py",
-      "sha256": "a5ad106937c51a7f1431ae49dfca3374e463f7ae7e586b379ebec861a5bdccb4"
+      "sha256": "1db329b2fa39f78a5d01ad85ef0894984353fd8c284ea2a98e82f4dfdf36ed59"
     },
     "handoff": {
       "description": "Curated exact-candidate semantic handoff rebuilt before export; no warehouse-layer or native acceptance claims.",
       "path": "scripts/omni_handoff.py",
-      "sha256": "3f9fa080232c007009fb9386eafad86ee82438cf1a1cc19ac837bc81f478e1c4"
+      "sha256": "1b4f6caa94ae047c97b9e7459b7ad03167ddecc46d68feb20d73042e978eb52d"
     },
     "inventory": {
       "description": "Exact-byte native inventory, origin/dependency graph and hash-bound leaf patches; incomplete/opaque semantics stay explicit.",
       "path": "scripts/omni_inventory.py",
-      "sha256": "2223892ee14f415ce12da9b36a9733416f6459f7f18fc985f6b80779fc3ff15d"
+      "sha256": "c8274903751d3ce61100c164305016cf970793012aeb5f15389084a33eb429b5"
     },
     "lifecycle": {
       "description": "Changed/dependent closure and imported issue/environment preflight; independent lanes, no authenticated collector.",
@@ -1581,12 +1630,27 @@
     "native": {
       "description": "Signed isolated synthetic-development adapter with optional lifecycle binding; simulated transport tests only.",
       "path": "scripts/omni_native.py",
-      "sha256": "9753314aab9aba37cda6eeabdce884721b264377231bd63ccdbdd86174945eb1"
+      "sha256": "ce808af1c6de0e0926c233f39cd33246245e839e5492186d4f83ebf4420757c5"
+    },
+    "native_identity": {
+      "description": "Model-relative native identities and verified schema conventions.",
+      "path": "scripts/omni_identity.py",
+      "sha256": "672a9cc3e7bfcdd39ff310a4b0af69afd89531a75e1c1db320b781c48f0d2824"
     },
     "queries": {
       "description": "Bounded modeled/read-only SQL query output and population lineage; local independent comparisons, no native compiler.",
       "path": "scripts/omni_query_views.py",
-      "sha256": "bec5ecf8bcc6e82b666a7102b6c33a2c4570c30e8a7f17e3380df16981911008"
+      "sha256": "feed15d03083141a041e4415fc56f4572134000ebca84c3e8014b38dba109773"
+    },
+    "reuse_impact": {
+      "description": "Effective before/after Topic impact and pending branch checks.",
+      "path": "scripts/omni_reuse_impact.py",
+      "sha256": "9e6709e6d386b8e65e20afd516cd54bf3afa2e2fa26082a25260bef5997247b4"
+    },
+    "view_reuse": {
+      "description": "Bind existing view and field identities and form sparse edits.",
+      "path": "scripts/omni_view_reuse.py",
+      "sha256": "4233e4c8a3d4da5099d11766b0bb727a0a4d040dcd6377ce16743744058ec0a1"
     }
   },
   "schema_version": 1,

@@ -8,6 +8,7 @@ import copy
 import re
 
 from omni_contract import _bounded, _load, _merge, canonical_hash
+from omni_identity import IdentityError, context_names, file_kind, physical_namespace
 from omni_query_views import _identity
 
 VERSION = 'omni-topic-population-v2'
@@ -26,8 +27,9 @@ CODES = {
     'population.always_where_unconfirmed': 'Review this fixed population rule and its purpose. Preserve mandatory or security restrictions; optional workflow defaults are a separate choice.',
     'population.extends_unresolved': 'Topic inheritance is malformed, missing, cyclic or unsupported. Keep this evidence gap visible; no compatibility conclusion is available.',
     'population.definition_unresolved': 'The topic definition is invalid, ambiguous or lacks a base view. No compatibility conclusion is available.',
+    'population.view_identity_unresolved': 'An underlying view has unresolved identity. Verify its name and exact file in the destination model.',
 }
-GAP_CODES = {'population.extends_unresolved', 'population.definition_unresolved'}
+GAP_CODES = {'population.extends_unresolved', 'population.definition_unresolved', 'population.view_identity_unresolved'}
 SECURITY_KEYS = {'access_filters', 'required_access_grants', 'access_grants', 'user_attributes', 'permissions', 'roles'}
 AUDIENCE_KEYS = {'audience', 'audiences', 'group_label', 'label', 'hidden', 'ignored', 'tags'}
 
@@ -87,7 +89,7 @@ def _decisions(value):
     return copy.deepcopy(value)
 
 
-def assess(model_files, decisions=None):
+def assess(model_files, decisions=None, *, model_context=None):
     """Review exact candidate files without merging or blocking generation.
 
     Decisions retain {finding_id, resolution, reference, reason}. A decision is
@@ -98,13 +100,20 @@ def assess(model_files, decisions=None):
     _need(type(model_files) is dict and all(type(k) is str and type(v) is str for k, v in model_files.items()), 'population.files')
     decisions = _decisions([] if decisions is None else decisions)
     raw, views, sources, invalid, relationships, models = {}, {}, {}, set(), [], []
+    findings = []
+    view_names, default_schema = context_names({} if model_context is None else model_context)
     for path, text in sorted(model_files.items()):
-        kind, name = _identity(path)
-        if kind not in ('topic', 'view', 'relationships', 'model'): continue
+        if file_kind(path, view_names) is None: continue
         try:
             obj = _load(text)
         except Exception:
             obj = None
+        try:
+            kind, name = _identity(path, view_names, default_schema, **physical_namespace(obj))
+        except IdentityError as error:
+            findings.append(_finding('population.view_identity_unresolved', None, [], [path, str(error), canonical_hash(text)]))
+            continue
+        if kind not in ('topic', 'view', 'relationships', 'model'): continue
         if kind == 'topic':
             sources.setdefault(name, []).append([path, canonical_hash(text)])
             if type(obj) is not dict or name in raw: invalid.add(name)
@@ -115,7 +124,6 @@ def assess(model_files, decisions=None):
             views.setdefault(name, []).append([path, obj, canonical_hash(text)])
         elif kind == 'relationships': relationships.append([path, obj, canonical_hash(text)])
         else: models.append([path, obj, canonical_hash(text)])
-    findings = []
 
     def chain(name):
         seen, out = [], name

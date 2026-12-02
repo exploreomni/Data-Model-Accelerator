@@ -105,12 +105,12 @@ def validate_target(target):
     return copy.deepcopy(target)
 
 
-def validate_request(request):
+def validate_request(request, *, _derived=None):
     _json_bytes(request)
     required = {'schema_version', 'kind', 'run_id', 'operation', 'destination_id', 'target', 'files',
                 'context', 'warning_policy', 'expected_remote', 'commit_message'}
     _need(type(request) is dict and required <= set(request)
-          and set(request) <= required | {'query', 'query_mode', 'timezone', 'lifecycle'}, 'request.fields')
+          and set(request) <= required | {'query', 'query_mode', 'timezone', 'lifecycle', 'reuse'}, 'request.fields')
     _need(type(request['schema_version']) is int and request['schema_version'] == 1
           and request['kind'] == 'omni_native_request', 'request.version')
     _need(type(request['run_id']) is str and RUN_ID.fullmatch(request['run_id']), 'request.run_id')
@@ -120,12 +120,18 @@ def validate_request(request):
     _need(request['warning_policy'] in ('fail', 'allow'), 'request.warning_policy')
     _need(type(request['commit_message']) is str and 0 < len(request['commit_message']) <= 240, 'request.commit_message')
     files = request['files']
-    _need(type(files) is dict and 0 < len(files) <= MAX_FILES, 'request.file_inventory')
-    from omni_inventory import native_identity, InventoryError
-    for name, body in files.items():
+    from omni_inventory import MAX_FILES as capture_limit
+    _need(type(files) is dict and 0 < len(files) <= (capture_limit if 'reuse' in request else MAX_FILES),
+          'request.file_inventory')
+    reviewed_reuse = _reviewed_reuse(request) if 'reuse' in request else None
+    proposed = reviewed_reuse[1]['files'] if reviewed_reuse else files
+    _need(len(proposed) <= MAX_FILES, 'request.change_set_limit')
+    from omni_identity import native_identity, IdentityError, context_names
+    names, default_schema = context_names(request['context'])
+    for name, body in proposed.items():
         try:
-            recognized = native_identity(name)
-        except InventoryError:
+            recognized = native_identity(name, names, default_schema)
+        except IdentityError:
             raise AdapterError('request.native_file') from None
         _need(recognized is not None and type(body) is str and bool(body.strip()), 'request.native_file')
     expected = request['expected_remote']
@@ -133,8 +139,11 @@ def validate_request(request):
           'request.remote_snapshot_required')
     _need(type(request['context']) is dict and request['context'].get('environment') == 'development',
           'request.development_context_required')
-    static = check_model(files, request['context'])
-    _need(static['status'] == 'passed', 'request.static_check_not_passed')
+    if reviewed_reuse is None:
+        static = check_model(files, request['context'])
+        _need(static['status'] == 'passed', 'request.static_check_not_passed')
+    if _derived is not None:
+        _derived['reuse'] = reviewed_reuse
     if request['operation'] == 'query':
         query = request.get('query')
         _need(type(query) is dict and request.get('query_mode') in ('plan', 'execute'), 'request.query')
@@ -154,20 +163,26 @@ def validate_request(request):
     else:
         _need('query' not in request and 'query_mode' not in request and 'timezone' not in request, 'request.unused_query')
     if 'lifecycle' in request:
-        _lifecycle(request)
+        assessment = _lifecycle(request, reviewed_reuse)
+        if _derived is not None:
+            _derived['lifecycle'] = assessment
     scan = scan_bytes(_json_bytes(request), 'request.json')
     _need(scan['status'] == 'clear' and scan['coverage']['complete'], 'request.disclosure_scan_not_clear')
     return copy.deepcopy(request)
 
 
-def _lifecycle(request):
+def _lifecycle(request, reviewed_reuse=None):
     if 'lifecycle' not in request:
         return {'status': 'unassessed', 'preflight_status': 'unassessed', 'native_verified': False,
                 'imported_evidence_authenticated': False, 'deployment_authorized': False,
                 'code': 'lifecycle.legacy_route_environment_impact_and_access_unassessed'}
     from omni_lifecycle import verify_request, LifecycleError
     try:
-        return verify_request(request['lifecycle'], files=request['files'], context=request['context'],
+        files = request['files']
+        if 'reuse' in request:
+            binding, generated = reviewed_reuse or _reviewed_reuse(request)
+            files = {**binding['authored'], **generated['files']}
+        return verify_request(request['lifecycle'], files=files, context=request['context'],
             target=request['target'], expected_remote=request['expected_remote'], operation=request['operation'],
             query=request.get('query'), query_mode=request.get('query_mode'), timezone=request.get('timezone'))
     except LifecycleError as error:
@@ -301,27 +316,53 @@ def _identity(transport, target):
     return {'sha256': canonical_hash(stable), 'schema_id': model['baseModelId'], 'permissions': role['permissions']}
 
 
-def _yaml(transport, model_id, branch_id=None, resolved=False):
-    params = {'mode': 'combined', 'includeChecksums': 'true', 'fullyResolved': 'true' if resolved else 'false'}
+def _yaml(transport, model_id, branch_id=None, resolved=False, mode='combined'):
+    params = {'mode': mode, 'includeChecksums': 'true', 'fullyResolved': 'true' if resolved else 'false'}
     if branch_id:
         params['branchId'] = branch_id
     data = _get(transport, '/api/v1/models/' + model_id + '/yaml', params)
     _need(type(data) is dict and type(data.get('files')) is dict and type(data.get('checksums')) is dict
           and type(data.get('version')) is int and type(data.get('viewNames', {})) is dict,
           'snapshot.invalid_yaml_response')
-    _need(set(data['files']) == set(data['checksums']) and len(data['files']) <= MAX_FILES
+    from omni_inventory import MAX_FILES as capture_limit
+    _need(set(data['files']) == set(data['checksums']) and len(data['files']) <= capture_limit
           and all(type(k) is str and type(v) is str for k, v in data['files'].items())
           and all(type(v) is str and v for v in data['checksums'].values()), 'snapshot.incomplete_file_inventory')
     return {k: data.get(k, {}) for k in ('files', 'checksums', 'version', 'viewNames')}
 
 
+def _editable_branch(transport, target):
+    """Compose disjoint parent/branch extensions and verify any overlapping file is complete."""
+    from omni_contract import _load
+    parent = _yaml(transport, target['model_id'], mode='extension')
+    branch = _yaml(transport, target['branch_id'], mode='extension')
+    def covers(prior, current):
+        if isinstance(prior, dict):
+            return isinstance(current, dict) and all(k in current and covers(v, current[k]) for k, v in prior.items())
+        return True
+
+    for path in parent['files'].keys() & branch['files'].keys():
+        before, after = parent['files'][path], branch['files'][path]
+        if before != after and before.strip():
+            _need(bool(after.strip()) and covers(_load(before), _load(after)), 'reuse.partial_branch_extension')
+    from omni_identity import normalized_view_names
+    names = normalized_view_names(parent['files'], parent['viewNames'])
+    for path, name in normalized_view_names(branch['files'], branch['viewNames']).items():
+        _need(path not in names or names[path] == name, 'reuse.branch_identity_mismatch')
+        names[path] = name
+    return {'files': {**parent['files'], **branch['files']}, 'view_names': names,
+            'checksums': {**parent['checksums'], **branch['checksums']}}
+
+
 def _state(transport, target):
     identity = _identity(transport, target)
-    values = {'authored': _yaml(transport, target['model_id'], target['branch_id']),
+    values = {'branch_combined': _yaml(transport, target['model_id'], target['branch_id']),
               'resolved': _yaml(transport, target['model_id'], target['branch_id'], True),
               'base': _yaml(transport, target['model_id']),
               'schema': _yaml(transport, identity['schema_id'], resolved=True)}
     hashes = {key + '_sha256': canonical_hash(value) for key, value in values.items()}
+    # Retain the original wire pin for historical requests. Its bytes are combined.
+    hashes['authored_sha256'] = hashes.pop('branch_combined_sha256')
     hashes['identity_sha256'] = identity['sha256']
     return {'hashes': hashes, 'snapshots': values, 'identity': identity}
 
@@ -426,7 +467,14 @@ def _same_dependencies(before, after):
 
 
 def _assert_candidate(state, request):
-    _need(state['snapshots']['authored']['files'] == request['files'], 'snapshot.candidate_mismatch')
+    if 'reuse' in request:
+        from omni_contract import _load
+        actual = state['snapshots']['resolved']['files']
+        _need(set(actual) == set(request['files']) and all(
+            actual[path] == text or canonical_hash(_load(actual[path])) == canonical_hash(_load(text))
+            for path, text in request['files'].items()), 'snapshot.effective_candidate_mismatch')
+        return
+    _need(state['snapshots']['branch_combined']['files'] == request['files'], 'snapshot.candidate_mismatch')
 
 
 def _validation(transport, target, files, warning_policy):
@@ -447,8 +495,161 @@ def _validation(transport, target, files, warning_policy):
     return {'passed': not failed, 'issues': findings, 'response_sha256': hashlib.sha256(reply.body).hexdigest()}
 
 
+def _reviewed_reuse(request):
+    from generate_omni_model import generate_model
+    from omni_destination import review_destination
+    source = request['reuse']
+    _need(type(source) is dict and set(source) == {'destination', 'spec', 'context', 'model_version',
+          'placement_version'}, 'reuse.inputs')
+    destination = review_destination(source['destination'])
+    target = destination['target']
+    _need(all(request['target'].get(k) == value for k, value in target.items()
+              if k not in ('parent_model_id', 'default_schema')), 'reuse.target_mismatch')
+    result = generate_model(source['spec'], source['context'], source['model_version'],
+                            source['placement_version'], destination=source['destination'])
+    _need(result['check']['status'] == 'passed' and request['files'] == result['effective_files']
+          and canonical_hash(request['context']) == canonical_hash(result['validation_context']), 'reuse.candidate_mismatch')
+    return destination, result
+
+
+def _check_reuse_names(destination, generated, effective, editable, names):
+    from omni_destination import resolve_identities
+    current_names, _, _ = resolve_identities(destination['target'], effective['files'], editable['view_names'], names)
+    context = generated.get('validation_context', {})
+    expected_names = context.get('view_names', destination['view_names'])
+    for path, origin in destination['identity_origins'].items():
+        if origin == 'schema_convention' and (path in generated['files'] or destination['view_names'][path] in context.get('bindings', {})):
+            _need(path in names or path in editable['view_names'], 'reuse.native_view_mapping_required')
+    _need(all(current_names.get(p) == name for p, name in expected_names.items() if p in effective['files']),
+          'reuse.identity_changed')
+
+
+def _apply_reuse(client, request, initial, journal, authorize, reviewed_reuse=None):
+    """Only generated authored edits may be written. Reconcile uncertain outcomes by reading."""
+    from omni_identity import normalized_view_names
+    from omni_contract import _load
+    destination, generated = reviewed_reuse or _reviewed_reuse(request)
+    target, edits = request['target'], generated['files']
+    records = journal.data['updates']
+    expected_remote = request['expected_remote']
+    if not journal.data.get('baseline'):
+        _need(initial['hashes'] == expected_remote, 'snapshot.baseline_changed')
+        journal.data['baseline'] = {'hashes': expected_remote, 'destination_sha256': destination['sha256']}
+        journal.save()
+    baseline = journal.data['baseline']
+    _need(baseline.get('destination_sha256') == destination['sha256'] and baseline['hashes'] == expected_remote,
+          'reuse.resume_baseline_mismatch')
+    if 'lifecycle' in request:
+        from omni_inventory import decode_files
+        authored_before = decode_files(request['lifecycle']['baseline_inventory']['authored_files'])
+        _need(authored_before == {p: s.encode() for p, s in destination['authored'].items()},
+              'lifecycle.remote_baseline_mismatch')
+    by_path = {record['file']: record for record in records}
+
+    def reconcile():
+        state = _state(client, target)
+        _need(all(state['hashes'][k] == expected_remote[k] for k in
+                  ('base_sha256', 'schema_sha256', 'identity_sha256')), 'reuse.dependencies_changed')
+        # Probe extension on the branch model ID. A shared extension or GET with
+        # branchId+extension cannot establish the editable bytes of this branch.
+        editable = _editable_branch(client, target)
+        effective = state['snapshots']['resolved']
+        names = normalized_view_names(effective['files'], effective['viewNames'])
+        _check_reuse_names(destination, generated, effective, editable, names)
+        intended = {p for p in by_path if editable['files'].get(p) == edits[p]}
+        expected = {**destination['authored'], **{p: edits[p] for p in intended}}
+        _need(editable['files'] == expected, 'reuse.branch_authored_mismatch')
+        original = destination['effective']
+        _need(set(effective['files']) == set(original) | intended, 'reuse.effective_coverage_changed')
+        for p, text in effective['files'].items():
+            if p in intended:
+                wanted = generated['effective_files'][p]
+                _need(text == wanted or canonical_hash(_load(text)) == canonical_hash(_load(wanted)), 'reuse.effective_readback_mismatch')
+            else:
+                _need(text == original.get(p), 'reuse.effective_baseline_changed')
+        for p, checksum in destination['checksums'].items():
+            if p not in intended:
+                _need(editable['checksums'].get(p) == checksum, 'reuse.authored_checksum_changed')
+        return state, editable, effective, intended
+
+    state, _, _, _ = reconcile()
+    for path, body in sorted(edits.items()):
+        state, editable, effective, intended = reconcile()
+        if path in intended:
+            by_path[path]['state'] = 'confirmed'
+            journal.save()
+            continue
+        if path in destination['authored']:
+            _need(path in destination['checksums'], 'reuse.original_authored_checksum_required')
+        # A full effective baseline must never be replayed as an authored replacement.
+        _need(body.strip() and (body != effective['files'].get(path) or
+              body == editable['files'].get(path)), 'reuse.effective_as_authored')
+        record = by_path.get(path)
+        if record is None:
+            record = {'file': path, 'desired_sha256': canonical_hash(body), 'state': 'intent', 'attempts': 0}
+            by_path[path] = record
+            records.append(record)
+        _need(record['attempts'] < 2, 'write.retry_limit')
+        authorize()
+        record['attempts'] += 1
+        journal.save()
+        payload = {'fileName': path, 'yaml': body, 'mode': 'extension',
+                   'branchId': target['branch_id'], 'commitMessage': request['commit_message']}
+        if path in editable['files']:
+            payload['previousChecksum'] = editable['checksums'][path]
+        elif path in effective['files']:
+            # A first override still edits an existing native object.
+            combined = state['snapshots']['branch_combined']
+            _need(path in combined['checksums'], 'reuse.existing_native_checksum_required')
+            payload['previousChecksum'] = combined['checksums'][path]
+        reply = _json(_call(client, 'POST', '/api/v1/models/' + target['model_id'] + '/yaml', body=payload).body)
+        _need(reply.get('success') is True and reply.get('fileName') == path, 'write.response_unconfirmed')
+        state, _, _, applied = reconcile()
+        _need(path in applied, 'write.readback_mismatch')
+        record['state'] = 'confirmed'
+        journal.save()
+    return state
+
+
+def _guard_legacy_view_edits(files, changed, schema, context):
+    """Protect known inherited tables while keeping unrelated Topic-only migrations cheap."""
+    from omni_identity import model_identity, normalized_view_names
+    from omni_contract import _load
+    from omni_view_reuse import physical_relation, table_hint
+    proposed = {}
+    for path in changed:
+        kind, name = model_identity(path, context.get('view_names'))
+        if kind == 'view':
+            definition = _load(files[path])
+            proposed[path] = (name, physical_relation(definition, context, path))
+    if not proposed:
+        return
+    names = normalized_view_names(schema['files'], schema['viewNames'])
+    compares_physical = any(relation for _, relation in proposed.values())
+    for path, raw in schema['files'].items():
+        kind, name = model_identity(path, names if path in names else None)
+        if kind != 'view':
+            continue
+        _need(all(selected != path and view != name for selected, (view, _) in proposed.items()),
+              'write.existing_view_requires_destination')
+        if not compares_physical:
+            continue
+        definition = _load(raw)
+        if not isinstance(definition, dict):
+            continue
+        # Missing namespace components cannot disprove a match. A qualified
+        # different catalog or schema is sufficient to distinguish two tables.
+        table = table_hint(path, definition)
+        schema_name, catalog = definition.get('schema'), definition.get('catalog')
+        for _, relation in proposed.values():
+            if relation and isinstance(table, str) and table.casefold() == relation[2].casefold() and schema_name in (None, relation[1]) and catalog in (None, relation[0]):
+                raise AdapterError('write.existing_view_requires_destination')
+
+
 def _update(transport, request, initial, journal, authorize):
-    desired = request['files']; authored = initial['snapshots']['authored']
+    desired = request['files']; authored = initial['snapshots']['branch_combined']
+    changed = {p for p, v in desired.items() if authored['files'].get(p) != v}
+    _guard_legacy_view_edits(desired, changed, initial['snapshots']['schema'], request['context'])
     _need(set(authored['files']) <= set(desired), 'write.deletion_not_supported')
     records = journal.data['updates']
     _need(type(records) is list and len(records) <= MAX_FILES, 'runner.invalid_journal')
@@ -457,7 +658,7 @@ def _update(transport, request, initial, journal, authorize):
         # Every retry reconciles exact remote content before considering a write.
         fresh = _state(transport, request['target'])
         _need(_same_dependencies(initial, fresh), 'snapshot.dependencies_changed')
-        current = fresh['snapshots']['authored']
+        current = fresh['snapshots']['branch_combined']
         for other, body in current['files'].items():
             expected = desired.get(other) if by_name.get(other, {}).get('state') == 'confirmed' else authored['files'].get(other)
             if other != name:
@@ -598,8 +799,9 @@ def run(request, *, policy_path, candidate_root, approval=None, transport=None):
                               'Snapshot comparisons are not an atomic server-side validation transaction.']}
     journal = None
     try:
-        request = validate_request(request)
-        report['lifecycle'] = _lifecycle(request)
+        derived = {}
+        request = validate_request(request, _derived=derived)
+        report['lifecycle'] = derived.get('lifecycle') or _lifecycle(request, derived['reuse'])
         policy, policy_hash = _policy(policy_path, candidate_root, request['destination_id'], request['target'])
         report.update(request_sha256=canonical_hash(request), target=copy.deepcopy(request['target']),
                       candidate_sha256=canonical_hash(request['files']), context_sha256=canonical_hash(request['context']),
@@ -627,22 +829,32 @@ def run(request, *, policy_path, candidate_root, approval=None, transport=None):
         # On resume, the original immutable snapshot remains the baseline. It
         # stores no raw YAML; recovered per-file intentions carry bounded hashes.
         saved = journal.data.get('baseline')
-        if saved is None:
+        if 'reuse' in request and request['operation'] != 'update_and_validate':
+            from omni_identity import normalized_view_names
+            _need(initial['hashes'] == request['expected_remote'], 'snapshot.baseline_changed')
+            destination, generated = derived['reuse']
+            effective = initial['snapshots']['resolved']
+            names = normalized_view_names(effective['files'], effective['viewNames'])
+            _check_reuse_names(destination, generated, effective, _editable_branch(client, request['target']), names)
+            before = initial
+        elif 'reuse' in request:
+            before = _apply_reuse(client, request, initial, journal, authorize, derived['reuse'])
+        elif saved is None:
             _need(initial['hashes'] == request['expected_remote'], 'snapshot.baseline_changed')
             if 'lifecycle' in request and request['operation'] == 'update_and_validate':
                 from omni_inventory import decode_files
                 baseline = decode_files(request['lifecycle']['baseline_inventory']['authored_files'])
-                _need({path: body.decode('utf-8') for path,body in baseline.items()} == initial['snapshots']['authored']['files'],
+                _need({path: body.decode('utf-8') for path,body in baseline.items()} == initial['snapshots']['branch_combined']['files'],
                       'lifecycle.remote_baseline_mismatch')
             journal.data['baseline'] = {'hashes': initial['hashes'],
-                'files': {k: canonical_hash(v) for k, v in initial['snapshots']['authored']['files'].items()}}
+                'files': {k: canonical_hash(v) for k, v in initial['snapshots']['branch_combined']['files'].items()}}
             journal.save()
         else:
             _need(saved['hashes'] == request['expected_remote']
                   and all(initial['hashes'][k] == saved['hashes'][k] for k in ('base_sha256','schema_sha256','identity_sha256')),
                   'snapshot.resume_dependencies_changed')
-            _need(set(saved['files']) <= set(initial['snapshots']['authored']['files']), 'snapshot.resume_file_deleted')
-            for name, body in initial['snapshots']['authored']['files'].items():
+            _need(set(saved['files']) <= set(initial['snapshots']['branch_combined']['files']), 'snapshot.resume_file_deleted')
+            for name, body in initial['snapshots']['branch_combined']['files'].items():
                 previous = saved['files'].get(name)
                 desired = request['files'].get(name)
                 recorded = next((x for x in journal.data['updates'] if x['file'] == name), None)
@@ -650,12 +862,9 @@ def run(request, *, policy_path, candidate_root, approval=None, transport=None):
                 if recorded and body == desired:
                     recorded['state'] = 'confirmed'
             journal.save()
-        if request['operation'] == 'update_and_validate':
-            # After restart, use the observed unchanged/past-confirmed bytes as
-            # the next checkpoint; original hashes remain in the private journal.
-            before = _update(client, request, initial, journal, authorize)
-        else:
-            before = initial
+        if 'reuse' not in request:
+            before = (_update(client, request, initial, journal, authorize)
+                      if request['operation'] == 'update_and_validate' else initial)
         _assert_candidate(before, request)
         if request['operation'] == 'query':
             evidence = _query(client, request, journal, authorize)
@@ -747,8 +956,74 @@ def inspect_remote(target, *, policy_path, candidate_root, destination_id, trans
     state = _state(client, target)
     return {'schema_version': 1, 'kind': 'omni_remote_snapshot', 'status': 'private_snapshot',
             'execution_mode': mode, 'native_verified': False, 'target': target,
-            'expected_remote': state['hashes'], 'files': state['snapshots']['authored']['files'],
-            'snapshot': state['snapshots'], 'assurance': 'Private bootstrap evidence, not validation or deployment authority.'}
+            'expected_remote': state['hashes'], 'files': state['snapshots']['branch_combined']['files'],
+            'snapshot': state['snapshots'], 'file_mode': 'combined', 'authored_coverage': 'unavailable', 'assurance': 'Private bootstrap evidence, not validation or deployment authority.'}
+
+
+def _reconstructs_effective(schema, authored, effective):
+    """Auto-qualify only the bounded overlay semantics we can reproduce for every file."""
+    from omni_contract import _load, _merge
+    if set(schema) | set(authored) != set(effective):
+        return False
+    # If both representations appear fully materialized we have no independent
+    # discriminator for whether the endpoint honored extension mode.
+    inherited = any(path in effective and authored.get(path) != raw for path, raw in schema.items())
+    if not inherited or authored == effective:
+        return False
+    for path, text in effective.items():
+        if path not in authored or path not in schema:
+            if text != (authored[path] if path in authored else schema[path]):
+                return False
+            continue
+        base = _load(schema[path]) if schema[path].strip() else {}
+        delta = _load(authored[path]) if authored[path].strip() else {}
+        if not isinstance(base, dict) or not isinstance(delta, dict):
+            return False
+        if canonical_hash(_merge(base, delta)) != canonical_hash(_load(text)):
+            return False
+    return True
+
+
+def inspect_destination(request, *, policy_path, candidate_root, transport=None):
+    """Collect a branch-effective baseline and verify a separately exported authored inventory."""
+    from omni_destination import capture, review_destination
+    target = validate_target(request['target'])
+    policy, _ = _policy(policy_path, candidate_root, request['destination_id'], target)
+    client, mode = _transport(policy, target, transport)
+    if mode == 'live' and not client.available:
+        return {'status': 'pending', 'code': 'credentials.unavailable'}
+    first = _state(client, target)
+    authored = request.get('authored')
+    effective = {'source': 'model_combined', 'target': target, 'coverage': 'complete',
+                 'mode': 'combined', 'fully_resolved': True, 'revision': canonical_hash(first['hashes']),
+                 'response': first['snapshots']['resolved']}
+    editable = None
+    if authored is None:
+        pending = {'status': 'pending', 'code': 'destination.branch_authored_export_required',
+                   'execution_mode': mode, 'target': target, 'effective': effective}
+        try:
+            editable = _editable_branch(client, target)
+            proven = _reconstructs_effective(first['snapshots']['schema']['files'], editable['files'],
+                                             effective['response']['files'])
+        except (TransportError, ValueError, TypeError, AttributeError):
+            return pending
+        if not proven:
+            return pending
+        authored = {'target': target, 'source': 'reconciled_branch_extensions', 'coverage': 'complete',
+                    'mode': 'extension', 'fully_resolved': False, 'revision': effective['revision'],
+                    'response': {'files': editable['files'], 'checksums': editable['checksums'],
+                                 'viewNames': editable['view_names']}}
+    # The independently scoped export must match a fresh exact branch read. Do not
+    # relabel combined files or infer which branch changes belong to the parent.
+    packet = capture(target, authored, effective)
+    reviewed = review_destination(packet)
+    editable = editable if editable is not None else _editable_branch(client, target)
+    _need(editable['files'] == reviewed['authored'] and all(
+        editable['checksums'].get(p) == checksum for p, checksum in reviewed['checksums'].items()),
+        'reuse.branch_authored_mismatch')
+    _need(_state(client, target)['hashes'] == first['hashes'], 'snapshot.changed_during_capture')
+    reconciled = {**authored, 'response': {**authored['response'], 'checksums': editable['checksums']}}
+    return capture(target, reconciled, effective)
 
 
 def run_reviewed_variants(requests, *, policy_path, candidate_root, approvals, transport=None):
@@ -787,7 +1062,7 @@ def _read(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('inspect', 'run', 'bindings', 'repair'))
+    parser.add_argument('action', choices=('inspect', 'inspect-destination', 'run', 'bindings', 'repair'))
     parser.add_argument('--request', type=Path, required=True)
     parser.add_argument('--policy', type=Path, required=True)
     parser.add_argument('--candidate-root', type=Path, required=True)
@@ -800,6 +1075,8 @@ def main(argv=None):
         if args.action == 'inspect':
             result = inspect_remote(request['target'], policy_path=args.policy, candidate_root=args.candidate_root,
                                     destination_id=request['destination_id'])
+        elif args.action == 'inspect-destination':
+            result = inspect_destination(request, policy_path=args.policy, candidate_root=args.candidate_root)
         elif args.action == 'bindings':
             request = validate_request(request)
             _, digest = _policy(args.policy, args.candidate_root, request['destination_id'], request['target'])
@@ -809,8 +1086,9 @@ def main(argv=None):
         else:
             result = run(request, policy_path=args.policy, candidate_root=args.candidate_root, approval=approval)
         _private_file(outside(args.output, (args.candidate_root,)), result)
-        print(json.dumps({'status': result.get('status', 'private_bindings'), 'native_verified': result.get('native_verified', False)}))
-        return 0 if result.get('status') in ('passed', 'private_snapshot') or args.action == 'bindings' else 1
+        status = result.get('status', 'private_destination_capture' if args.action == 'inspect-destination' else 'private_bindings')
+        print(json.dumps({'status': status, 'native_verified': result.get('native_verified', False)}))
+        return 0 if status in ('passed', 'private_snapshot', 'private_destination_capture') or args.action == 'bindings' else 1
     except (ValueError, OSError, TypeError, KeyError, RecursionError, TransportError):
         print(json.dumps({'status': 'blocked', 'code': 'native.invalid_or_unavailable_input', 'native_verified': False}))
         return 1

@@ -71,3 +71,9 @@ Verified against the [official Omni API documentation](https://docs.omni.co/api/
 - `POST /api/v1/query/run` and `GET /api/v1/query/wait?jobIds=...`. JSON execution rows are counted but withheld; NDJSON requires complete jobs and the documented footer. HTTP 408's bounded remaining-job response is retained for recovery.
 
 Neither before/after snapshots nor passing local simulations prove an atomic remote transaction or production readiness. Native behavior remains tenant-unqualified until an approved isolated pilot validates these contracts.
+
+### Writing a reviewed extension
+
+For a reviewed existing-model update, validation or query, include a `reuse` object with `destination`, `spec`, `context`, `model_version` and `placement_version` from the reviewed generation. Set the outer request's `files` and `context` to the resulting `effective_files` and `validation_context`. The adapter regenerates the candidate, checks target and branch, reconciles authored and effective files, then submits only sparse edits in extension mode. Existing native objects use the server checksum. The branch read includes shared-parent extension files. An overlapping branch file with missing parent properties requires a scoped reconciliation. Branches without a verifiable editable layer remain pending for review. Validation and query requests compare the current effective model and native identities to the reviewed result. Only an update request can enter the sparse writer. On interrupted writes the adapter verifies the branch before attempting another change. Keep the usual signed authorization and branch-exclusivity preconditions. [Update model YAML](https://docs.omni.co/api/models/create-or-update-yaml-files)
+
+The legacy `authored_sha256` remote pin identifies the historical unresolved **combined** response. The inspect output labels this snapshot `branch_combined`. Recapture the editable layer before using that history for existing-view generation.

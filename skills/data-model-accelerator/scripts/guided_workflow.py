@@ -770,7 +770,13 @@ def record_evidence(run_dir, path, kind, depends_on=('source', 'catalogue', 'tar
         packet, receipt_hash = _nonsecret_json(path)
         _require(not isinstance(packet, dict) or packet.get('kind') != KIND or kind == KIND,
                  'Register a Looker compiled SQL packet under its declared evidence kind.')
+        destination_kind = 'omni_destination_inventory'
+        _require(not isinstance(packet, dict) or packet.get('kind') != destination_kind or kind == destination_kind,
+                 'Register the destination under its declared inventory kind.')
         extra = {'compiled_sql_summary': inspect_packet(path, packet)} if kind == KIND else {}
+        if kind == destination_kind:
+            from omni_destination import summary as destination_summary
+            extra = {'destination_summary': destination_summary(packet)}
         # Refresh pins before accepting a receipt; no stale saved fingerprint binding.
         invalidated = _refresh(state)
         bindings = _bindings(state)
@@ -780,8 +786,14 @@ def record_evidence(run_dir, path, kind, depends_on=('source', 'catalogue', 'tar
           'receipt': {'path': str(path), 'sha256': receipt_hash}, **extra,
           'qualification': 'Contents and claimed outcomes are not authenticated by this workflow.'}
         duplicate = extra and any(all(row.get(key) == evidence[key] for key in
-            ('kind', 'status', 'dependencies', 'receipt', 'compiled_sql_summary')) for row in state['evidence'])
+            ('kind', 'status', 'dependencies', 'receipt', *extra)) for row in state['evidence'])
         if not duplicate:
+            if kind == destination_kind:
+                for row in state['evidence']:
+                    prior = row.get('destination_summary', {})
+                    if (row.get('status') == 'current' and row.get('kind') == kind
+                            and prior.get('target_sha256') == extra['destination_summary']['target_sha256']):
+                        row.update(status='superseded', superseded_at=_now())
             state['evidence'].append(evidence)
         if extra and not duplicate:
             invalidated += _invalidate(state, handoffs_only=True)
