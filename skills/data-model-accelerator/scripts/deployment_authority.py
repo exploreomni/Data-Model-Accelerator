@@ -66,6 +66,7 @@ def publication_destination(value):
 
 
 def load_policy(path, *, excluded_roots=()):
+    require(hasattr(os, 'getuid'), 'Signed policy verification requires a qualified POSIX runner.')
     path = outside(path, excluded_roots)
     info = path.stat()
     require(stat.S_ISREG(info.st_mode), 'Runner policy must be a regular file')

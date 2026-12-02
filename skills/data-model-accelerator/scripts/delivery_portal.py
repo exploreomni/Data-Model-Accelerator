@@ -21,6 +21,7 @@ import tempfile
 import textwrap
 from urllib.parse import quote, unquote, urlsplit
 import zipfile
+import workflow_files
 
 from ae_common import load_json, require, _json_bytes
 from plan_specialists import is_secret
@@ -404,6 +405,8 @@ def _path(value, root=None):
     raw = Path(value).expanduser()
     require('..' not in raw.parts, 'Parent traversal is not allowed')
     path = raw.absolute()
+    if workflow_files.windows is not None:
+        path = workflow_files.windows.no_links(path)
     require(not any(p.is_symlink() for p in (path,) + tuple(path.parents)), 'Symlink paths are not allowed')
     if root is not None:
         require(path != root and root in path.parents, 'Artifact must be inside the selected root')
@@ -433,7 +436,8 @@ def source_fingerprint(state):
 
 
 def context_fingerprint(state):
-    return _sha(_json_bytes(state.get('inputs', {})))
+    from looker_compiled_evidence import context
+    return _sha(_json_bytes({**state.get('inputs', {}), **context(state)}))
 
 
 def _quality_data(record):
@@ -1852,6 +1856,10 @@ def _atomic_write(path, content, overwrite=False):
     path=_path(path)
     require(path.parent.is_dir(), 'Output parent must exist')
     require(overwrite or not path.exists(), 'Output exists; choose a new version')
+    if workflow_files.windows is not None:
+        with workflow_files.windows.pinned_directory(path.parent) as directory:
+            workflow_files.windows.atomic_write(directory, path.name, content, replace=overwrite)
+        return
     temp=None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.delivery-',delete=False) as stream:

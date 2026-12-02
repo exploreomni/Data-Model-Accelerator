@@ -6,6 +6,7 @@ hydrate it before validation or use. It grants no review/execution authority.
 import copy
 import hashlib
 import re
+import workflow_files
 
 INLINE_STATE_BYTES = 4 * 1024 * 1024
 MAX_LOGICAL_BYTES = 128 * 1024 * 1024
@@ -87,8 +88,10 @@ def encode(run_dir, state):
     if len(payload) <= INLINE_STATE_BYTES:
         return payload
     root = guided._path(run_dir)
-    folder = root / 'state-store'; guided._path(folder); folder.mkdir(exist_ok=True)
-    objects = folder / 'objects'; guided._path(objects); objects.mkdir(exist_ok=True)
+    folder = guided._path(root / 'state-store')
+    workflow_files.run_directory(folder)
+    objects = guided._path(folder / 'objects')
+    workflow_files.run_directory(objects)
     references, written = 0, set()
 
     def blob(value, raw=None):

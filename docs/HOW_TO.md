@@ -179,7 +179,7 @@ without making SMEs learn the schema.
 
 ## 1. Make the skill available locally
 
-Use an approved checkout or downloaded copy of this repository. Use **Python 3.12 on a POSIX host** for maintained execution; older Python versions are no longer CI-qualified. The core discovery, review and packaging helpers use the standard library. Native dbt adapters, vendor tools and optional validation exercises have separate pinned requirements; install only what the selected path needs, in an isolated environment. Do not upgrade an existing project's dbt runtime just to match an example.
+Use an approved checkout or downloaded copy of this repository. For existing Windows workspaces, follow the [native no-install preview](../skills/data-model-accelerator/references/local-setup.md). Use **Python 3.12 on a POSIX host** for the maintained execution lane; older Python versions are no longer CI-qualified. The core discovery, review and packaging helpers use the standard library. Native dbt adapters, vendor tools and optional validation exercises have separate pinned requirements; install only what the selected path needs, in an isolated environment. Do not upgrade an existing project's dbt runtime just to match an example.
 
 From the accelerator repository root:
 

@@ -63,6 +63,8 @@ recreate navigation, design files or packaging evidence.
 
 ## Start with the engagement
 
+For a local checkout or a user who cannot install software, begin with the [no-install entry and recovery procedure](references/local-setup.md). Reuse the approved interpreter, current answers and retained evidence. On Windows run the native workspace check before starting or resuming. A blocked optional operation does not block the whole engagement.
+
 Ask about optional [domain classifications and customer standards](references/customer-modeling-standards.md). Import them as evidence, preserve existing domain decisions and naming governance, and pass only relevant pinned rules to specialists. Missing exports do not block provisional work.
 
 For refactoring, follow [migration intent](references/migration-intent.md). Record
@@ -294,6 +296,11 @@ For supported Looker Dashboard API JSON, retain the exact canonical source
 contract from `scripts/looker_source.py`, including every tile, filter, listener,
 layout, query reference and unresolved feature. Reconcile it against separately
 captured source inventory; the export cannot authenticate its own completeness.
+When Git access or an original view definition is unavailable, accept the
+Artifact Accelerator's private compile-only SQL packet through the
+[Looker evidence intake](references/source-adapters/looker.md#compiled-sql-intake).
+Use observed cases to draft the affected semantic rules and retain the open
+branches and independent access and parity checks in the handoff.
 Use [omni-dashboard-build.md](references/omni-dashboard-build.md) for reviewed
 facet mappings and [omni-dashboard-native.md](references/omni-dashboard-native.md)
 for the existing-document draft route. Unmapped or unsupported behavior stays a

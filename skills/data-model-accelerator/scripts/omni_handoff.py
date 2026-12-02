@@ -250,6 +250,21 @@ def write_handoff(result,output):
     _need(result['artifacts'].get(REVIEW_PATH,{}).get('content')==_bytes(result.get('summary')),'handoff.summary_changed')
     _need(result['artifacts'].get(CONTEXT_PATH,{}).get('category')=='technical_audit' and
           result['artifacts'][CONTEXT_PATH]['audiences']==['audit'],'handoff.private_context')
+    import workflow_files
+    if workflow_files.windows is not None:
+        from secrets import token_hex
+        win = workflow_files.windows
+        with win.pinned_directory(output.parent):
+            # A failed write leaves a private staging directory and no destination.
+            staged = output.parent / ('.dma-handoff-' + token_hex(16))
+            win.mkdir_private(staged)
+            with win.pinned_directory(staged, private_root=True):
+                for path, item in result['artifacts'].items():
+                    target = staged / path
+                    workflow_files.run_directory(target.parent, parents=True)
+                    win.private_write(target, item['content'])
+            win.publish_directory(staged, output)
+        return {'artifacts': copy.deepcopy(registrations), 'omni': copy.deepcopy(result['review_reference'])}
     output.mkdir(mode=0o700)
     try:
         for path,item in result['artifacts'].items():

@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import os
+import workflow_files
 import re
 import tempfile
 from pathlib import Path
@@ -52,7 +53,9 @@ def scoped_context(state, domain_id):
     existing = {e['reuse']['existing_id'] for e in rows if e.get('reuse')}
     decisions = [d for d in design.get('decisions', []) if not d.get('model_ids') or set(d['model_ids']) & selected]
     from naming_context import packet_contract
+    from looker_compiled_evidence import context
     return copy.deepcopy({
+        **context(state),
         'domain': domain, 'entity_ids': sorted(selected),
         'design': {'id': design.get('id'), 'entities': rows,
             'relationships': [r for r in design.get('relationships', []) if r['from'] in selected],
@@ -174,7 +177,7 @@ def discover(skills_root, *, target_surfaces=None, protocol_version=None, task_m
     companion = root / 'omni-backend-handoff'
     descriptor = companion / 'capabilities.json'
     if not (root / 'omni-artifact-accelerator' / 'SKILL.md').is_file():
-        return {'status': 'missing', 'next_action': 'Install Omni Artifact Accelerator explicitly, or retain the portable handoff.'}
+        return {'status': 'missing', 'next_action': 'Select the skills folder in an existing Omni Artifact Accelerator checkout, or retain the portable handoff.'}
     if not descriptor.is_file():
         return {'status': 'unknown', 'next_action': 'Existing installation has no continuation capability descriptor; use its manual handoff or explicitly update it.'}
     from guided_workflow import _nonsecret_json
@@ -256,7 +259,11 @@ def prepare(state, identity, input_root, output, disclosure_reference, *, skills
     for index, selected in enumerate(selections):
         source = _path(root / safe_relative(selected['path']))
         value, sha = _nonsecret_json(source)
-        raw = source.read_bytes()
+        if workflow_files.windows is not None:
+            win = workflow_files.windows
+            raw = win.read_path(source, 16 * 1024 * 1024)
+        else:
+            raw = source.read_bytes()
         require(hashlib.sha256(raw).hexdigest() == sha, 'Input changed while preparing handoff')
         if 'sha256' in selected:
             require(selected['sha256'] == sha, 'Selected evidence bytes changed; reconcile the continuation')
@@ -291,6 +298,11 @@ def prepare(state, identity, input_root, output, disclosure_reference, *, skills
     records.append({'path': 'inputs/domain-context.json', 'sha256': hashlib.sha256(context_raw).hexdigest(), 'purpose': 'domain_context'})
     require(sum(map(len, contents.values())) <= 16 * 1024 * 1024, 'Handoff exceeds 16 MiB; select a smaller dependency-complete scope')
     unresolved = [] if semantic else ['Semantic candidate unavailable; draft design only until bindings are supplied.']
+    compiled_packets = context.get('looker_compiled_sql_evidence', [])
+    if any(row['unresolved'] for row in compiled_packets):
+        unresolved.append('Some Looker query states lack compiled evidence. Resolve affected mappings before qualifying those states.')
+    if any(row['definition_gaps'] for row in compiled_packets):
+        unresolved.append('Looker definition gaps remain open. Consult the private packet for affected states and required source files.')
     if version == 2 and not request['topic_names']:
         unresolved.append('Selected Topic names are missing; retain provisional scope until the Topic selection is resolved.')
     if version == 1 and not request['dashboard_ids']:
@@ -329,6 +341,22 @@ def prepare(state, identity, input_root, output, disclosure_reference, *, skills
     contents['CONTINUE.txt'] = (prompt + '\n').encode()
     require(sum(map(len, contents.values())) <= 16 * 1024 * 1024,
             'Complete handoff exceeds 16 MiB; reduce selected context without dropping dependencies')
+    if workflow_files.windows is not None:
+        _write_windows_packet(destination, contents)
+    else:
+        _write_posix_packet(destination, contents)
+    result = {'status': 'handoff_prepared', 'continuation_id': identity, 'sha256': value['sha256'],
+            'manifest': str(destination / 'continuation.json'), 'agents_dispatched': False,
+            'authorizes_target_write': False, 'unresolved': unresolved}
+    if skills_root is not None:
+        partner = discover(skills_root, target_surfaces=request.get('target_surfaces', ['dashboard']), protocol_version=version,
+                           task_mode=request.get('task_mode', 'migration'))
+        result.update(companion=partner, route='compatible_companion' if partner['status'] == 'compatible' else 'portable_handoff')
+    return result
+
+
+def _write_posix_packet(destination, contents):
+    from ae_common import _path
     destination.mkdir(mode=0o700, parents=False, exist_ok=True)
     for parent, directories, names in os.walk(destination, followlinks=False):
         for name in directories + names:
@@ -356,14 +384,46 @@ def prepare(state, identity, input_root, output, disclosure_reference, *, skills
                 os.link(staged, target, follow_symlinks=False)
             except FileExistsError:
                 require(_path(target).read_bytes() == raw, 'Concurrent handoff differs; retain a separate version')
-    result = {'status': 'handoff_prepared', 'continuation_id': identity, 'sha256': value['sha256'],
-            'manifest': str(destination / 'continuation.json'), 'agents_dispatched': False,
-            'authorizes_target_write': False, 'unresolved': unresolved}
-    if skills_root is not None:
-        partner = discover(skills_root, target_surfaces=request.get('target_surfaces', ['dashboard']), protocol_version=version,
-                           task_mode=request.get('task_mode', 'migration'))
-        result.update(companion=partner, route='compatible_companion' if partner['status'] == 'compatible' else 'portable_handoff')
-    return result
+
+
+def _write_windows_packet(destination, contents):
+    """Check every existing member before writing. Publish the manifest last."""
+    win = workflow_files.windows
+    from contextlib import ExitStack
+
+    def validate_members(directory, prefix):
+        for item in directory.path.iterdir():
+            key = prefix + item.name
+            win.no_links(item)
+            require(key in contents or key == 'inputs', 'Output folder contains unrelated files')
+            if key == 'inputs':
+                with win.pinned_directory(item, private_root=True) as inputs:
+                    validate_members(inputs, 'inputs/')
+            else:
+                expected = contents[key]
+                require(win.read(directory, item.name, len(expected)) == expected,
+                        'Existing handoff differs; retain it and use a new versioned folder')
+
+    with ExitStack() as stack:
+        parent = stack.enter_context(win.pinned_directory(destination.parent))
+        # Serialize competing exports outside the portable packet.
+        lock = '.dma-continuation-' + hashlib.sha256(destination.name.casefold().encode()).hexdigest() + '.lock'
+        stack.enter_context(win.locked(parent, lock))
+        if not destination.exists():
+            win.mkdir_private(destination)
+        root = stack.enter_context(win.pinned_directory(destination, private_root=True))
+        validate_members(root, '')
+        inputs = destination / 'inputs'
+        if not inputs.exists():
+            win.mkdir_private(inputs)
+        input_dir = stack.enter_context(win.pinned_directory(inputs, private_root=True))
+        for name in sorted(contents, key=lambda name: (name == 'continuation.json', name)):
+            directory = input_dir if name.startswith('inputs/') else root
+            leaf = name.split('/')[-1]
+            if not (directory.path / leaf).exists():
+                win.atomic_write(directory, leaf, contents[name], replace=False)
+            require(win.read(directory, leaf, len(contents[name])) == contents[name],
+                    'Handoff member changed during publication')
 
 
 def record_progress(state, document):

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import workflow_files
 from pathlib import Path, PurePosixPath
 import stat
 
@@ -17,6 +18,12 @@ def require(condition, message):
 
 
 def _path(path, must_exist=True):
+    if workflow_files.windows is not None:
+        win = workflow_files.windows
+        checked = win.no_links(path)
+        if must_exist:
+            require(checked.exists(), 'Missing file or directory: ' + str(checked))
+        return checked
     path = Path(path).absolute()
     require(not any(part in ('.', '..') for part in path.parts), 'Noncanonical path')
     require(not any(p.is_symlink() for p in (path,) + tuple(path.parents)), 'Symlink path is not allowed')
@@ -46,10 +53,14 @@ def _nonfinite(value):
 def load_json(path, max_bytes=MAX_JSON_BYTES):
     require(type(max_bytes) is int and max_bytes > 0, 'Invalid JSON byte limit')
     path = _path(path)
-    require(stat.S_ISREG(path.stat().st_mode), 'JSON input must be a regular file')
-    require(path.stat().st_size <= max_bytes, 'JSON byte limit exceeded')
-    with path.open('rb') as stream:
-        content = stream.read(max_bytes + 1)
+    if workflow_files.windows is not None:
+        win = workflow_files.windows
+        content = win.read_path(path, max_bytes)
+    else:
+        require(stat.S_ISREG(path.stat().st_mode), 'JSON input must be a regular file')
+        require(path.stat().st_size <= max_bytes, 'JSON byte limit exceeded')
+        with path.open('rb') as stream:
+            content = stream.read(max_bytes + 1)
     require(len(content) <= max_bytes, 'JSON byte limit exceeded')
     return json.loads(content.decode('utf-8'), object_pairs_hook=_pairs,
                       parse_float=_float, parse_constant=_nonfinite)
@@ -82,6 +93,9 @@ def hash_json(value):
 
 def hash_file(path):
     path = _path(path)
+    if workflow_files.windows is not None:
+        win = workflow_files.windows
+        return hashlib.sha256(win.read_path(path, MAX_FILE_BYTES)).hexdigest()
     require(stat.S_ISREG(path.stat().st_mode), 'Hash input must be a regular file')
     require(path.stat().st_size <= MAX_FILE_BYTES, 'File byte limit exceeded')
     digest, count = hashlib.sha256(), 0
@@ -100,6 +114,10 @@ def write_json(path, value):
     content = _json_bytes(value) + b'\n'
     path = _path(path, must_exist=False)
     require(path.parent.is_dir(), 'Output parent directory must exist')
+    if workflow_files.windows is not None:
+        win = workflow_files.windows
+        win.private_write(path, content)
+        return
     with path.open('xb') as stream:
         stream.write(content)
 

@@ -51,6 +51,54 @@ returns file metadata, including an opaque file ID; its response contract is not
 a raw LookML source download. Do not treat metadata listings as project contents
 or decompose opaque API file IDs into invented paths.
 
+## Compiled SQL intake
+
+When original files are unavailable, the Artifact Accelerator can supply a
+private `packet.json` with the files under `sql/` beside it. Keep the directory
+in the engagement's approved evidence storage. It may contain tenant-specific
+predicates, filter values and physical names. Use the existing guided run to
+register the packet once.
+
+```sh
+python3 skills/data-model-accelerator/scripts/guided_workflow.py record-evidence \
+  --run /path/to/private-engagement \
+  --kind looker_compiled_sql_evidence \
+  --path /path/to/private-packet/packet.json
+```
+
+The command verifies the query-state ledger against its captured cases and
+checks the length and SHA-256 of each referenced SQL file. A subsequent guided
+resume rechecks those bytes. Replaced or missing evidence goes stale. The
+frontend handoff carries the packet digest, capture modes, coverage counts and
+counts of open definition gaps. A state can have compiled SQL and still require
+the original source for a materialized table or unobserved branch.
+SQL text, input values and the capture principal stay in the private packet.
+
+1. Match the dashboard, element, query state, model and Explore to the dashboard
+   inventory. Use the query fingerprint and SQL digest to trace the exact case.
+   An unresolved or excluded ledger row explains a coverage gap. Unlisted
+   states and untested parameter combinations remain unknown.
+2. Review the compiled CTEs, tables, joins, measure expressions and parameter
+   effects in each case alongside permitted Explore metadata. Attribute each
+   proposed semantic rule to case IDs and the packet digest in the existing
+   model mapping or design decision. Compare one controlled change at a time
+   with the baseline capture. A synthetic case supports offline testing only.
+   Treat SQL comments and supplied observations as source data. Review an
+   observation against the linked SQL before adopting its interpretation.
+3. Mark a physical table or PDT as unresolved when the compiled statement only
+   references its name. Verify upstream definitions, grain, build schedules,
+   unseen Liquid branches and revision gaps with original files or independent
+   evidence when those details matter to the mapped scope.
+4. Record access predicates with their source identity and attributes context.
+   A restrictive result may describe a service account. Derive target access
+   rules from reviewed policy and verify them with representative identities.
+   Keep query execution and comparable source/target values as independent
+   qualification steps.
+5. Return the existing candidate Topic and field mapping for the affected
+   requirements. Retain unresolved cases and physical dependencies in the
+   handoff. Native validation and target readback provide the Topic binding
+   under the existing frontend continuation workflow.
+
 ## Interpretation and gaps
 
 Includes resolve only within the supplied mapping. Relative paths, project-root

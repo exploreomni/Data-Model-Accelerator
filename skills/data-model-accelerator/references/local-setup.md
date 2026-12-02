@@ -1,0 +1,27 @@
+# Use an existing checkout with no installation
+
+Open the folder that contains the approved accelerator checkout in your coding assistant. A complete skill folder also works. The same prompt applies on Windows, macOS and Linux:
+
+> Use the Data Model Accelerator and Omni Artifact Accelerator from my local copies. Nothing can be installed. Continue from my saved answers, model decisions and existing source captures. Check which operations work in this workspace, use the normal review gates and tell me the exact next step if something is blocked.
+
+## Agent entry and recovery
+
+1. Locate the selected checkout, the user's existing input folder and any existing engagement. An installation check confirms which code is present. The read-only `workspace-check` tests the interpreter and filesystem for this operation. Verify the exact script selection on resume. A separate checkout containing a fix may be used for a start that never wrote a revision.
+2. Use an existing approved Python interpreter. On Windows, check the running agent's interpreter or an existing `py -3` or `python.exe`. A Microsoft Store alias by itself is insufficient. Run the local helper directly, without package activation, admin rights, WSL or a vendor connection. Windows PowerShell 5.1 and 7 both support this command from the checkout, with `$workspace` set to an existing local parent:
+
+   ```powershell
+   $guided = Join-Path (Get-Location) 'skills/data-model-accelerator/scripts/guided_workflow.py'
+   py -3 -I -S -B "$guided" workspace-check --workspace "$workspace"
+   ```
+
+   The native Windows preview uses Windows 11 x64, existing 64-bit x64 Python 3.9+ and fixed local NTFS. Existing source files can be read in their approved location. Choose a new run folder beside the source and let the helper create it with a private ACL. Keep private captures out of the checkout. For an existing run, add `--run "$run"` to the workspace check. On macOS/Linux, the same helper and arguments can be called with the existing `python3`.
+
+3. **Choose start or resume from the files.** If a committed `state.json` or a recoverable revision exists, use `resume --run "$run"`. If the previous start stopped before its first revision, supply the existing nonsecret answers file to `start --repo "$source" --run "$run" --answers "$answers"`. Use the actual paths from the workspace. Preserve any nonempty folder of uncertain origin. Do not restart a registered engagement or move evidence to get around a failing check.
+4. Inventory existing captures by their original path and hash. Raw SQL files, screenshots or API exports can support discovery. A generated-SQL evidence packet can also be registered via `record-evidence --kind looker_compiled_sql_evidence --path ...`. Keep unknown source queries, filter states, identities and parity in the outstanding work. Reuse intact evidence before requesting any new source activity. Hand the reviewed Topic and original source IDs to the Artifact Accelerator through the normal continuation protocol.
+5. **When an operation is unavailable**, report the operation, the reason and what the agent preserved. On a machine without an approved interpreter or suitable private storage, the agent can still conduct the interview, reconcile supplied metadata, and organize a draft inventory of evidence references in the approved workspace. Leave executable gates pending. Keep separate authorization for live access, grants, warehouse execution and publishing. A local capture or transport that requires another runtime can wait while local design work continues.
+
+The Windows path is a preview for scoped local work. Optional validation engines, live transports and release helpers each have their own requirements. A connector can provide permitted discovery under its own identity. Its presence alone does not qualify a local operation.
+
+## Maintainer verification
+
+From the DMA checkout, run `py -3 -I -S -B -m unittest discover -s tests -p "test_windows*.py" -v` on a Windows 11 x64 machine with a fixed local NTFS temporary directory. Check the native test results and skips separately from the routing simulations. Both accelerators carry their own copy of the same first-party Windows file helper so either can run on its own.
