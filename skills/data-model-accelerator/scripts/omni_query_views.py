@@ -24,7 +24,7 @@ def _need(ok, code):
     if not ok:raise QueryViewError(code)
 
 
-def analyze_query_views(files,context,topic=None):
+def analyze_query_views(files,context,topic=None,*,_suggestion_topics=None):
     """Resolve private definitions and derived outputs from supplied exact inputs.
 
     Return status/findings/descriptors/effective_views/binding_origins and pins.
@@ -144,12 +144,15 @@ def analyze_query_views(files,context,topic=None):
                             issue(code,paths[owner],'/filters/'+name+'/'+prop)
                         if not grants_resolve(declaration.get('required_access_grants',[]),context['access_grants']):
                             issue('access.grant_unresolved',paths[owner],'/filters/'+name+'/required_access_grants')
+        # A Topic override is checked on a temporary single-Topic snapshot.
+        # Its suggestion sources can still name other Topics in the original model.
+        suggestion_topics=topics if _suggestion_topics is None else _suggestion_topics
         for key, role in roles.items():
             if role!='filters':continue
             owner, name=key.split('.');control=resolved[owner]['filters'][name];loc='/filters/'+name
             if 'suggest_from_topic' in control:
                 source_topic=control['suggest_from_topic']
-                if type(source_topic) is not str or source_topic not in topics:
+                if type(source_topic) is not str or source_topic not in suggestion_topics:
                     issue('filter_only.suggestion_topic_unresolved',paths[owner],loc+'/suggest_from_topic')
                 if 'suggest_from_field' not in control:
                     issue('filter_only.suggestion_field_required',paths[owner],loc+'/suggest_from_topic')

@@ -1595,7 +1595,7 @@
     "checker": {
       "description": "Bounded omni-static-v2-2026-10-05 core/query static contract; local synthetic tests, no native acceptance.",
       "path": "scripts/omni_contract.py",
-      "sha256": "31e1a588adca922d76dcf4b556534e373f62c60871fdc8b98ba8c943e88499a7"
+      "sha256": "24388d83574fb9a2a96f743a5319f287ff693a9d0ca3ca57aa1e6eb9e1fb7199"
     },
     "destination_capture": {
       "description": "Scoped authored/effective capture and byte pins for existing destinations.",
@@ -1640,7 +1640,7 @@
     "queries": {
       "description": "Bounded modeled/read-only SQL query output and population lineage; local independent comparisons, no native compiler.",
       "path": "scripts/omni_query_views.py",
-      "sha256": "feed15d03083141a041e4415fc56f4572134000ebca84c3e8014b38dba109773"
+      "sha256": "94079d9009b1d5f6c5e2b609196efb5828f7781f9a2a9bdcadcac4d49b8253bf"
     },
     "reuse_impact": {
       "description": "Effective before/after Topic impact and pending branch checks.",

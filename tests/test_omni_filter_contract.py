@@ -106,6 +106,17 @@ class FilterContractTests(unittest.TestCase):
         self.assertIn('mirror.window',scope)
         self.assertIn('mirror.local',scope)
 
+    def test_scoped_control_retains_model_wide_suggestion_topic(self):
+        # This independent query needs only the shared view namespace.
+        self.modeled().pop('topic')
+        self.control.update(suggest_from_field='events.id', suggest_from_topic='elsewhere')
+        self.docs['elsewhere.topic'] = {'base_view':'events', 'joins':{}, 'fields':['events.id']}
+        self.topic['views'] = {'events':{'filters':{'window':{'label':'Local label'}}}}
+        checked = self.checked()
+        self.assertEqual('passed', checked['status'], checked['findings'])
+        del self.docs['elsewhere.topic']
+        self.assertIn('filter_only.suggestion_topic_unresolved', self.codes(self.checked()))
+
     def test_control_can_filter_without_becoming_a_column_or_result(self):
         query = self.modeled()
         self.topic['always_where_filters']={'events.include_future':{'is':False}}

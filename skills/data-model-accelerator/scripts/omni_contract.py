@@ -363,7 +363,7 @@ def check_model(files, context=None, *, _scoped=False, _known_topics=None):
     derived_columns={}
     if any('query' in obj or 'sql' in obj for obj in resolved.values()):
         from omni_query_views import analyze_query_views
-        query_report=analyze_query_views(files,context)
+        query_report=analyze_query_views(files,context,_suggestion_topics=_known_topics)
         report['query_views']=query_report['descriptors']
         for finding in query_report['findings']:
             issue(finding['code'],finding['path'],finding['location'],finding['severity']=='unsupported')
