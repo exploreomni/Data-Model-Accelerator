@@ -331,6 +331,8 @@ The target request in the source plan and guided workflow is only planned. Prepa
 
 The role covers models, views, relationships, topics, query views, advanced composition and AI context through the versioned capability matrix. A documented feature can still be unsupported by generation or native execution. Preserve unknown constructs, original scope and unresolved meanings. Pinned upstream guidance never grants permission to merge, publish, refresh production, or weaken the accelerator's privacy and release gates.
 
+For every **existing Omni destination**, including migrations from other BI tools, capture its authored and effective layers and bind the reviewed physical tables before generating semantic files. Follow [existing-view reuse](references/omni-delivery.md#reuse-an-existing-model). Resume by refreshing the destination receipt and its dependent semantic review. Preserve independent source captures and completed interviews.
+
 For existing Omni input, follow [omni-inventory.md](references/omni-inventory.md).
 Keep authored/effective bytes separate, reconcile an independently supplied scope
 inventory, and propose hash-bound leaf edits. Opaque blocks and inherited defaults

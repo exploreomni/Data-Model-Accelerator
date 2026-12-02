@@ -10,6 +10,8 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
+from omni_identity import (CONTEXT_KEYS, IdentityError, context_names, file_kind, identity_diagnostics,
+                           implicit_table_name, model_identity, physical_namespace)
 
 try:
     import yaml
@@ -41,7 +43,12 @@ LIST = {'tags','synonyms','aliases','required_access_grants'}
 COMMON = TEXT | {'hidden','ignored','tags','required_access_grants','display_order'}
 DIM = COMMON | {'sql','primary_key','convert_tz','timeframes','week_start_day','format','aliases','synonyms','order_by_field'}
 MEASURE = COMMON | {'sql','aggregate_type','format','aliases','synonyms','filters','percentile','custom_primary_key_sql'}
-VIEW = COMMON | {'name','catalog','schema','table_name','extends','dimensions','measures','query','sql'}
+FILTER_ONLY = {'type', 'label', 'description', 'hidden', 'display_order', 'group_label', 'view_label',
+               'aliases', 'bind_to', 'default_filter', 'filter_single_select_only', 'suggestion_list',
+               'suggest_from_field', 'suggest_from_topic', 'required_access_grants', 'ignored_props'}
+FIELD_CATEGORIES = ('dimensions', 'measures', 'filters')
+FILTER_TYPES = {'boolean', 'column', 'number', 'string', 'timestamp'}
+VIEW = COMMON | {'name','catalog','schema','table_name','extends','query','sql'} | set(FIELD_CATEGORIES)
 TOPIC = COMMON | {'base_view','joins','relationships','fields','ai_fields','access_filters','week_start_day','default_row_limit','views','extends','default_filters','always_where_filters'}
 MODEL = {'week_start_day','label','description','ai_context','fiscal_month_offset','default_timeframes'}
 RELATION = {'join_from_view','join_to_view','join_type','on_sql','relationship_type','reversible'}
@@ -62,6 +69,45 @@ def _sha(value):
 
 def _names(value):
     return type(value) is list and all(type(x) is str and NAME.fullmatch(x) for x in value) and len(set(value)) == len(value)
+
+
+def grants_resolve(declared, available):
+    return type(available) is list and type(declared) is list and all(type(item) is str and
+           all(atom in available for atom in re.split(r'[|&]', item)) for item in declared)
+
+
+def filter_only_issues(definition):
+    """Validate declaration shapes after inheritance, without evaluating any inputs."""
+    kind = definition.get('type')
+    if 'type' in definition and (type(kind) is not str or kind not in FILTER_TYPES):
+        yield 'filter_only.type', 'type'
+    if 'filter_single_select_only' in definition and type(definition['filter_single_select_only']) is not bool:
+        yield 'filter_only.single_select', 'filter_single_select_only'
+    if 'suggestion_list' in definition:
+        options = definition['suggestion_list']
+        if type(options) is not list or any(
+                type(row) is not dict or not {'value'} <= set(row) <= {'value', 'label'}
+                or type(row['value']) not in (str, int, float, bool)
+                or type(row['value']) is str and not row['value'].strip()
+                or 'label' in row and not _text(row['label']) for row in options):
+            yield 'filter_only.suggestion_list', 'suggestion_list'
+    if 'bind_to' in definition and (type(definition['bind_to']) is not list or
+                                    not all(_text(ref) for ref in definition['bind_to'])):
+        yield 'filter_only.bind_to', 'bind_to'
+    if 'ignored_props' in definition:
+        props = definition['ignored_props']
+        if type(props) is not dict or any(not _text(k) or (v is not True and v != 'shallow') for k, v in props.items()):
+            yield 'filter_only.ignored_props', 'ignored_props'
+
+
+def filter_only_references(definition):
+    """Yield only declared references, preserving literals and suggestion labels."""
+    if 'suggest_from_field' in definition:
+        yield 'suggest_from_field', definition['suggest_from_field'], 'filter_only.suggestion_value_field_required'
+    bound = definition.get('bind_to')
+    if type(bound) is list:
+        for index, reference in enumerate(bound):
+            yield 'bind_to/'+str(index), reference, 'filter_only.bind_value_field_required'
 
 
 def _bounded(value):
@@ -124,7 +170,7 @@ def relationship_reversible(relation):
             relation.get('relationship_type') in ('one_to_one', 'many_to_many', 'one_to_many'))
 
 
-def check_model(files, context=None, *, _scoped=False):
+def check_model(files, context=None, *, _scoped=False, _known_topics=None):
     """Check the documented bounded subset; unknown behavior is unsupported.
 
     files is the exact complete native candidate, keyed by relative model paths.
@@ -156,25 +202,19 @@ def check_model(files, context=None, *, _scoped=False):
         issue('input.encoding'); return finish()
     if yaml is None:
         issue('runtime.yaml_unavailable', unsupported=True); return finish()
+    try:
+        view_names, default_schema = context_names({} if context is None else context)
+    except IdentityError as error:
+        issue(str(error)); return finish()
     definitions, paths, topics, model, global_relations = {}, {}, {}, {}, []
     models_seen, rel_seen, all_names = False, False, set()
     for index, (path, text) in enumerate(sorted(files.items())):
         relative = PurePosixPath(path)
-        if (not re.fullmatch(r'[A-Za-z0-9_./-]+', path) or relative.is_absolute()
+        if (not re.fullmatch(r'[A-Za-z0-9_ ./-]{1,1024}', path) or not relative.parts or relative.is_absolute()
                 or '..' in relative.parts or str(relative) != path):
             issue('input.path', 'artifact['+str(index)+']'); continue
-        name = relative.name
-        if name.endswith(('.yaml','.yml')):
-            name = name.rsplit('.',1)[0]
-        kind = 'view' if name.endswith('.view') else 'topic' if name.endswith('.topic') else name
-        identity = name[:-len('.query.view')] if name.endswith('.query.view') else name.rsplit('.',1)[0] if kind in ('view','topic') else name
-        if kind not in ('view','topic','model','relationships'):
+        if file_kind(path, view_names) is None:
             issue('artifact.unsupported', path, unsupported=True); continue
-        if (kind, identity) in all_names:
-            issue('artifact.duplicate_identity', path); continue
-        all_names.add((kind, identity))
-        if kind in ('view','topic') and not NAME.fullmatch(identity):
-            issue('artifact.name', path); continue
         try:
             obj = _load(text)
         except ValueError as error:
@@ -182,6 +222,18 @@ def check_model(files, context=None, *, _scoped=False):
             issue(code, path, unsupported=code=='yaml.anchors_unsupported'); continue
         except (yaml.YAMLError, RecursionError, TypeError, UnicodeError):
             issue('yaml.invalid', path); continue
+        namespace = physical_namespace(obj)
+        try:
+            kind, identity = model_identity(path, view_names, default_schema, **namespace)
+        except IdentityError as error:
+            issue(str(error), path); continue
+        if kind is None:
+            issue('artifact.name', path); continue
+        for code in identity_diagnostics(path, view_names, default_schema, **namespace):
+            report.setdefault('identity_diagnostics', []).append({'path': path, 'code': code})
+        if (kind, identity) in all_names:
+            issue('artifact.duplicate_identity', path); continue
+        all_names.add((kind, identity))
         if kind == 'relationships':
             global_relations = obj; rel_seen = True
         elif type(obj) is not dict:
@@ -203,7 +255,7 @@ def check_model(files, context=None, *, _scoped=False):
         except (ValueError, TypeError, OverflowError, RecursionError):
             valid_context = False; issue('context.invalid'); context = {}
     required = {'schema_version','kind','warehouse','environment','catalogue_sha256','bindings','inherited_views','default_catalog','user_attributes','access_grants'}
-    if valid_context and (type(context) is not dict or set(context) != required
+    if valid_context and (type(context) is not dict or set(context) - CONTEXT_KEYS != required
             or type(context.get('schema_version')) is not int or context['schema_version'] != 1
             or context.get('kind') != 'omni_model_context' or type(context.get('warehouse')) is not str or context['warehouse'] not in DIALECTS
             or not _text(context.get('environment')) or not _sha(context.get('catalogue_sha256'))
@@ -257,7 +309,7 @@ def check_model(files, context=None, *, _scoped=False):
             elif not _text(obj['format']): issue('format.string_required',path,loc+'/format')
             elif '{{' in obj['format']: issue('format.template_unqualified',path,loc+'/format',True)
         if 'required_access_grants' in obj and type(obj['required_access_grants']) is list:
-            if any(type(g) is not str or g not in context['access_grants'] for g in obj['required_access_grants']):
+            if not grants_resolve(obj['required_access_grants'], context['access_grants']):
                 issue('access.grant_unresolved',path,loc+'/required_access_grants')
     if models_seen:
         keys(model, MODEL, model_path, '')
@@ -311,7 +363,7 @@ def check_model(files, context=None, *, _scoped=False):
     derived_columns={}
     if any('query' in obj or 'sql' in obj for obj in resolved.values()):
         from omni_query_views import analyze_query_views
-        query_report=analyze_query_views(files,context)
+        query_report=analyze_query_views(files,context,_suggestion_topics=_known_topics)
         report['query_views']=query_report['descriptors']
         for finding in query_report['findings']:
             issue(finding['code'],finding['path'],finding['location'],finding['severity']=='unsupported')
@@ -335,11 +387,16 @@ def check_model(files, context=None, *, _scoped=False):
             for prop, expected in (('catalog',catalog),('schema',schema),('table_name',ns['table'])):
                 actual = obj.get(prop)
                 if prop=='catalog' and actual is None and default is not None: actual=default['value']
+                if prop=='schema' and actual is None and schema is not None and default_schema:
+                    if default_schema == schema or default_schema == str(catalog) + '.' + schema:
+                        actual = schema
+                if prop=='table_name' and prop not in obj and path in files and not obj.get('extends'):
+                    actual = implicit_table_name(path, expected)
                 if expected is None:
                     if actual is not None: issue('binding.namespace_mismatch',path,'/'+prop)
                 elif actual is None: issue('binding.namespace_unresolved',path,'/'+prop)
                 elif actual != expected: issue('binding.namespace_mismatch',path,'/'+prop)
-        for category, allowed in (('dimensions',DIM),('measures',MEASURE)):
+        for category, allowed in (('dimensions',DIM),('measures',MEASURE),('filters',FILTER_ONLY)):
             declared = obj.get(category,{})
             if type(declared) is not dict: issue('field.mapping_required',path,'/'+category); continue
             for name, definition in declared.items():
@@ -350,6 +407,10 @@ def check_model(files, context=None, *, _scoped=False):
                 if qualified in fields: issue('field.duplicate_identity',path,loc); continue
                 fields[qualified] = (category,definition,view); field_paths[qualified]=(path,loc); edges[qualified]=set()
                 keys(definition,allowed,path,loc)
+                if category=='filters':
+                    for code, key in filter_only_issues(definition):
+                        issue(code,path,loc+'/'+key)
+                    continue
                 if 'type' in definition or 'aggregate_type' in definition and category=='dimensions':
                     issue('field.parameter_placement',path,loc)
                 if 'timeframes' in definition:
@@ -383,7 +444,8 @@ def check_model(files, context=None, *, _scoped=False):
             if match['time'].lower() not in TIMEFRAMES: issue('reference.timeframe',path,loc)
             if match['time'].lower() in ('fiscal_year','fiscal_quarter') and type(model.get('fiscal_month_offset')) is not int:
                 issue('calendar.fiscal_offset_required',path,loc)
-            if fields[target][0]!='dimensions': issue('reference.timeframe_on_measure',path,loc)
+            if fields[target][0]=='filters': issue('reference.timeframe_on_filter_only',path,loc)
+            elif fields[target][0]!='dimensions': issue('reference.timeframe_on_measure',path,loc)
             elif target not in temporal: issue('reference.temporal_type_unresolved',path,loc,True)
         if fields[target][1].get('ignored') is True: issue('reference.ignored_field',path,loc)
         return target
@@ -392,15 +454,18 @@ def check_model(files, context=None, *, _scoped=False):
         if not _text(value): issue('sql.string_required',path,loc); return
         if '__dma_ref_' in value:
             issue('sql.reserved_marker',path,loc,True); return
+        if '{{' in value or '{%' in value:
+            issue('sql.template_unqualified',path,loc,True); return
         refs=[]
         def replace(match):
             target=reference(match[1],current,path,loc,scope)
+            if target and fields[target][0]=='filters':
+                issue('reference.filter_only_in_sql',path,loc)
             refs.append(target)
             if field_id and target: edges[field_id].add(target)
             return '__dma_ref_'+str(len(refs)-1)
         cooked=REF.sub(replace,value)
         if '${' in cooked: issue('reference.invalid',path,loc); return
-        if '{{' in cooked or '{%' in cooked: issue('sql.template_unqualified',path,loc,True); return
         if sqlglot is None or warehouse is None: issue('sql.runtime_or_dialect_unavailable',path,loc,True); return
         try:
             trees=sqlglot.parse(cooked,read=DIALECTS[warehouse],error_message_context=0)
@@ -434,14 +499,15 @@ def check_model(files, context=None, *, _scoped=False):
             physical=tree.name.upper() if warehouse=='snowflake' and not tree.this.args.get('quoted') else tree.name
             if (fields[field_id][1].get('timeframes') or 'week_start_day' in fields[field_id][1]) and columns.get(physical) not in ('date','timestamp','unknown',None):
                 issue('field.timeframe_non_temporal',path,loc)
-    def filters_check(value,current,path,loc,field_id=None,scope=None):
+    def filters_check(value,current,path,loc,field_id=None,scope=None,allow_controls=False):
         if type(value) is not dict:
             issue('filter.mapping_required',path,loc);return
         for ref,condition in value.items():
             target=reference(ref,current,path,loc,scope)
             if target:
                 if field_id:edges[field_id].add(target)
-                if fields[target][0]!='dimensions':issue('filter.dimension_required',path,loc)
+                if fields[target][0]!='dimensions' and not (allow_controls and fields[target][0]=='filters'):
+                    issue('filter.dimension_required',path,loc)
             if type(condition) is not dict or len(condition)!=1:
                 issue('filter.condition_unqualified',path,loc,True);continue
             operator,operand=next(iter(condition.items()))
@@ -460,10 +526,23 @@ def check_model(files, context=None, *, _scoped=False):
     # resolving references to their bracket timeframes.
     for qualified,(category,definition,view) in fields.items():
         value=definition.get('sql'); path,loc=field_paths[qualified]
-        if value is not None and type(value) is str and not REF.search(value):
+        if category!='filters' and value is not None and type(value) is str and not REF.search(value):
             sql_check(value,view,path,loc+'/sql',qualified,aggregate=definition.get('aggregate_type'))
     for qualified,(category,definition,view) in fields.items():
         path,loc=field_paths[qualified]; value=definition.get('sql')
+        if category=='filters':
+            for prop, target_ref, wrong_role in filter_only_references(definition):
+                at=loc+'/'+prop; target=reference(target_ref,view,path,at)
+                if target and fields[target][0]=='filters':issue(wrong_role,path,at)
+            if 'suggest_from_topic' in definition:
+                topic_ref=definition['suggest_from_topic']
+                if not _text(topic_ref) or topic_ref not in (topics if _known_topics is None else _known_topics):
+                    issue('filter_only.suggestion_topic_unresolved',path,loc+'/suggest_from_topic')
+                if 'suggest_from_field' not in definition:
+                    issue('filter_only.suggestion_field_required',path,loc+'/suggest_from_topic')
+            if 'default_filter' in definition:
+                filters_check({qualified:definition['default_filter']},view,path,loc+'/default_filter',allow_controls=True)
+            continue
         if value is not None and (type(value) is not str or REF.search(value)):
             sql_check(value,view,path,loc+'/sql',qualified,aggregate=definition.get('aggregate_type'))
         if 'custom_primary_key_sql' in definition:
@@ -519,11 +598,13 @@ def check_model(files, context=None, *, _scoped=False):
                 existing=resolved.get(alias,{})
                 scoped_definition=_merge(existing,definition)
                 existing_path=paths.get(alias)
-                if existing_path in scoped_files:scoped_files.pop(existing_path)
-                scoped_files[alias+'.view']=yaml.safe_dump(scoped_definition,sort_keys=True)
+                scoped_path = existing_path if existing_path in scoped_files else alias+'.view'
+                if scoped_path in scoped_files and scoped_path != existing_path:
+                    issue('topic.view_path_collision',path,'/views');continue
+                scoped_files[scoped_path]=yaml.safe_dump(scoped_definition,sort_keys=True)
             flat=copy.deepcopy(topic);flat.pop('views')
             scoped_files[path]=yaml.safe_dump(flat,sort_keys=True)
-            scoped=check_model(scoped_files,scoped_context,_scoped=True)
+            scoped=check_model(scoped_files,scoped_context,_scoped=True,_known_topics=set(topics))
             for finding in scoped['findings']:
                 issue(finding['code'],path,'/views'+finding['location'],finding['severity']=='unsupported')
             report['topic_scopes'][topic_name]=scoped['topic_scopes'].get(topic_name,{})
@@ -592,7 +673,7 @@ def check_model(files, context=None, *, _scoped=False):
                  'selection_origins':{key:'explicit' if key in topic else 'default' for key in ('fields','ai_fields')},
                  'ai_fields_is_access_control':False}
         for key in ('default_filters','always_where_filters'):
-            if key in topic:filters_check(topic[key],base,path,'/'+key,scope=included)
+            if key in topic:filters_check(topic[key],base,path,'/'+key,scope=included,allow_controls=True)
         if 'default_row_limit' in topic and (type(topic['default_row_limit']) is not int or topic['default_row_limit']<=0):
             issue('topic.row_limit',path,'/default_row_limit')
         access=topic.get('access_filters',[])

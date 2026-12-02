@@ -6,10 +6,12 @@ It is structural evidence tied to exact files/context, never native qualificatio
 import copy
 import re
 from pathlib import PurePosixPath
+from omni_identity import CONTEXT_KEYS, IdentityError, context_names, file_kind, model_identity as _identity, physical_namespace
 
 from omni_contract import (_load, _merge, _bounded, canonical_hash, yaml, sqlglot, exp,
                            NAME, FIELD, REF, DIALECTS, NAMESPACE, DIM, MEASURE, TIMEFRAMES, _sha, MAX_FILES, MAX_BYTES, MAX_DEPTH,
-                           relationship_reversible)
+                           FIELD_CATEGORIES, FILTER_ONLY, filter_only_issues, filter_only_references,
+                           grants_resolve, relationship_reversible)
 
 VERSION = 'omni-derived-lineage-v1-2026-10-05'
 
@@ -22,15 +24,7 @@ def _need(ok, code):
     if not ok:raise QueryViewError(code)
 
 
-def _identity(path):
-    name=PurePosixPath(path).name
-    if name.endswith(('.yaml','.yml')):name=name.rsplit('.',1)[0]
-    for suffix,kind in (('.query.view','view'),('.view','view'),('.topic','topic')):
-        if name.endswith(suffix):return kind,name[:-len(suffix)]
-    return name,name
-
-
-def analyze_query_views(files,context,topic=None):
+def analyze_query_views(files,context,topic=None,*,_suggestion_topics=None):
     """Resolve private definitions and derived outputs from supplied exact inputs.
 
     Return status/findings/descriptors/effective_views/binding_origins and pins.
@@ -57,7 +51,7 @@ def analyze_query_views(files,context,topic=None):
         result['candidate_sha256']=canonical_hash(files);result['context_sha256']=canonical_hash(context)
         _need(type(context) is dict and context.get('warehouse') in DIALECTS and
               type(context.get('bindings')) is dict and type(context.get('inherited_views')) is dict,'query.context')
-        _need(set(context)=={'schema_version','kind','warehouse','environment','catalogue_sha256','bindings',
+        _need(set(context)-CONTEXT_KEYS=={'schema_version','kind','warehouse','environment','catalogue_sha256','bindings',
                              'inherited_views','default_catalog','user_attributes','access_grants'} and
               type(context['schema_version']) is int and context['schema_version']==1 and context['kind']=='omni_model_context'
               and _sha(context['catalogue_sha256']) and type(context['environment']) is str,'query.context')
@@ -69,17 +63,19 @@ def analyze_query_views(files,context,topic=None):
                   and type(binding['columns']) is dict and all(type(k) is str and k and type(v) is str
                   and v in ('string','number','date','timestamp','boolean','unknown') for k,v in binding['columns'].items()),'query.context_binding')
         _need(topic is None or type(topic) is str and NAME.fullmatch(topic),'query.topic')
+        view_names, default_schema = context_names(context)
         if yaml is None or sqlglot is None:
             issue('query.runtime_unavailable',unsupported=True);return finish()
         warehouse=context['warehouse'];dialect=DIALECTS[warehouse]
         definitions={};paths={};topics={};global_relations=[];model={}
         for path,text in sorted(files.items()):
             relative=PurePosixPath(path)
-            _need(re.fullmatch(r'[A-Za-z0-9_./-]+',path) and not relative.is_absolute() and
+            _need(re.fullmatch(r'[A-Za-z0-9_ ./-]{1,1024}',path) and relative.parts and not relative.is_absolute() and
                   '..' not in relative.parts and str(relative)==path,'query.path')
-            kind,name=_identity(path)
-            if kind not in ('view','topic','relationships','model'):continue
+            if file_kind(path, view_names) is None:continue
             obj=_load(text)
+            kind,name=_identity(path, view_names, default_schema, **physical_namespace(obj))
+            _need(kind is not None, 'query.object')
             if kind=='model':model=obj;continue
             if kind=='relationships':global_relations=obj;continue
             _need(NAME.fullmatch(name) and type(obj) is dict,'query.object')
@@ -125,7 +121,48 @@ def analyze_query_views(files,context,topic=None):
             origins[name]=origin;return resolved[name]
         for name in definitions:resolve(name)
         result['effective_views']=copy.deepcopy(resolved);result['binding_origins']=copy.deepcopy(origins)
+        if CONTEXT_KEYS.intersection(context):
+            result['view_paths'] = {name: path for name, path in paths.items() if path in files}
         descriptors={};active=set();field_active=set();field_cache={}
+        roles={}
+        for owner, definition in resolved.items():
+            _need(type(owner) is str and NAME.fullmatch(owner),'query.object')
+            for section in FIELD_CATEGORIES:
+                declarations=definition.get(section,{})
+                _need(type(declarations) is dict,'query.field_shape')
+                for name, declaration in declarations.items():
+                    if type(name) is not str or not NAME.fullmatch(name):
+                        issue('field.name',paths[owner],'/'+section+'/?');continue
+                    key=owner+'.'+name
+                    _need(key not in roles,'field.duplicate_identity')
+                    roles[key]=section
+                    if section=='filters':
+                        _need(type(declaration) is dict,'query.field_shape')
+                        if set(declaration)-FILTER_ONLY:
+                            issue('parameter.unsupported',paths[owner],'/filters/'+name,True)
+                        for code, prop in filter_only_issues(declaration):
+                            issue(code,paths[owner],'/filters/'+name+'/'+prop)
+                        if not grants_resolve(declaration.get('required_access_grants',[]),context['access_grants']):
+                            issue('access.grant_unresolved',paths[owner],'/filters/'+name+'/required_access_grants')
+        # A Topic override is checked on a temporary single-Topic snapshot.
+        # Its suggestion sources can still name other Topics in the original model.
+        suggestion_topics=topics if _suggestion_topics is None else _suggestion_topics
+        for key, role in roles.items():
+            if role!='filters':continue
+            owner, name=key.split('.');control=resolved[owner]['filters'][name];loc='/filters/'+name
+            if 'suggest_from_topic' in control:
+                source_topic=control['suggest_from_topic']
+                if type(source_topic) is not str or source_topic not in suggestion_topics:
+                    issue('filter_only.suggestion_topic_unresolved',paths[owner],loc+'/suggest_from_topic')
+                if 'suggest_from_field' not in control:
+                    issue('filter_only.suggestion_field_required',paths[owner],loc+'/suggest_from_topic')
+            for prop,ref,wrong_role in filter_only_references(control):
+                match=FIELD.fullmatch(ref) if type(ref) is str else None
+                if not match:
+                    issue('reference.invalid',paths[owner],loc+'/'+prop);continue
+                target=(match['view'] or owner)+'.'+match['field']
+                if target not in roles:issue('reference.unresolved',paths[owner],loc+'/'+prop)
+                elif roles[target]=='filters':issue(wrong_role,paths[owner],loc+'/'+prop)
         def physical(view,column):
             origin=origins.get(view);binding=bindings.get(origin,{})
             _need(type(binding.get('columns')) is dict and column in binding['columns'],'query.physical_column_unresolved')
@@ -143,30 +180,38 @@ def analyze_query_views(files,context,topic=None):
                 return matches[0]['physical_columns'],matches[0]['semantic_fields'],matches[0]['datatype']
             normalized=name.upper() if warehouse=='snowflake' and not quoted else name
             col=physical(view,normalized);return [col],[],col['datatype']
+        def check_sql_inputs(references, view):
+            for value in references:
+                match=FIELD.fullmatch(value)
+                if match:
+                    owner=match['view'] or view
+                    _need(roles.get(owner+'.'+match['field'])!='filters','reference.filter_only_in_sql')
         def expression(value,view):
             _need(type(value) is str and value.strip() and '__dma_' not in value,'query.expression')
             refs=[]
             def replace(match):refs.append(match[1]);return '__dma_f_'+str(len(refs)-1)
             cooked=REF.sub(replace,value)
             _need('${' not in cooked and '{{' not in cooked and '{%' not in cooked,'query.template_unqualified')
+            check_sql_inputs(refs,view)
             trees=sqlglot.parse(cooked,read=dialect,error_message_context=0)
             _need(len(trees)==1,'query.single_expression_required');tree=trees[0]
             _need(tree is not None and not any(isinstance(n,(exp.Query,exp.DDL,exp.DML,exp.Command,exp.Subquery,exp.Anonymous)) for n in tree.walk()),'query.expression_unqualified')
             columns=[];semantic=[];types=[]
             for node in tree.find_all(exp.Column):
                 if node.name.startswith('__dma_f_') and not node.table:
-                    reference=refs[int(node.name[8:])];dep=field(view,reference)
+                    reference=refs[int(node.name[8:])];dep=field(view,reference,'sql')
                     columns+=dep['physical_columns'];semantic+=dep['semantic_fields'];types.append(dep['datatype'])
                 else:
                     _need(not node.table and not node.db and not node.catalog,'query.expression_qualification')
                     cols,sem,kind=source_column(view,node.name,bool(node.this.args.get('quoted')))
                     columns+=cols;semantic+=sem;types.append(kind)
             return unique_columns(columns),sorted(set(semantic)),types[0] if type(tree) is exp.Column and len(types)==1 else 'unknown'
-        def filter_refs(value,view):
+        def filter_refs(value,view,allow_controls=False):
             _need(type(value) is dict,'query.filters_shape')
             refs=[];columns=[]
             for ref,condition in value.items():
-                dep=field(view,ref);refs+=dep['semantic_fields'];columns+=dep['physical_columns']
+                dep=field(view,ref,'predicate' if allow_controls else 'dimension_filter')
+                refs+=dep['semantic_fields'];columns+=dep['physical_columns']
                 _need(type(condition) is dict and len(condition)==1,'query.filter_unqualified')
                 op,operand=next(iter(condition.items()))
                 _need(op in ('is','not','greater_than','greater_than_or_equal_to','less_than','less_than_or_equal_to','contains','not_contains','starts_with','ends_with'),'query.filter_unqualified')
@@ -219,9 +264,28 @@ def analyze_query_views(files,context,topic=None):
                 output={'semantic_fields':sorted(set(semantic)),'physical_columns':unique_columns(columns),'datatype':datatype}
                 field_cache[key]=output;return output
             finally:field_active.remove(key)
-        def field(current,reference):
+        def field(current,reference,usage='value'):
             match=FIELD.fullmatch(reference) if type(reference) is str else None
             _need(match is not None,'query.field_reference')
+            owner=match['view'] or current; key=owner+'.'+match['field']
+            role=roles.get(key)
+            if role=='filters':
+                errors={'sql':'reference.filter_only_in_sql','output':'query.filter_only_output',
+                        'sort':'query.filter_only_sort','access':'access.dimension_required',
+                        'dimension_filter':'filter.dimension_required','bound':'filter_only.bind_value_field_required'}
+                _need(usage=='predicate',errors.get(usage,'query.filter_only_value'))
+                _need(not match['time'],'reference.timeframe_on_filter_only')
+                control=resolved[owner]['filters'][match['field']]
+                columns=[]; inputs={key}
+                bound_refs=control.get('bind_to',[])
+                _need(type(bound_refs) is list,'filter_only.bind_to')
+                for bound in bound_refs:
+                    dep=field(owner,bound,'bound')
+                    columns.extend(dep['physical_columns']); inputs.update(dep['semantic_fields'])
+                return {'physical_columns':unique_columns(columns), 'semantic_fields':sorted(inputs),
+                        'datatype':control.get('type','unknown')}
+            if role=='measures' and usage in ('access','dimension_filter','predicate'):
+                raise QueryViewError('access.dimension_required' if usage=='access' else 'filter.dimension_required')
             result=_field(current,reference)
             if match['time']:
                 timeframe=match['time'].lower();_need(timeframe in TIMEFRAMES,'query.timeframe_invalid')
@@ -255,18 +319,19 @@ def analyze_query_views(files,context,topic=None):
                     _need(len(matches)==1,'query.relationship_unresolved')
                     reachable.add(child)
                     sql=matches[0].get('on_sql');_need(type(sql) is str,'query.relationship_sql')
+                    _need('{{' not in sql and '{%' not in sql,'query.template_unqualified')
                     for reference in REF.findall(sql):
-                        dep=field(matches[0]['join_from_view'],reference);refs.extend(dep['semantic_fields']);columns.extend(dep['physical_columns'])
+                        dep=field(matches[0]['join_from_view'],reference,'sql');refs.extend(dep['semantic_fields']);columns.extend(dep['physical_columns'])
                     walk(nested,child)
             walk(scoped.get('joins',{}),base,root=True)
             for key in ('default_filters','always_where_filters'):
-                r,c=filter_refs(scoped.get(key,{}),base);refs+=r;columns+=c
+                r,c=filter_refs(scoped.get(key,{}),base,True);refs+=r;columns+=c
             for access in scoped.get('access_filters',[]):
-                _need(type(access) is dict,'query.access_filter');dep=field(base,access.get('field'))
+                _need(type(access) is dict,'query.access_filter');dep=field(base,access.get('field'),'access')
                 refs+=dep['semantic_fields'];columns+=dep['physical_columns']
             return refs,columns,reachable
         def topic_selection(query_topic,reachable):
-            available={v+'.'+name for v in reachable for section in ('dimensions','measures') for name in resolved[v].get(section,{})}
+            available={v+'.'+name for v in reachable for section in FIELD_CATEGORIES for name in resolved[v].get(section,{})}
             if query_topic is None:return available,set()
             topic_obj=topic_definition(query_topic);selectors=topic_obj.get('fields')
             if selectors is None:return available,set()
@@ -283,7 +348,7 @@ def analyze_query_views(files,context,topic=None):
                     rank=4 if ':tag:' in selector else 3
                     view,tag=selector.split(':tag:',1) if rank==4 else (None,selector[4:])
                     for key in available:
-                        v,f=key.split('.');definition=resolved[v].get('dimensions',{}).get(f,resolved[v].get('measures',{}).get(f,{}))
+                        v,f=key.split('.');definition=resolved[v][roles[key]][f]
                         if (view is None or view==v) and (tag in resolved[v].get('tags',[]) or tag in definition.get('tags',[])):matches.add(key)
                 else:
                     match=FIELD.fullmatch(selector);_need(match is not None,'query.selector_unqualified')
@@ -308,7 +373,7 @@ def analyze_query_views(files,context,topic=None):
                     qtopic=query.get('topic');_need(qtopic is None or type(qtopic) is str and qtopic in topics,'query.topic_unresolved')
                     population_refs,population_columns,reachable=population(base,qtopic)
                     selected,excluded=topic_selection(qtopic,reachable)
-                    refs,cols=filter_refs(query.get('filters',{}),base);population_refs+=refs;population_columns+=cols
+                    refs,cols=filter_refs(query.get('filters',{}),base,True);population_refs+=refs;population_columns+=cols
                     for reference in query.get('filters',{}):
                         match=FIELD.fullmatch(reference);target=(match['view'] or base)+'.'+match['field']
                         _need(target in selected,'query.topic_filter_excluded')
@@ -326,7 +391,7 @@ def analyze_query_views(files,context,topic=None):
                         _need(alias is None or type(alias) is str and NAME.fullmatch(alias),'query.alias_shape')
                         alias=alias or reference.replace('.','__').replace('[','__').replace(']','')
                         _need(type(alias) is str and NAME.fullmatch(alias) and alias not in out,'query.output_collision')
-                        dep=field(base,reference)
+                        dep=field(base,reference,'output')
                         match=FIELD.fullmatch(reference);source_view=match['view'] or base
                         source_key=source_view+'.'+match['field']
                         _need(source_key in selected and not set(dep['semantic_fields'])&excluded,'query.topic_field_excluded')
@@ -340,7 +405,7 @@ def analyze_query_views(files,context,topic=None):
                         issue('query.sort_limit_native_contract_unqualified',paths[view],'/query',True)
                     for sort in sorts:
                         _need(type(sort) is dict and set(sort)=={'field','desc'} and type(sort['desc']) is bool,'query.sorts_shape')
-                        dep=field(base,sort['field']);population_refs+=dep['semantic_fields'];population_columns+=dep['physical_columns']
+                        dep=field(base,sort['field'],'sort');population_refs+=dep['semantic_fields'];population_columns+=dep['physical_columns']
                         match=FIELD.fullmatch(sort['field']);target=(match['view'] or base)+'.'+match['field']
                         _need(target in selected,'query.topic_sort_excluded')
                     if 'limit' in query:
@@ -357,6 +422,7 @@ def analyze_query_views(files,context,topic=None):
                     def replace(match):refs.append(match[1]);return '__dma_relation_'+str(len(refs)-1)
                     cooked=REF.sub(replace,sql)
                     _need('${' not in cooked and '{{' not in cooked and '{%' not in cooked,'query.sql_template_unqualified')
+                    check_sql_inputs(refs,view)
                     trees=sqlglot.parse(cooked,read=dialect,error_message_context=0)
                     _need(len(trees)==1 and type(trees[0]) is exp.Select,'query.read_only_select_required')
                     tree=trees[0]
@@ -421,6 +487,6 @@ def analyze_query_views(files,context,topic=None):
                     try:result['field_lineage'][view+'.'+name]=field(view,name)
                     except QueryViewError as error:issue(str(error),paths[view],unsupported=str(error).endswith('_unqualified'))
         result['descriptors']=descriptors
-    except QueryViewError as error:issue(str(error),unsupported=str(error).endswith('_unqualified'))
+    except (QueryViewError, IdentityError) as error:issue(str(error),unsupported=str(error).endswith('_unqualified'))
     except Exception:issue('query.malformed_or_unqualified_input')
     return finish()

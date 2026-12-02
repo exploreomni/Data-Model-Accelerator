@@ -265,7 +265,7 @@ def _state(transport, request):
 def _assert_stable(state, request):
     need(state['hashes']['model'] == request['expected_model'] and state['hashes']['document_sha256'] == request['expected_document_sha256']
          and state['hashes']['access_sha256'] == request['expected_access_sha256'], 'draft.snapshot_changed')
-    need(state['model']['snapshots']['authored']['files'] == request['model_files'], 'draft.model_candidate_mismatch')
+    need(state['model']['snapshots']['branch_combined']['files'] == request['model_files'], 'draft.model_candidate_mismatch')
     need('UPDATE' in state['model']['identity']['permissions'], 'draft.model_permission_missing')
 
 
