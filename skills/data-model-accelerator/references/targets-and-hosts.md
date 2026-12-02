@@ -15,7 +15,7 @@ Use one shared model specification and test contract. Generate target-specific a
 
 ## Host packaging
 
-Copy the entire `data-model-accelerator` skill folder so relative references, scripts, and fixtures remain together. Do not copy only SKILL.md. Installation grants no external-system permission.
+For a [no-install checkout](local-setup.md), point the assistant at the existing complete skill. If copying is desired, copy the entire `data-model-accelerator` skill folder so relative references, scripts, and fixtures remain together. Do not copy only SKILL.md. Installation grants no external-system permission.
 
 | Host | Documented location/mechanism | Qualification still required |
 | --- | --- | --- |

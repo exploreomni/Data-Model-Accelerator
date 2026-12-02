@@ -2,7 +2,7 @@
 
 Use [`guided_workflow.py`](../scripts/guided_workflow.py) to start once, answer a short round of questions, and resume later with the same discovery record. It inventories the supplied repository without importing, running, or modifying its code. The repository may describe a different platform from the requested target. A dbt source does not select dbt as the target, and GCP does not select BigQuery.
 
-This helper requires Python 3.9+ and a POSIX host with file locking and no-follow filesystem support. It uses the standard library and the sibling [platform readiness collector](platform-adapters.md). It does not contact a warehouse or resolve credentials.
+This helper supports the maintained POSIX workflow and a [native Windows preview for local intake, review and handoff](local-setup.md). It uses the standard library and the sibling [platform readiness collector](platform-adapters.md). It does not contact a warehouse or resolve credentials.
 
 ## One local start path
 

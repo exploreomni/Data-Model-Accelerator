@@ -4,6 +4,7 @@ Readiness is static guidance. Recorded reports and operator answers cannot confe
 verified execution, business approval, deployment permission or production status.
 """
 import argparse
+import codecs
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
@@ -15,6 +16,11 @@ import stat
 import sys
 import tempfile
 import uuid
+
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import workflow_files
 
 from platform_matrix import FRAMEWORKS, WAREHOUSES
 
@@ -96,8 +102,28 @@ def _secrets(value):
                  'Credential-like values are not accepted; keep credentials outside the workflow.')
 
 
-def _json_with_hash(path):
+def _json_with_hash(path, *, answer_file=False):
     path = _path(path)
+    if workflow_files.windows is not None:
+        raw = workflow_files.windows.read_path(path, MAX_JSON_BYTES)
+    else:
+        raw = _posix_json_bytes(path)
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            _require(key not in result, 'Duplicate JSON key: ' + key)
+            result[key] = value
+        return result
+    encoding = 'utf-8'
+    if answer_file:
+        # PowerShell may save a user-authored file with a BOM. Keep receipt and journal formats byte-exact.
+        encoding = 'utf-16' if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else 'utf-8-sig'
+    content = json.loads(raw.decode(encoding), object_pairs_hook=pairs,
+                         parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite JSON number.')))
+    return content, hashlib.sha256(raw).hexdigest()
+
+
+def _posix_json_bytes(path):
     fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as stream:
         before = os.fstat(stream.fileno())
@@ -109,33 +135,28 @@ def _json_with_hash(path):
     _require(identity(before) == identity(after) and len(raw) == after.st_size,
              'JSON file changed during the read; retry with a stable input.')
     _require(len(raw) <= MAX_JSON_BYTES, 'JSON file exceeds the 16 MiB bound.')
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            _require(key not in result, 'Duplicate JSON key: ' + key)
-            result[key] = value
-        return result
-    content = json.loads(raw.decode('utf-8'), object_pairs_hook=pairs,
-                         parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite JSON number.')))
-    return content, hashlib.sha256(raw).hexdigest()
+    return raw
 
 
 def _json(path):
     return _json_with_hash(path)[0]
 
 
-def _nonsecret_json(path):
+def _nonsecret_json(path, *, answer_file=False):
     path = _path(path)
     _require(not any(p.name.lower() in SECRET_FILES or p.name.lower().startswith('.env.')
                      or SECRET_PATH.search(p.name) or p.suffix.lower() in {'.pem', '.key', '.p12', '.pfx'}
                      for p in [path, *path.parents]), 'Credential files cannot be workflow inputs.')
-    content, digest = _json_with_hash(path)
+    content, digest = _json_with_hash(path, answer_file=answer_file)
     _secrets(content)
     return content, digest
 
 
 def _path(value):
-    path = Path(value).expanduser().absolute()
+    path = Path(value).expanduser()
+    if workflow_files.windows is not None:
+        return workflow_files.windows.no_links(path)
+    path = path.absolute()
     _require(not any(p.is_symlink() for p in [path, *path.parents]), 'Symlink paths are not accepted: ' + str(path))
     return path.resolve()
 
@@ -147,7 +168,18 @@ def _outside(run_dir, repo):
 
 @contextmanager
 def _lock(run_dir):
-    """Cooperating POSIX writers; atomic files remain authoritative after interruption."""
+    """Cooperating writers; atomic files remain authoritative after interruption."""
+    if workflow_files.windows is not None:
+        from contextlib import ExitStack
+        win = workflow_files.windows
+        with ExitStack() as stack:
+            directory = stack.enter_context(win.pinned_directory(run_dir, private_root=True))
+            try:
+                stack.enter_context(win.locked(directory, '.workflow.lock', wait=False))
+            except BlockingIOError as error:
+                raise ValueError('Another workflow writer is active; retry after it finishes.') from error
+            yield
+        return
     try:
         import fcntl
     except ImportError as error:
@@ -166,6 +198,11 @@ def _lock(run_dir):
 def _atomic_write(path, payload, *, replace=True):
     """Fsync a same-directory temporary file before atomic publication."""
     path = Path(path)
+    if workflow_files.windows is not None:
+        win = workflow_files.windows
+        with win.pinned_directory(path.parent) as directory:
+            win.atomic_write(directory, path.name, payload, replace=replace)
+        return
     _require(not path.is_symlink(), 'Output must not be a symlink: ' + str(path))
     fd, temporary = tempfile.mkstemp(prefix='.' + path.name + '.', dir=str(path.parent))
     try:
@@ -410,11 +447,11 @@ def _delivery_progress(state):
                              'action': 'Prepared files are not yet a verified delivery. Run finalize_delivery.py to create and verify START_HERE.html, the selected 01_Model design files and the portable ZIP, then review the handoff. Business, access and native target checks remain separate.'}]
 
 
-def _invalidate(state):
+def _invalidate(state, *, handoffs_only=False):
     current = _bindings(state)
     invalidated = []
     for item in state['evidence']:
-        if item['status'] != 'current':
+        if item['status'] != 'current' or (handoffs_only and 'handoff' not in item):
             continue
         changed = [key for key, value in item['dependencies'].items() if current[key] != value]
         # A legacy assessment did not evaluate an explicitly selected engine.
@@ -424,9 +461,14 @@ def _invalidate(state):
             changed.append('runtime')
         if 'receipt' in item:
             try:
-                _, digest = _nonsecret_json(item['receipt']['path'])
+                receipt_path = _path(item['receipt']['path'])
+                payload, digest = _nonsecret_json(receipt_path)
                 if digest != item['receipt']['sha256']:
                     changed.append('receipt')
+                elif 'compiled_sql_summary' in item:
+                    from looker_compiled_evidence import inspect_packet
+                    if item['compiled_sql_summary'] != inspect_packet(receipt_path, payload):
+                        changed.append('receipt')
             except (ValueError, OSError):
                 changed.append('receipt')
         if 'handoff' in item:
@@ -609,7 +651,7 @@ def _save(run_dir, state, action, *, changed_answers=(), invalidated=()):
     from source_roots import ensure_output
     ensure_output(state, run_dir)
     revisions = run_dir / 'revisions'
-    revisions.mkdir(exist_ok=True)
+    workflow_files.run_directory(revisions)
     _require(not revisions.is_symlink(), 'Revision directory must not be a symlink.')
     numbers = [int(p.stem) for p in revisions.glob('*.json') if p.stem.isdigit()]
     state['revision'] = max([state.get('revision', 0), *numbers]) + 1
@@ -650,6 +692,8 @@ def _validate_state(run_dir, state):
 
 def load_engagement(run_dir):
     run_dir = _path(run_dir)
+    if workflow_files.windows is not None:
+        workflow_files.windows.check_private_project(run_dir)
     return _validate_state(run_dir, _json(run_dir / 'state.json'))
 
 
@@ -662,7 +706,7 @@ def start_engagement(repo, run_dir, answers=None, catalogue=None, engagement_id=
     supplied = _answers(answers or {})
     identifier = engagement_id or str(uuid.uuid4())
     _require(type(identifier) is str and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}', identifier), 'Invalid engagement_id.')
-    run_dir.mkdir(parents=True, exist_ok=True)
+    workflow_files.run_directory(run_dir, parents=True)
     with _lock(run_dir):
         _require(not (run_dir / 'state.json').exists(), 'An engagement already exists; use resume.')
         state = {'schema_version': 1, 'kind': 'guided_engagement', 'engagement_id': identifier,
@@ -717,20 +761,31 @@ def resume_engagement(run_dir):
 
 def record_evidence(run_dir, path, kind, depends_on=('source', 'catalogue', 'target', 'discovery')):
     """Register an external JSON receipt, always unverified; never copy its contents."""
+    from looker_compiled_evidence import KIND, inspect_packet
     path, run_dir = _path(path), _path(run_dir)
-    _, receipt_hash = _nonsecret_json(path)
     _require(type(kind) is str and re.fullmatch(r'[a-z][a-z0-9_-]{0,79}', kind), 'Evidence kind must be a short lowercase identifier.')
     _require(type(depends_on) in (list, tuple) and depends_on and set(depends_on) <= DEPENDENCIES and len(set(depends_on)) == len(depends_on), 'Evidence dependencies must be distinct known input names.')
     with _lock(run_dir):
         state = load_engagement(run_dir)
+        packet, receipt_hash = _nonsecret_json(path)
+        _require(not isinstance(packet, dict) or packet.get('kind') != KIND or kind == KIND,
+                 'Register a Looker compiled SQL packet under its declared evidence kind.')
+        extra = {'compiled_sql_summary': inspect_packet(path, packet)} if kind == KIND else {}
         # Refresh pins before accepting a receipt; no stale saved fingerprint binding.
         invalidated = _refresh(state)
         bindings = _bindings(state)
-        state['evidence'].append({'id': 'receipt-' + uuid.uuid4().hex, 'kind': kind, 'status': 'current',
+        evidence = {'id': 'receipt-' + uuid.uuid4().hex, 'kind': kind, 'status': 'current',
           'assurance': 'recorded_unverified', 'recorded_at': _now(),
           'dependencies': {key: bindings[key] for key in depends_on},
-          'receipt': {'path': str(path), 'sha256': receipt_hash},
-          'qualification': 'Contents and claimed outcomes are not authenticated by this workflow.'})
+          'receipt': {'path': str(path), 'sha256': receipt_hash}, **extra,
+          'qualification': 'Contents and claimed outcomes are not authenticated by this workflow.'}
+        duplicate = extra and any(all(row.get(key) == evidence[key] for key in
+            ('kind', 'status', 'dependencies', 'receipt', 'compiled_sql_summary')) for row in state['evidence'])
+        if not duplicate:
+            state['evidence'].append(evidence)
+        if extra and not duplicate:
+            invalidated += _invalidate(state, handoffs_only=True)
+            _delivery_progress(state)
         return _save(run_dir, state, 'evidence_recorded', invalidated=invalidated)
 
 
@@ -755,7 +810,7 @@ def record_handoff(run_dir, review_path, artifact_root, audience=None, include=N
 
 
 def _cli_answers(args):
-    values = _nonsecret_json(args.answers)[0] if getattr(args, 'answers', None) else {}
+    values = _nonsecret_json(args.answers, answer_file=True)[0] if getattr(args, 'answers', None) else {}
     _require(type(values) is dict, '--answers must contain an answers object.')
     for assignment in getattr(args, 'set', []) or []:
         _require('=' in assignment, '--set requires KEY=VALUE; quote JSON arrays in your shell.')
@@ -781,6 +836,8 @@ def stage_action(run_dir, action, *, document=None, entities=None, stage=None,
                  artifact_root=None, policy=None, attestation=None):
     """Persist stage work using the same lock, fresh context and immutable history."""
     import engagement_stages as stages
+    if workflow_files.windows is not None and action == 'approve-design' and (policy is not None or attestation is not None):
+        raise ValueError('Signed runner policy validation requires its qualified POSIX runner. Resume the local design separately.')
     run_dir = _path(run_dir)
     with _lock(run_dir):
         state = load_engagement(run_dir)
@@ -1047,6 +1104,9 @@ def stage_action(run_dir, action, *, document=None, entities=None, stage=None,
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
+    preflight = sub.add_parser('workspace-check', help='Check the local workspace without creating files.')
+    preflight.add_argument('--workspace', type=Path, required=True)
+    preflight.add_argument('--run', type=Path, help='Also check an existing engagement directory.')
     stage_commands = ('register-domain-classification', 'domain-classification-packet', 'configure-standards', 'preview-standards', 'standards-packet', 'configure-frontend', 'record-frontend-progress', 'record-migration-inventory', 'record-consumer-contracts', 'consumer-review-bindings', 'review-consumer-changes', 'configure-naming', 'record-model-identities', 'check-naming', 'naming-packet', 'configure-migration-intent', 'migration-assessment-bindings', 'record-migration-assessment', 'migration-intent-packet', 'migrate-stages', 'import-design', 'assemble-design', 'record-design-coverage', 'record-design-evidence',
                       'record-upstream-context', 'upstream-context', 'upstream-context-packet', 'configure-staging-ports', 'record-staging-ports',
                       'independent-review-bindings', 'record-independent-review', 'answer-decisions', 'review-bindings', 'draft-bindings', 'request-draft',
@@ -1108,6 +1168,9 @@ def main(argv=None):
             p.add_argument('--stage', choices=STAGES, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == 'workspace-check':
+            print(json.dumps(workflow_files.workspace_check(args.workspace, args.run), indent=2))
+            return 0
         if args.command in ('init', 'start'):
             state = start_engagement(args.repo, args.run, _cli_answers(args), catalogue=args.catalogue, readiness_options=_cli_options(args))
         elif args.command == 'answer':
@@ -1147,6 +1210,14 @@ def main(argv=None):
             runtime = (state.get('runtime_observations') or [{}])[-1]
             print('Accelerator revision: ' + str(runtime.get('installed_revision') or 'unavailable (portable install)')
                   + '; freshness: ' + runtime.get('freshness', {}).get('status', 'unknown'))
+            if args.command in ('record-evidence', 'resume', 'status'):
+                from looker_compiled_evidence import KIND, context
+                for packet in context(state).get(KIND, []):
+                    print('Looker compiled SQL {}: {} observed, {} unresolved, {} outside scope, {} open definition gaps.'
+                          .format(packet['packet_sha256'][:12], packet['observed'], packet['unresolved'],
+                                  packet['outside_scope'], sum(packet['definition_gaps'].values())))
+                if any(row.get('kind') == KIND and row['status'] == 'stale' for row in state['evidence']):
+                    print('The history contains stale Looker compiled SQL evidence. Use only current packets for design.')
             if args.command in ('claim-work', 'record-dispatch', 'checkpoint-work', 'configure-work', 'work-bindings', 'prepare-dispatch', 'review-work'):
                 print('Work action: ' + json.dumps(state['last_work_action'], sort_keys=True))
             for action in state['next_actions']:

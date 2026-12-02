@@ -18,6 +18,11 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
+
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_files
 
 
 MAX_BYTES = 8 * 1024 * 1024
@@ -525,6 +530,8 @@ def parse_dashboard(payload, provenance=None, expected=None):
 
 def _read(path):
     path = Path(path).absolute()
+    if workflow_files.windows is not None:
+        return workflow_files.windows.read_path(path, MAX_BYTES)
     _require(path.resolve() == path, 'source.noncanonical_path')
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as stream:
@@ -550,10 +557,14 @@ def main(argv=None):
                                  _read(args.expected) if args.expected else None)
         output = args.output.absolute()
         _require(output.resolve() == output and output.parent.is_dir(), 'output.noncanonical_path')
-        fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        created = True
-        with os.fdopen(fd, 'wb') as stream:
-            stream.write(_bytes(result) + b'\n')
+        content = _bytes(result) + b'\n'
+        if workflow_files.windows is not None:
+            workflow_files.windows.private_write(output, content)
+        else:
+            fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            created = True
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(content)
         print(json.dumps({'status': 'private_candidate', 'tile_count': len(result['tiles']),
                           'filter_count': len(result['filters']), 'gap_count': len(result['gaps']),
                           'coverage': result['coverage']['status'], 'native_qualification': 'pending'}))

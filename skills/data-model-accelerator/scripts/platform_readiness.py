@@ -17,6 +17,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from raw_csv_source import inspect_csv
+import workflow_files
 
 from platform_matrix import WAREHOUSES, adapter_registry, get_pairing
 
@@ -53,26 +54,10 @@ def _relative(value):
     path = PurePosixPath(value)
     if path.is_absolute() or '..' in path.parts or path.as_posix() != value or value == '.':
         raise ValueError('include_paths must contain canonical relative paths')
-    if any((part in IGNORED_DIRS and part not in GENERATED_EVIDENCE) or _secret(part) for part in path.parts):
+    parts = path.parts if workflow_files.windows is None else tuple(p.lower() for p in path.parts)
+    if any((part in IGNORED_DIRS and part not in GENERATED_EVIDENCE) or _secret(part) for part in parts):
         raise ValueError('include_paths cannot override control or credential exclusions')
     return value
-
-
-def _open_root(repo):
-    """Open every absolute path component without following symlinks (POSIX)."""
-    path = Path(repo).absolute()
-    if '..' in path.parts or not hasattr(os, 'O_NOFOLLOW') or not hasattr(os, 'O_DIRECTORY'):
-        raise ValueError('A canonical repository path and POSIX no-follow filesystem support are required')
-    fd = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        for part in path.parts[1:]:
-            next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            os.close(fd)
-            fd = next_fd
-        return fd
-    except OSError:
-        os.close(fd)
-        raise ValueError('Repository must be a readable directory without symlink components') from None
 
 
 def _read_regular_file(parent_fd, name, maximum):
@@ -118,7 +103,7 @@ def _scan(repo, limits, includes):
             return
         entries = []
         try:
-            with os.scandir(fd) as iterator:
+            with workflow_files.scandir(fd) as iterator:
                 for entry in iterator:
                     totals['entries'] += 1
                     if totals['entries'] > limits['max_entries']:
@@ -131,28 +116,27 @@ def _scan(repo, limits, includes):
         for name in sorted(entries):
             relative = prefix + '/' + name if prefix else name
             seen.add(relative)
-            if any(part in GENERATED_EVIDENCE for part in PurePosixPath(relative).parts[:-1]) and not included(relative):
+            parts = PurePosixPath(relative).parts[:-1]
+            if any((part if workflow_files.windows is None else part.lower()) in GENERATED_EVIDENCE for part in parts) and not included(relative):
                 exclusions.append({'path': relative, 'reason': 'generated_evidence_not_selected'})
                 continue
             if _secret(name):
                 exclusions.append({'path': relative, 'reason': 'credential_path_not_read'})
                 continue
             try:
-                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                if stat.S_ISLNK(info.st_mode):
+                info = workflow_files.entry_stat(fd, name)
+                if workflow_files.is_link(info):
                     exclusions.append({'path': relative, 'reason': 'symlink_not_followed'})
                     gap(relative, 'symlink_not_followed')
                 elif stat.S_ISDIR(info.st_mode):
-                    if name in IGNORED_DIRS and not included(relative):
+                    directory_name = name if workflow_files.windows is None else name.lower()
+                    if directory_name in IGNORED_DIRS and not included(relative):
                         exclusions.append({'path': relative, 'reason': 'generated_or_environment_directory'})
-                        if name in GENERATED_EVIDENCE:
+                        if directory_name in GENERATED_EVIDENCE:
                             gap(relative, 'generated_dependency_evidence_not_inspected')
                         continue
-                    child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-                    try:
+                    with workflow_files.scan_directory(Path(repo) / relative, fd) as child:
                         walk(child, relative, depth + 1)
-                    finally:
-                        os.close(child)
                 elif not stat.S_ISREG(info.st_mode):
                     gap(relative, 'non_regular_file')
                 elif len(files) >= limits['max_files']:
@@ -162,7 +146,9 @@ def _scan(repo, limits, includes):
                 elif info.st_size > limits['max_total_bytes'] - totals['bytes']:
                     gap(relative, 'total_byte_limit')
                 else:
-                    data = _read_regular_file(fd, name, min(limits['max_file_bytes'], limits['max_total_bytes'] - totals['bytes']))
+                    maximum = min(limits['max_file_bytes'], limits['max_total_bytes'] - totals['bytes'])
+                    data = (_read_regular_file(fd, name, maximum) if workflow_files.windows is None else
+                            workflow_files.windows.read(fd, name, maximum))
                     totals['bytes'] += len(data)
                     item = {'path': relative, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
                     files.append(item)
@@ -179,11 +165,8 @@ def _scan(repo, limits, includes):
                 gap(relative, 'unreadable_or_changed_path')
             except ValueError as error:
                 gap(relative, str(error))
-    root = _open_root(repo)
-    try:
+    with workflow_files.scan_directory(repo) as root:
         walk(root, '', 0)
-    finally:
-        os.close(root)
     for item in includes:
         if item not in seen:
             gap(item, 'requested_include_not_observed')

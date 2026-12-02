@@ -5,6 +5,10 @@ Checkpoints preserve files without establishing their meaning or native validity
 No model selection, provider billing inference, source execution or approval.
 """
 import copy
+import hashlib
+import os
+import workflow_files
+import stat
 from pathlib import Path
 
 from ae_common import hash_file, hash_json, require, safe_relative
@@ -55,9 +59,42 @@ def assignment_bindings(state, request):
             'generation_mode': task.get('generation_mode') if task else None, 'dispatch_status': 'not_dispatched'}
 
 
+def _windows_content_manifest(root):
+    win = workflow_files.windows
+    from ae_common import MAX_FILE_BYTES
+    manifest = {}
+    ignored = {'__pycache__', '.git', '.venv', 'node_modules'}
+
+    def collect(folder):
+        with win.pinned_directory(folder) as directory, os.scandir(directory.path) as entries:
+            for entry in entries:
+                if entry.name in ignored:
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                require(not workflow_files.is_link(info),
+                        'Skill identity does not follow reparse points')
+                path = directory.path / entry.name
+                if stat.S_ISDIR(info.st_mode):
+                    collect(path)
+                elif stat.S_ISREG(info.st_mode) and path.suffix != '.pyc' and entry.name != '.DS_Store':
+                    raw = win.read(directory, entry.name, MAX_FILE_BYTES)
+                    manifest[path.relative_to(root).as_posix()] = hashlib.sha256(raw).hexdigest()
+
+    with win.pinned_directory(root) as directory:
+        raw = win.read(directory, 'SKILL.md', MAX_FILE_BYTES)
+        manifest['SKILL.md'] = hashlib.sha256(raw).hexdigest()
+        for name in ('scripts', 'references', 'agents', 'assets'):
+            folder = win.no_links(root / name)
+            if folder.is_dir():
+                collect(folder)
+    return manifest
+
+
 def content_manifest(skill_root=None):
     root = Path(skill_root) if skill_root is not None else Path(__file__).resolve().parent.parent
     require(root.is_absolute() and root.is_dir() and (root / 'SKILL.md').is_file(), 'Expected an absolute skill directory containing SKILL.md')
+    if workflow_files.windows is not None:
+        return _windows_content_manifest(root)
     require(not any(p.is_symlink() for p in (root, *root.parents)), 'Skill identity does not follow symlinks')
     require(not (root / 'SKILL.md').is_symlink(), 'Skill identity does not follow symlinks')
     # Content identity works for installed skills without Git. Do not read host
@@ -71,7 +108,7 @@ def content_manifest(skill_root=None):
             require(not path.is_symlink(), 'Skill identity does not follow symlinks')
             if path.is_file() and path.suffix != '.pyc' and path.name != '.DS_Store':
                 paths.append(path)
-    return {str(p.relative_to(root)): hash_file(p) for p in sorted(paths)}
+    return {p.relative_to(root).as_posix(): hash_file(p) for p in sorted(paths)}
 
 
 def runtime_identity():

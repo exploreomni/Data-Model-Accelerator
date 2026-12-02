@@ -84,6 +84,11 @@ def validate_request(request):
 
 def _read(path, limit):
     path = _path(path)
+    import workflow_files
+    if workflow_files.windows is not None:
+        body = workflow_files.windows.read_path(path, limit)
+        require(bool(body), 'Empty context evidence file')
+        return body
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(descriptor, 'rb') as stream:
         before = os.fstat(stream.fileno())

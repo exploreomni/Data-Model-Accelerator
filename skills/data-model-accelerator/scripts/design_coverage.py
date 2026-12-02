@@ -9,10 +9,10 @@ This module never executes source code, approves a design or requires a layer.
 import copy
 import hashlib
 import math
-import os
 from pathlib import Path
 import stat
 import unicodedata
+import workflow_files
 
 from ae_common import hash_json, require, safe_relative
 from engagement_stages import fields, identifier, ids, text, SHA
@@ -276,7 +276,7 @@ def record(state, document, run_dir):
            'omitted': omitted, 'request_sha256': hash_json(request)}
     _safe(doc)
     require(not folder.is_symlink(), 'Coverage output cannot be a symlink')
-    folder.mkdir(exist_ok=True)
+    workflow_files.run_directory(folder)
     raw = guided._bytes(doc); digest = hashlib.sha256(raw).hexdigest()
     ref = {'path': str(folder / (digest + '.json')), 'sha256': digest, 'bytes': len(raw)}
     if Path(ref['path']).exists(): require(load_document(ref) == doc, 'Coverage evidence differs')
@@ -292,15 +292,13 @@ def record(state, document, run_dir):
 def _scan_paths(root):
     """Bounded, descriptor-relative filename inventory; never follow symlinks."""
     from plan_specialists import IGNORED_DIRS, ADMIN_NAMES, is_secret
-    from source_adapters.filesystem import _open_directory
     found, problems, entries = set(), [], 0
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     def walk(fd, prefix='', depth=0):
         nonlocal entries
         if depth >= MAX_DEPTH:
             problems.append('inventory_depth_limit'); return
         names = []
-        with os.scandir(fd) as iterator:
+        with workflow_files.scandir(fd) as iterator:
             for entry in iterator:
                 entries += 1
                 if entries > MAX_ENTRIES:
@@ -311,24 +309,21 @@ def _scan_paths(root):
                 return
             path = Path(name)
             try:
-                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                if stat.S_ISLNK(info.st_mode):
+                info = workflow_files.entry_stat(fd, name)
+                if workflow_files.is_link(info):
                     problems.append('inventory_symlink'); continue
                 if stat.S_ISDIR(info.st_mode):
-                    if name in IGNORED_DIRS or is_secret(path): continue
-                    child = os.open(name, flags, dir_fd=fd)
-                    try: walk(child, prefix + name + '/', depth + 1)
-                    finally: os.close(child)
+                    if (name if workflow_files.windows is None else name.lower()) in IGNORED_DIRS or is_secret(path): continue
+                    with workflow_files.scan_directory(root / (prefix + name), fd) as child:
+                        walk(child, prefix + name + '/', depth + 1)
                 elif name.lower() not in ADMIN_NAMES and not is_secret(path):
                     found.add(prefix + name)
                     if len(found) > MAX_FILES: problems.append('inventory_limit')
             except OSError:
                 problems.append('inventory_unreadable')
-    fd, _ = _open_directory(root)
-    try:
+    with workflow_files.scan_directory(root) as fd:
         try: walk(fd)
         except OSError: problems.append('inventory_unreadable')
-    finally: os.close(fd)
     return found, problems
 
 
