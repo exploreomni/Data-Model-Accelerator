@@ -524,6 +524,15 @@ def _check_reuse_names(destination, generated, effective, editable, names):
           'reuse.identity_changed')
 
 
+def _check_readonly_reuse(client, request, initial, reviewed_reuse):
+    from omni_identity import normalized_view_names
+    _need(initial['hashes'] == request['expected_remote'], 'snapshot.baseline_changed')
+    destination, generated = reviewed_reuse
+    effective = initial['snapshots']['resolved']
+    names = normalized_view_names(effective['files'], effective['viewNames'])
+    _check_reuse_names(destination, generated, effective, _editable_branch(client, request['target']), names)
+
+
 def _apply_reuse(client, request, initial, journal, authorize, reviewed_reuse=None):
     """Only generated authored edits may be written. Reconcile uncertain outcomes by reading."""
     from omni_identity import normalized_view_names
@@ -830,12 +839,7 @@ def run(request, *, policy_path, candidate_root, approval=None, transport=None):
         # stores no raw YAML; recovered per-file intentions carry bounded hashes.
         saved = journal.data.get('baseline')
         if 'reuse' in request and request['operation'] != 'update_and_validate':
-            from omni_identity import normalized_view_names
-            _need(initial['hashes'] == request['expected_remote'], 'snapshot.baseline_changed')
-            destination, generated = derived['reuse']
-            effective = initial['snapshots']['resolved']
-            names = normalized_view_names(effective['files'], effective['viewNames'])
-            _check_reuse_names(destination, generated, effective, _editable_branch(client, request['target']), names)
+            _check_readonly_reuse(client, request, initial, derived['reuse'])
             before = initial
         elif 'reuse' in request:
             before = _apply_reuse(client, request, initial, journal, authorize, derived['reuse'])
