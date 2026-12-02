@@ -10,6 +10,13 @@ Use selected parser findings and original LookML/SQL/Liquid, view/Explore IDs, d
 
 ## Interpretation and placement
 
+For compiled query evidence, follow the
+[private packet intake](../source-adapters/looker.md#compiled-sql-intake).
+Trace each proposed rule to the case, query state, identity and SQL digest.
+Treat a compiler-expanded predicate as identity-scoped until the source access
+policy is independently established. Retain unresolved state and revision
+questions in the rule mapping returned to the orchestrator.
+
 - Trace includes, extensions, refinements, imported projects and derived-table/PDT persistence separately from query behavior. Missing imports remain dependencies, not absent business logic.
 - Preserve primary-key declarations, join relationship direction, symmetric-aggregate assumptions, measure filters, Liquid parameters, access filters/grants and user-attribute bindings. Declared relationships are not measured cardinality.
 - Row-level derived transforms may be `move_upstream`; validated existing definitions may be `reuse_existing`. Measures affected by query grouping, filters or parameters are usually `retain_semantic`; table calculations/drills/display behavior may be `retain_presentation`. Mixed derived/query logic is `split`; uncertain behavior stays `unresolved`. Consolidation/retirement are candidates needing equivalence/consumer review.

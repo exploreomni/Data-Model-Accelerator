@@ -12,6 +12,10 @@ from pathlib import Path
 import stat
 import sys
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_files
+
 from source_adapters.base import MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, MAX_DEPTH
 from source_adapters.errors import SourceAdapterError
 from source_adapters.filesystem import new_json_output
@@ -134,6 +138,23 @@ def _partial_diagnostics(result, files, omissions):
     diagnostic('source.partial_evidence', 'result', 'partial')
 
 
+def _read_entry(directory_fd, name):
+    if workflow_files.windows is not None:
+        return workflow_files.windows.read(directory_fd, name, MAX_FILE_BYTES)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(name, flags, dir_fd=directory_fd), 'rb') as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise SourceAdapterError('source.non_regular_file')
+        if before.st_size > MAX_FILE_BYTES:
+            raise SourceAdapterError('source.byte_limit')
+        raw = stream.read(MAX_FILE_BYTES + 1)
+        after = os.fstat(stream.fileno())
+    if before.st_mtime_ns != after.st_mtime_ns or before.st_size != len(raw) or len(raw) > MAX_FILE_BYTES:
+        raise SourceAdapterError('source.changed_or_oversized_file')
+    return raw
+
+
 def collect(root):
     root = Path(root).absolute()
     if not root.is_symlink() and not root.exists():
@@ -141,20 +162,12 @@ def collect(root):
     if root.is_symlink() or not root.is_dir() or root.resolve() != root:
         raise SourceAdapterError('source.unsafe_root')
     files, omissions, total, entries = {}, [], 0, 0
-    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    # Open every ancestor without following links; all subsequent access is
-    # relative to retained directory descriptors, not replaceable path strings.
-    fd = os.open('/', dir_flags)
-    try:
-        for component in root.parts[1:]:
-            child = os.open(component, dir_flags, dir_fd=fd)
-            os.close(fd)
-            fd = child
+    with workflow_files.scan_directory(root) as fd:
         def walk(directory_fd, prefix='', depth=0):
             nonlocal total, entries
             if depth >= MAX_DEPTH:
                 raise SourceAdapterError('source.path_depth_limit')
-            with os.scandir(directory_fd) as iterator:
+            with workflow_files.scandir(directory_fd) as iterator:
                 names = []
                 for entry in iterator:
                     entries += 1
@@ -163,34 +176,21 @@ def collect(root):
                     names.append(entry.name)
             for name in sorted(names):
                 rel = prefix + name
-                info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-                if stat.S_ISLNK(info.st_mode):
+                info = workflow_files.entry_stat(directory_fd, name)
+                if workflow_files.is_link(info):
                     omissions.append({'path': rel, 'reason': 'symlink_not_read'})
                     continue
                 if stat.S_ISDIR(info.st_mode):
-                    if name in IGNORED_DIRS or name.startswith('.'):
+                    if (name if workflow_files.windows is None else name.lower()) in IGNORED_DIRS or name.startswith('.'):
                         omissions.append({'path': rel, 'reason': 'excluded_directory'})
                     else:
-                        child = os.open(name, dir_flags, dir_fd=directory_fd)
-                        try:
+                        with workflow_files.scan_directory(root / rel, directory_fd) as child:
                             walk(child, rel + '/', depth + 1)
-                        finally:
-                            os.close(child)
                     continue
                 if is_secret(Path(name)):
                     omissions.append({'path': rel, 'reason': 'credential_path_not_read'})
                     continue
-                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-                with os.fdopen(os.open(name, flags, dir_fd=directory_fd), 'rb') as stream:
-                    before = os.fstat(stream.fileno())
-                    if not stat.S_ISREG(before.st_mode):
-                        raise SourceAdapterError('source.non_regular_file')
-                    if before.st_size > MAX_FILE_BYTES:
-                        raise SourceAdapterError('source.byte_limit')
-                    raw = stream.read(MAX_FILE_BYTES + 1)
-                    after = os.fstat(stream.fileno())
-                if before.st_mtime_ns != after.st_mtime_ns or before.st_size != len(raw) or len(raw) > MAX_FILE_BYTES:
-                    raise SourceAdapterError('source.changed_or_oversized_file')
+                raw = _read_entry(directory_fd, name)
                 total += len(raw)
                 if total > MAX_TOTAL_BYTES or len(files) >= MAX_FILES:
                     raise SourceAdapterError('source.snapshot_limit')
@@ -203,8 +203,6 @@ def collect(root):
                     continue
                 files[rel] = content
         walk(fd)
-    finally:
-        os.close(fd)
     return files, omissions
 
 

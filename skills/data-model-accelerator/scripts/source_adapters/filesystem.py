@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 import os
+import workflow_files
 from pathlib import Path
 import stat
 from .base import MAX_FILE_BYTES, validate_files
@@ -30,6 +31,29 @@ def _open_directory(path):
 
 
 @contextmanager
+def _new_windows_json(path):
+    win = workflow_files.windows
+    path = win.canonical_path(path)
+    with win.pinned_directory(path.parent) as parent:
+        win.no_links(path)
+        if path.exists():
+            raise FileExistsError('source.output_exists')
+        pending = None
+
+        def write(value):
+            nonlocal pending
+            if pending is not None:
+                raise SourceAdapterError('source.output_already_written')
+            pending = (json.dumps(value, indent=2, ensure_ascii=True, allow_nan=False) + '\n').encode('utf-8')
+
+        yield write
+        if pending is None:
+            raise SourceAdapterError('source.output_not_written')
+        # Commit only after the caller succeeds. NTFS arbitrates concurrent creates without replacement.
+        win.atomic_write(parent, path.name, pending, replace=False)
+
+
+@contextmanager
 def new_json_output(path):
     """Hold a canonical parent before parsing; publish one new private JSON file.
 
@@ -37,6 +61,10 @@ def new_json_output(path):
     and output inode before reporting success; failed writes remove only the
     still-matching entry through the retained directory descriptor.
     """
+    if workflow_files.windows is not None:
+        with _new_windows_json(path) as write:
+            yield write
+        return
     path = Path(path).absolute()
     try:
         redirected = path.parent.resolve() != path.parent
@@ -104,6 +132,10 @@ def new_json_output(path):
 
 def read_assigned(root, relative):
     validate_files({relative: ''})
+    if workflow_files.windows is not None:
+        win = workflow_files.windows
+        with win.pinned_directory(root) as directory:
+            return win.read(directory, relative, MAX_FILE_BYTES)
     root = Path(root).absolute()
     if root.resolve() != root:
         raise SourceAdapterError('source.redirected_root')

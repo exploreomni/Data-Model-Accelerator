@@ -63,6 +63,8 @@ recreate navigation, design files or packaging evidence.
 
 ## Start with the engagement
 
+For a local checkout or a user who cannot install software, begin with the [no-install entry and recovery procedure](references/local-setup.md). Reuse the approved interpreter, current answers and retained evidence. On Windows run the native workspace check before starting or resuming. A blocked optional operation does not block the whole engagement.
+
 Ask about optional [domain classifications and customer standards](references/customer-modeling-standards.md). Import them as evidence, preserve existing domain decisions and naming governance, and pass only relevant pinned rules to specialists. Missing exports do not block provisional work.
 
 For refactoring, follow [migration intent](references/migration-intent.md). Record
@@ -294,6 +296,11 @@ For supported Looker Dashboard API JSON, retain the exact canonical source
 contract from `scripts/looker_source.py`, including every tile, filter, listener,
 layout, query reference and unresolved feature. Reconcile it against separately
 captured source inventory; the export cannot authenticate its own completeness.
+When Git access or an original view definition is unavailable, accept the
+Artifact Accelerator's private compile-only SQL packet through the
+[Looker evidence intake](references/source-adapters/looker.md#compiled-sql-intake).
+Use observed cases to draft the affected semantic rules and retain the open
+branches and independent access and parity checks in the handoff.
 Use [omni-dashboard-build.md](references/omni-dashboard-build.md) for reviewed
 facet mappings and [omni-dashboard-native.md](references/omni-dashboard-native.md)
 for the existing-document draft route. Unmapped or unsupported behavior stays a
@@ -323,6 +330,8 @@ When Omni is selected or an existing Omni model is being assessed, use [omni-mod
 The target request in the source plan and guided workflow is only planned. Prepare the reviewed pre-sanitized projection, invoke the host's actual available delegation through the callback contract, and record its returned task identity and artifacts. Disclose inline execution separately; it cannot substitute for input containment or independent QA. Missing adapters remain unavailable. Callback completion, static checks, native behavior, accuracy, effective access and SME acceptance remain distinct.
 
 The role covers models, views, relationships, topics, query views, advanced composition and AI context through the versioned capability matrix. A documented feature can still be unsupported by generation or native execution. Preserve unknown constructs, original scope and unresolved meanings. Pinned upstream guidance never grants permission to merge, publish, refresh production, or weaken the accelerator's privacy and release gates.
+
+For every **existing Omni destination**, including migrations from other BI tools, capture its authored and effective layers and bind the reviewed physical tables before generating semantic files. Follow [existing-view reuse](references/omni-delivery.md#reuse-an-existing-model). Resume by refreshing the destination receipt and its dependent semantic review. Preserve independent source captures and completed interviews.
 
 For existing Omni input, follow [omni-inventory.md](references/omni-inventory.md).
 Keep authored/effective bytes separate, reconcile an independently supplied scope

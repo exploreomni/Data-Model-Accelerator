@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import shutil
 
-from omni_contract import _bounded, _load, canonical_hash, check_model, NAME
+from omni_contract import _bounded, _load, canonical_hash, check_model, FIELD_CATEGORIES, FILTER_TYPES, NAME
 from omni_query_views import analyze_query_views
 from omni_topic_trees import build_topic_trees
 from omni_topic_population import assess as assess_topic_population
@@ -54,9 +54,19 @@ def _graph(views,dependencies):
         x,y=positions[name];obj=views[name]
         parts.append('<rect x="'+str(x)+'" y="'+str(y)+'" width="350" height="150" rx="8" fill="white" stroke="#8fa5b5"/>')
         labels=[name,obj['kind'],str(obj['dimensions'])+' dimensions · '+str(obj['measures'])+' measures']
+        if obj.get('filters'):
+            labels[-1] += ' · '+str(obj['filters'])+' filters'
         for i,label in enumerate(labels):parts.append('<text x="'+str(x+14)+'" y="'+str(y+28+i*26)+'" font-family="sans-serif" font-size="14" fill="#172e43">'+html.escape(label)+'</text>')
         parts.append('<text x="'+str(x+14)+'" y="'+str(y+123)+'" font-family="sans-serif" font-size="11" fill="#546779">See dictionary for all fields and source bindings.</text>')
     parts.append('</svg>');return ''.join(parts).encode()
+
+
+def _field_counts(view):
+    counts={}
+    for section in FIELD_CATEGORIES:
+        fields=view.get(section)
+        counts[section]=len(fields) if isinstance(fields,dict) else 0
+    return counts
 
 
 def build_handoff(state,model_files,model_context,decisions=None,population_decisions=None):
@@ -98,28 +108,34 @@ def build_handoff(state,model_files,model_context,decisions=None,population_deci
     for scope,analysis in [(None,lineage)]+[(name,analyze_query_views(model_files,model_context,topic=name)) for name in sorted(checked['topic_scopes'])]:
         for name,definition in sorted(analysis['effective_views'].items()):
             kind='modeled_query' if 'query' in definition else 'sql_query' if 'sql' in definition else 'physical_or_inherited'
-            if scope is None:view_catalog[name]={'kind':kind,'dimensions':len(definition.get('dimensions',{})),'measures':len(definition.get('measures',{}))}
-            for category in ('dimensions','measures'):
+            if scope is None:view_catalog[name]={'kind':kind,**_field_counts(definition)}
+            for category in FIELD_CATEGORIES:
                 fields=definition.get(category,{})
                 if type(fields) is not dict:continue
                 for field,detail in sorted(fields.items()):
                     if type(detail) is not dict:continue
-                    key=name+'.'+field;field_lineage=analysis['field_lineage'].get(key,{})
+                    key=name+'.'+field
+                    filter_only=category=='filters'
+                    field_lineage={} if filter_only else analysis['field_lineage'].get(key,{})
+                    datatype=field_lineage.get('datatype','unknown')
+                    if filter_only and isinstance(detail.get('type'),str) and detail['type'] in FILTER_TYPES:
+                        datatype=detail['type']
                     # Scoped rows are included only for actually reachable fields.
                     if scope is not None and name not in checked['topic_scopes'][scope].get('views',[]):continue
                     selected=checked['topic_scopes'].get(scope,{}).get('selections',{})
                     def field_selected(selection):
                         return any(ref==key or ref.startswith(key+'[') for ref in selected.get(selection,[]))
-                    row={'id':key,'topic':scope,'kind':category[:-1],
+                    row={'id':key,'topic':scope,'kind':'filter_only_field' if filter_only else category[:-1],
                          'selected_for_query':field_selected('fields') if scope else None,
                          'selected_for_ai':field_selected('ai_fields') if scope else None,
                          'runtime_eligibility':'native_qualification_required',
                          'label':detail.get('label',field),'description':detail.get('description',''),
                          'definition_provenance':'declared_candidate','definition_sha256':canonical_hash(detail),
-                         'datatype':field_lineage.get('datatype','unknown'),
+                         'datatype':datatype,
                          'physical_columns':copy.deepcopy(field_lineage.get('physical_columns',[])),
                          'dependencies':list(field_lineage.get('semantic_fields',[])),
-                         'has_local_filter':'filters' in detail,'aggregate_type':detail.get('aggregate_type'),
+                         'has_local_filter':not filter_only and 'filters' in detail,
+                         'aggregate_type':None if filter_only else detail.get('aggregate_type'),
                          'native_verified':False}
                     dictionary.append(row)
                     if category=='measures':metrics.append({k:row[k] for k in ('id','topic','label','description','aggregate_type','has_local_filter','definition_provenance','definition_sha256','selected_for_query','selected_for_ai')})
@@ -132,8 +148,7 @@ def build_handoff(state,model_files,model_context,decisions=None,population_deci
             for name,definition in detail.get('views',{}).items():
                 resolved=analysis['effective_views'].get(name,{})
                 node=scope+'/'+name
-                view_catalog[node]={'kind':'topic_view_alias_or_override','dimensions':len(resolved.get('dimensions',{})),
-                                    'measures':len(resolved.get('measures',{}))}
+                view_catalog[node]={'kind':'topic_view_alias_or_override',**_field_counts(resolved)}
                 origin=analysis['binding_origins'].get(name)
                 if origin and origin!=name:dependencies.add((origin,node,'inheritance',scope))
             for relation in detail.get('relationships',[]):
@@ -165,12 +180,18 @@ def build_handoff(state,model_files,model_context,decisions=None,population_deci
           'catalogue_sha256':model_context.get('catalogue_sha256')}
     native_records=[{'path':path,'artifact_id':artifact_id('omni/model/'+path),'sha256':_sha(text.encode())}
                     for path,text in sorted(model_files.items())]
+    view_ids_by_path = {p: name for name, p in lineage.get('view_paths', {}).items()}
+    for record in native_records:
+        if record['path'] in view_ids_by_path:
+            name = view_ids_by_path[record['path']]
+            record['native_view_id'] = name
+            view_catalog[name]['source_path'] = record['path']
     context_bytes=_bytes(model_context)
     summary={'schema_version':1,'kind':'omni_semantic_handoff','version':VERSION,'pins':pins,
              'inputs':{'model_files':native_records,'model_context':{'artifact_id':artifact_id(CONTEXT_PATH),'sha256':_sha(context_bytes)}},
              'dictionary':dictionary,'metrics':metrics,'topics':topics,'views':view_catalog,
              'topic_trees':build_topic_trees(model_files,model_context),
-             'topic_population':assess_topic_population(model_files,population_decisions),
+             'topic_population':assess_topic_population(model_files,population_decisions,model_context=model_context),
              'dependencies':[{'from':a,'to':b,'kind':kind,'topic':scope} for a,b,kind,scope in sorted(dependencies,key=lambda v:tuple(x or '' for x in v))],
              'query_views':{name:{'kind':d['kind'],'outputs':list(d['outputs']),
                  'population_fields':d['population_fields'],'complete_population':d['complete_population'],
@@ -219,7 +240,14 @@ def verify_handoff(summary,state,model_files,model_context):
     rebuilt=build_handoff(state,model_files,model_context,summary.get('decisions'),
                           population.get('decisions') if type(population) is dict else None)['summary']
     legacy=[key for key in ('topic_trees','topic_population') if key not in summary]
-    if legacy:
+    old_views=summary.get('views')
+    legacy_filter_counts=(isinstance(old_views,dict) and old_views.keys()==rebuilt['views'].keys()
+        and all(isinstance(view,dict) and 'filters' not in view for view in old_views.values())
+        and all(view['filters']==0 for view in rebuilt['views'].values()))
+    if legacy_filter_counts:
+        for view in rebuilt['views'].values():
+            del view['filters']
+    if legacy or legacy_filter_counts:
         # Historical pinned reviews remain verifiable; consumers disclose that
         # native join paths and population checks require a regenerated review.
         for key in legacy:rebuilt.pop(key,None)
@@ -250,6 +278,21 @@ def write_handoff(result,output):
     _need(result['artifacts'].get(REVIEW_PATH,{}).get('content')==_bytes(result.get('summary')),'handoff.summary_changed')
     _need(result['artifacts'].get(CONTEXT_PATH,{}).get('category')=='technical_audit' and
           result['artifacts'][CONTEXT_PATH]['audiences']==['audit'],'handoff.private_context')
+    import workflow_files
+    if workflow_files.windows is not None:
+        from secrets import token_hex
+        win = workflow_files.windows
+        with win.pinned_directory(output.parent):
+            # A failed write leaves a private staging directory and no destination.
+            staged = output.parent / ('.dma-handoff-' + token_hex(16))
+            win.mkdir_private(staged)
+            with win.pinned_directory(staged, private_root=True):
+                for path, item in result['artifacts'].items():
+                    target = staged / path
+                    workflow_files.run_directory(target.parent, parents=True)
+                    win.private_write(target, item['content'])
+            win.publish_directory(staged, output)
+        return {'artifacts': copy.deepcopy(registrations), 'omni': copy.deepcopy(result['review_reference'])}
     output.mkdir(mode=0o700)
     try:
         for path,item in result['artifacts'].items():

@@ -18,9 +18,12 @@ review["omni"] = registered["omni"]
 
 `model_files` maps exact relative native names to UTF-8 text. `.view`, `.query.view`, `.topic`, `model` and `relationships` keep their names and bytes. `model_context` follows the current Omni contract. The warehouse must match the selected engagement; a registered catalogue SHA must match the model context. `state` must already include a source inventory fingerprint and selected framework, warehouse and Omni semantic target. Pass the directory containing these registrations as the portal's artifact root. Merge existing warehouse artifacts into that same root through their normal registration workflow.
 
+For a migration into an existing model, use the reviewed generator's `effective_files` and `validation_context` as the two model arguments above. These represent the full candidate for readback, dictionary construction and Topic lineage. Supply only the generator's authored `files` through the reviewed extension writer. The manifest identifies which files the scoped static check covered. Keep unrelated baseline findings, and mark restricted-viewer or query parity pending until independently observed. Pass the verified Topic and its exact field IDs through the existing frontend continuation.
+
 The builder produces:
 
 - `omni/SEMANTIC_REVIEW.json`: hash-bound curated topics, metrics, dictionary, placement decisions, dependencies and unresolved findings. It omits SQL bodies. Topic dictionary entries mark query selection and AI awareness separately; neither proves runtime permission.
+- View-level controls appear in the dictionary as `kind: filter_only_field`. A Topic row with `selected_for_query: true` allows the consumer to bind a fixed filter or interactive control after native field readback. Project the measured result using a dimension or measure. Filter-only rows carry their declared type, label and description, empty physical lineage, and no metric entry. Regenerate older reviews that omitted these controls.
 - `omni/SEMANTIC_DICTIONARY.csv`: field descriptions and declared metric provenance; formula-like text is escaped for spreadsheets.
 - `omni/SEMANTIC_DEPENDENCIES.svg`: connected view blocks, declared global/topic joins, scoped aliases and query dependencies. The diagram does not claim key uniqueness or enforced cardinality.
 - `omni/OMNI_RUNBOOK.md`: human review, native validation, independent data/access/AI tests and the separately authorized deployment sequence.

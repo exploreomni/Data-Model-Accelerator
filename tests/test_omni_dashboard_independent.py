@@ -263,6 +263,23 @@ class DraftRemote(Remote):
         return native.Response(200, canonical(value))
 
 
+class DashboardSnapshotTests(unittest.TestCase):
+    def test_preflight_uses_combined_branch_files_and_preserves_signed_wire_pins(self):
+        target = {'instance_url': 'https://synthetic-draft.omniapp.co', 'model_id': uid(1), 'branch_id': uid(2),
+                  'connection_id': uid(3), 'environment_connection_id': uid(3), 'principal_id': uid(5),
+                  'environment': 'development'}
+        remote = DraftRemote(target, candidate())
+        request = {'target': target, 'document_id': remote.document_id, 'model_files': candidate(),
+                   'expected_model': remote.expected(), 'expected_document_sha256': digest(remote.document),
+                   'expected_access_sha256': digest(sorted(remote.access, key=digest))}
+        state = draft._state(remote, request)
+        draft._assert_stable(state, request)
+        request['model_files'] = remote.base_files
+        with self.assertRaisesRegex(native.AdapterError, 'draft.model_candidate_mismatch'):
+            draft._assert_stable(state, request)
+        self.assertTrue(all(call['method'] == 'GET' for call in remote.calls))
+
+
 @unittest.skipUnless(RUNTIME, 'Pinned optional semantic/deployment dependencies required')
 class DashboardNativeIndependentTests(unittest.TestCase):
     def setUp(self):

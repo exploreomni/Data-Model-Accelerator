@@ -12,14 +12,16 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 
-from omni_contract import _bounded, _load, canonical_hash, yaml, DIM, MEASURE
+from omni_contract import _bounded, _load, canonical_hash, yaml, DIM, MEASURE, FILTER_ONLY, filter_only_issues
+from omni_identity import (CONTEXT_KEYS, IdentityError, context_names, file_kind, identity_diagnostics,
+                           native_identity as _native_identity, physical_namespace)
 
 VERSION = 'omni-inventory-v1'
 MAX_FILES, MAX_BYTES = 512, 8 * 1024 * 1024
 NAME = re.compile(r'[A-Za-z][A-Za-z0-9_]*\Z')
 SHA = re.compile(r'[a-f0-9]{64}\Z')
 REFERENCE = re.compile(r'\$\{([^{}]+)\}')
-VIEW_KEYS = {'catalog', 'schema', 'table_name', 'dimensions', 'measures', 'extends', 'query', 'sql',
+VIEW_KEYS = {'catalog', 'schema', 'table_name', 'dimensions', 'measures', 'filters', 'extends', 'query', 'sql',
              'label', 'description', 'ai_context', 'hidden', 'ignored', 'tags', 'required_access_grants',
              'name', 'view_label', 'schema_label', 'folder'}
 TOPIC_KEYS = {'base_view', 'joins', 'relationships', 'views', 'topics', 'extends', 'fields', 'ai_fields',
@@ -101,18 +103,13 @@ def decode_files(records):
         raise InventoryError('inventory.record') from None
 
 
-def native_identity(path):
-    """Filename identity only, not vendor detection or semantic validation."""
-    name = _path(path).name
-    if name.endswith(('.yaml', '.yml')):
-        name = name.rsplit('.', 1)[0]
-    if name in ('model', 'relationships'):
-        return name, name
-    for suffix, kind in (('.query.view','query_view'), ('.view','view'), ('.topic','topic')):
-        if name.endswith(suffix):
-            identity = name[:-len(suffix)]
-            return (kind, identity) if NAME.fullmatch(identity) else None
-    return None
+def native_identity(path, view_names=None, default_schema=None, **namespace):
+    """Retain the inventory entry point and its original error boundary."""
+    _path(path)
+    try:
+        return _native_identity(path, view_names, default_schema, **namespace)
+    except IdentityError as error:
+        raise InventoryError(str(error)) from None
 
 
 def is_omni_file(path, content, *, corroborated=False):
@@ -129,7 +126,7 @@ def is_omni_file(path, content, *, corroborated=False):
         if len(text.encode('utf-8')) > MAX_BYTES:
             return False
         kind, _ = identity
-        patterns = {'view':r'(?m)^(?:dimensions|measures|extends|table_name|query|sql)\s*:',
+        patterns = {'view':r'(?m)^(?:dimensions|measures|filters|extends|table_name|query|sql)\s*:',
                     'query_view':r'(?m)^(?:query|sql)\s*:',
                     'topic':r'(?m)^(?:base_view|topics|relationships|joins|views)\s*:',
                     'model':r'(?m)^(?:week_start_day|access_grants|included_schemas|included_views|ignored_schemas|ignored_views|ai_context|ai_chat_topics|cache_policies|default_timeframes|default_topic_access_filters|constants|dynamic_schemas)\s*:',
@@ -161,7 +158,7 @@ def is_omni_file(path, content, *, corroborated=False):
             return type(value.get('query')) is dict or type(value.get('sql')) is str
         if kind == 'topic':
             return type(value.get('base_view')) is str or type(value.get('topics')) in (dict,list)
-        return any(type(value.get(k)) is dict for k in ('dimensions','measures','query')) or \
+        return any(type(value.get(k)) is dict for k in ('dimensions','measures','filters','query')) or \
             type(value.get('extends')) is list or type(value.get('table_name')) is str or type(value.get('sql')) is str
     except Exception:
         return False
@@ -172,7 +169,7 @@ def _context(context):
         return {'scope':{'model_id':None,'layer':'unknown','branch_id':None,'workbook_id':None},
                 'capture_reference':None}
     _bounded(context)
-    _need(type(context) is dict and set(context) <= {'scope','capture_reference','catalogue_sha256'}, 'inventory.context')
+    _need(type(context) is dict and set(context) <= {'scope','capture_reference','catalogue_sha256'} | CONTEXT_KEYS, 'inventory.context')
     value = copy.deepcopy(context)
     scope = value.setdefault('scope', {'model_id':None,'layer':'unknown','branch_id':None,'workbook_id':None})
     _need(type(scope) is dict and set(scope) == {'model_id','layer','branch_id','workbook_id'} and
@@ -225,6 +222,10 @@ def _inspect(files, context=None, expected_inventory=None, *, effective_files=No
     _need(sum(len(x) for x in authored.values()) + sum(len(x) for x in effective.values()) <= MAX_BYTES,
           'inventory.byte_limit')
     context = _context(context)
+    try:
+        view_names, default_schema = context_names(context)
+    except IdentityError as error:
+        raise InventoryError(str(error)) from None
     findings, objects, fields, pending = [], [], [], []
     indexes, field_indexes, local_views = {}, {}, {}
     def issue(code, origin, index, severity='gap', location='/'):
@@ -277,7 +278,10 @@ def _inspect(files, context=None, expected_inventory=None, *, effective_files=No
                     dependency(identity,ref,'extends',origin,index)
             else:
                 issue('extends.shape',origin,index,'error')
-        for section in ('dimensions','measures'):
+        sections = {'dimensions':('dimension',DIM),'measures':('measure',MEASURE)}
+        if family=='view':
+            sections['filters']=('filter_only_field',FILTER_ONLY)
+        for section,(field_kind,allowed) in sections.items():
             values = definition.get(section,{})
             if type(values) is not dict:
                 issue('fields.shape',origin,index,'error', '/' + section); continue
@@ -286,15 +290,24 @@ def _inspect(files, context=None, expected_inventory=None, *, effective_files=No
                     issue('field.shape',origin,index,'error','/' + section); continue
                 field_id = identity + '/field:' + field_name
                 _need(len(objects)+len(fields)<20000,'inventory.node_limit')
-                field = {'id':field_id,'object_id':identity,'name':field_name,'kind':section[:-1],
+                field = {'id':field_id,'object_id':identity,'name':field_name,'kind':field_kind,
                          'origin':origin,'definition':field_def,'definition_sha256':canonical_hash(field_def)}
-                field['unsupported_keys']=sorted(set(field_def)-(DIM if section=='dimensions' else MEASURE))
+                field['unsupported_keys']=sorted(set(field_def)-allowed)
                 if field['unsupported_keys']:
                     issue('field.parameter_opaque_preserved',origin,index)
                 fields.append(field)
                 field_indexes.setdefault((identity,field_name),[]).append(field_id)
                 if len(field_indexes[(identity,field_name)])>1:
                     issue('field.duplicate_identity',origin,index,'error')
+                if section=='filters':
+                    # Suggestion labels and default values are opaque literals.
+                    for key in ('suggest_from_field','suggest_from_topic'):
+                        if key in field_def:
+                            dependency(identity,field_def[key],key,origin,index,field_id)
+                    if isinstance(field_def.get('bind_to'),list):
+                        for target in field_def['bind_to']:
+                            dependency(identity,target,'bind_to',origin,index,field_id)
+                    continue
                 references(field_def,identity,origin,index,field_id)
                 filters=field_def.get('filters')
                 if filters is not None:
@@ -410,10 +423,8 @@ def _inspect(files, context=None, expected_inventory=None, *, effective_files=No
             references(relation.get('where_sql'),owner,origin,index)
     for origin,items in (('authored',authored),('effective',effective)):
         for index,(path,data) in enumerate(items.items()):
-            identity=native_identity(path)
-            if identity is None:
+            if file_kind(path, view_names) is None:
                 issue('artifact.opaque_preserved',origin,index); continue
-            kind,name=identity
             if yaml is None:
                 issue('runtime.yaml_unavailable',origin,index); continue
             try:
@@ -421,6 +432,14 @@ def _inspect(files, context=None, expected_inventory=None, *, effective_files=No
             except Exception as error:
                 code = str(error) if type(error) is ValueError and str(error) in ('yaml.duplicate_or_non_string_key','yaml.anchors_unsupported') else 'yaml.invalid'
                 issue(code,origin,index,'gap' if code=='yaml.anchors_unsupported' else 'error'); continue
+            namespace = physical_namespace(definition)
+            try:
+                identity=native_identity(path, view_names, default_schema, **namespace)
+            except InventoryError as error:
+                issue(str(error),origin,index,'error'); continue
+            if identity is None:
+                issue('artifact.opaque_preserved',origin,index); continue
+            kind,name=identity
             if kind=='relationships':
                 obj=add_object(kind,name,definition,path,origin,index)
                 add_relationships(definition,obj['id'],origin,index); continue
@@ -428,7 +447,9 @@ def _inspect(files, context=None, expected_inventory=None, *, effective_files=No
                 issue('object.shape',origin,index,'error'); continue
             subtype=('modeled_query_view' if 'query' in definition else 'sql_view' if 'sql' in definition else
                      'inherited_view' if 'extends' in definition else 'physical_view' if 'table_name' in definition else 'view_override') if kind in ('view','query_view') else ('composite_topic' if kind=='topic' and 'topics' in definition else kind)
-            add_object(kind,name,definition,path,origin,index,subtype=subtype)
+            obj=add_object(kind,name,definition,path,origin,index,subtype=subtype)
+            notes=identity_diagnostics(path, view_names, default_schema, **namespace)
+            if notes:obj['identity_diagnostics']=notes
     object_map={o['id']:o for o in objects}
     ambiguous_objects={identity for values in indexes.values() if len(values)>1 for identity in values}
     def resolve_view(owner,name,origin,family='view'):
@@ -463,13 +484,13 @@ def _inspect(files, context=None, expected_inventory=None, *, effective_files=No
     edges=[];edge_keys=set()
     for owner,ref,kind,origin,index,source_field in pending:
         base_ref=re.sub(r'\[[A-Za-z_]+\]$','',ref)
-        family='topic' if kind in ('query_topic','composite_topic') else 'model' if kind=='extends' and object_map[owner]['kind']=='model' else 'topic' if kind=='extends' and object_map[owner]['kind']=='topic' else 'view'
+        family='topic' if kind in ('query_topic','composite_topic','suggest_from_topic') else 'model' if kind=='extends' and object_map[owner]['kind']=='model' else 'topic' if kind=='extends' and object_map[owner]['kind']=='topic' else 'view'
         if '.' in base_ref:
             view_name,field_name=base_ref.split('.',1)
             targets=[]
             for view_id in resolve_view(owner,view_name,origin):
                 targets.extend(resolve_field(view_id,field_name))
-        elif kind in ('sql_reference','measure_filter') and source_field:
+        elif kind in ('sql_reference','measure_filter','suggest_from_field','bind_to') and source_field:
             targets=resolve_field(owner,base_ref)
         else:
             targets=resolve_view(owner,base_ref,origin,family)
@@ -552,15 +573,32 @@ def _editable(parts,value,kind):
     if parts[0]=='views':
         _need(kind=='topic' and len(parts)>=3 and NAME.fullmatch(parts[1]),'patch.unsupported_path')
         return _editable(parts[2:],value,'view')
-    if parts[0] in ('dimensions','measures'):
-        allowed=DIM if parts[0]=='dimensions' else MEASURE
+    if parts[0] in ('dimensions','measures','filters'):
+        allowed={'dimensions':DIM,'measures':MEASURE,'filters':FILTER_ONLY}[parts[0]]
         _need(kind in ('view','query_view') and len(parts)==3 and NAME.fullmatch(parts[1])
               and parts[2] in allowed,'patch.unsupported_path')
+        if parts[0]=='filters' and parts[2] in ('default_filter','suggestion_list','ignored_props'):
+            _need(_structured_filter_value(parts[2],value),'patch.parent_replacement_refused')
+            return
     else:
         allowed=VIEW_KEYS if kind in ('view','query_view') else TOPIC_KEYS if kind=='topic' else MODEL_KEYS if kind=='model' else set()
         _need(len(parts)==1 and parts[0] in allowed,'patch.unsupported_path')
     _need(type(value) not in (dict,list) or type(value) is list and
           all(type(item) in (str,bool,int,float) or item is None for item in value),'patch.parent_replacement_refused')
+
+
+def _structured_filter_value(prop,value):
+    """Recognize bounded property values before adding or replacing their exact authored leaf."""
+    scalar=(str,bool,int,float)
+    if prop in ('suggestion_list','ignored_props'):
+        return not any(key==prop for _,key in filter_only_issues({prop:value}))
+    if prop=='default_filter' and isinstance(value,dict) and len(value)==1:
+        operator,operand=next(iter(value.items()))
+        if operator in ('is','not','greater_than','greater_than_or_equal_to','less_than','less_than_or_equal_to',
+                        'contains','not_contains','starts_with','not_starts_with','ends_with','not_ends_with'):
+            return (type(operand) in scalar or operand is None or isinstance(operand,list)
+                    and all(type(v) in scalar or v is None for v in operand))
+    return False
 
 
 def _set_text(text,parts,value):
@@ -598,15 +636,23 @@ def _set_text(text,parts,value):
     raise InventoryError('patch.pointer')
 
 
-def _propose(authored,effective,edits,explicit_deletions):
+def _propose(authored,effective,edits,explicit_deletions,view_names,default_schema):
     original=_files(authored);resolved=_files({} if effective is None else effective)
+    identity_context = {} if view_names is None else {'view_names': view_names}
+    view_names, default_schema = context_names(dict(identity_context, default_schema=default_schema))
     _need(type(edits) is list and len(edits)<=1000 and type(explicit_deletions) in (list,tuple), 'patch.edits')
     _bounded(edits);_bounded(list(explicit_deletions))
     candidates=dict(original);diff=[];seen={}
     for edit in edits:
         _need(type(edit) is dict and set(edit)=={'path','pointer','value','expected_sha256'},'patch.edit_shape')
         path=edit['path'];_path(path)
-        native=native_identity(path)
+        try:
+            native=native_identity(path, view_names, default_schema)
+        except InventoryError as error:
+            prior = resolved.get(path, original.get(path))
+            if str(error) != 'identity.view_name_unresolved' or prior is None or yaml is None:
+                raise
+            native=native_identity(path, view_names, default_schema, **physical_namespace(_load(prior.decode('utf-8'))))
         _need(native is not None,'patch.native_path')
         parts=_pointer(edit['pointer'])
         known=VIEW_KEYS if native[0] in ('view','query_view') else TOPIC_KEYS if native[0]=='topic' else MODEL_KEYS if native[0]=='model' else set()
@@ -622,13 +668,14 @@ def _propose(authored,effective,edits,explicit_deletions):
         # Effective-only no-op remains inherited and creates no authored file.
         authored_value=_load(text) if text.strip() else {}
         prior_found,prior_value=_lookup(authored_value,parts)
-        _need(not prior_found or type(prior_value) not in (dict,list) or type(prior_value) is list and
-              all(type(item) in (str,bool,int,float) or item is None for item in prior_value),
-              'patch.parent_replacement_refused')
+        if prior_found and isinstance(prior_value,(dict,list)):
+            _editable(parts,prior_value,native[0])
         authored_has,_=_lookup(authored_value,parts)
         if not authored_has and path in resolved:
             matched,prior=_lookup(_load(resolved[path].decode('utf-8')),parts)
             if matched and canonical_hash(prior)==canonical_hash(edit['value']):continue
+            if matched and len(parts)>=3 and parts[-3]=='filters' and isinstance(prior,(dict,list)):
+                _editable(parts,prior,native[0])
         changed=_set_text(text,parts,edit['value'])
         _load(changed)  # Detect malformed insertion before emitting a candidate.
         if changed != text:
@@ -657,7 +704,7 @@ def _propose(authored,effective,edits,explicit_deletions):
     return result
 
 
-def propose_patch(authored,effective,edits,*,explicit_deletions=()):
+def propose_patch(authored,effective,edits,*,explicit_deletions=(),view_names=None,default_schema=None):
     """Pure proposal: hash-bound JSON-pointer sets + explicit file removals.
 
     Only mapping paths are editable. Arrays can be explicitly replaced at their
@@ -666,9 +713,11 @@ def propose_patch(authored,effective,edits,*,explicit_deletions=()):
     Even explicit deletions are only proposed, never applied or authorized.
     """
     try:
-        return _propose(authored,effective,edits,explicit_deletions)
+        return _propose(authored,effective,edits,explicit_deletions,view_names,default_schema)
     except InventoryError:
         raise
+    except IdentityError as error:
+        raise InventoryError(str(error)) from None
     except Exception:
         raise InventoryError('patch.invalid_or_unsupported') from None
 
@@ -688,7 +737,7 @@ def main(argv=None):
             _need(type(request) is dict and set(request)<= {'files','context','expected_inventory','effective_files'} and 'files' in request,'inventory.request')
             result=inspect_model(**request)
         else:
-            _need(type(request) is dict and set(request)<={'authored','effective','edits','explicit_deletions'} and {'authored','effective','edits'}<=set(request),'inventory.request')
+            _need(type(request) is dict and set(request)<={'authored','effective','edits','explicit_deletions'} | CONTEXT_KEYS and {'authored','effective','edits'}<=set(request),'inventory.request')
             result=propose_patch(**request)
         _need(not args.output.is_symlink() and not any(p.is_symlink() for p in args.output.parents),'inventory.output')
         import os

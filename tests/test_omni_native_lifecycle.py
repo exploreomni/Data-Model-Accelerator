@@ -43,7 +43,23 @@ class NativeLifecycleTests(unittest.TestCase):
 
     def run_native(self, approval=None): return self.h.run_native(approval=approval)
 
+    def select_topic_edit(self):
+        # This legacy signed request can edit the Topic. Changes to the
+        # inherited fleet view require a separately reviewed reuse contract.
+        desired = copy.deepcopy(self.h.remote.files)
+        desired['fleet.topic'] += 'description: Reviewed synthetic Topic\n'
+        self.h.request['files'] = desired
+        self.after = omni_inventory.inspect_model(desired)
+        self.seal()
+
+    def test_signed_lifecycle_without_reuse_cannot_overwrite_an_inherited_view(self):
+        receipt = self.run_native(self.approval())
+        self.assertEqual(receipt['code'], 'write.existing_view_requires_destination', receipt)
+        self.assertFalse(any(call['method'] != 'GET' for call in self.h.remote.calls))
+        self.assertEqual(self.h.remote.files, lifecycle._files(self.before))
+
     def test_exact_signed_request_stays_simulated_and_lifecycle_unauthenticated(self):
+        self.select_topic_edit()
         receipt=self.run_native(self.approval())
         self.assertEqual(receipt['status'],'simulated_passed',receipt)
         self.assertEqual(receipt['lifecycle']['status'],'passed')
@@ -135,6 +151,7 @@ class NativeLifecycleTests(unittest.TestCase):
         self.assertEqual(self.h.remote.calls,[])
 
     def test_partial_two_file_write_timeout_reconciles_without_duplicate(self):
+        self.select_topic_edit()
         desired=copy.deepcopy(self.h.request['files']);desired['other.view'] += 'description: Reviewed second file\n'
         self.h.request['files']=desired;self.after=omni_inventory.inspect_model(desired);self.seal()
         original=self.h.remote.request;writes=[]
@@ -154,6 +171,7 @@ class NativeLifecycleTests(unittest.TestCase):
         self.assertEqual(len(writes),2)
 
     def test_rate_limit_never_retries_automatically_or_echoes_provider_message(self):
+        self.select_topic_edit()
         self.h.remote.write_error=native.TransportError('transport.rate_limited',status=429)
         receipt=self.run_native(self.approval())
         self.assertEqual(receipt['status'],'pending',receipt)

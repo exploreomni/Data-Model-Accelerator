@@ -67,7 +67,7 @@ class MigrationCollectorTests(unittest.TestCase):
     def run_bq(self,approval=None):
         return collectors.collect_bigquery(self.bq,policy_path=self.policy_path,candidate_root=self.candidate,approval=approval,transport=self.remote)
 
-    def omni(self):
+    def omni(self, reuse=None):
         target={'instance_url':'https://synthetic-native.omniapp.co','model_id':fixtures.uid(1),'branch_id':fixtures.uid(2),
                 'connection_id':fixtures.uid(3),'environment_connection_id':fixtures.uid(3),'principal_id':fixtures.uid(5),'environment':'development'}
         remote=fixtures.Remote(target,fixtures.candidate())
@@ -77,6 +77,8 @@ class MigrationCollectorTests(unittest.TestCase):
                  'target':target,'files':fixtures.candidate(),'context':fixtures.context(),'warning_policy':'fail',
                  'expected_remote':remote.expected(),'commit_message':'Synthetic query test','query_mode':'execute','timezone':'UTC',
                  'query':{'modelId':target['model_id'],'table':'fleet','fields':['fleet.journeys'],'limit':10}}
+        if reuse is not None:
+            request['reuse']=reuse
         preflight={k:True for k in ('principal_namespace_verified','permissions_verified','existing_destination_approved','synthetic_data_only','isolated_destination','branch_exclusive')}
         preflight.update(target_sha256=hash_json(target),audience_sha256='c'*64,access_policy_sha256='d'*64,evidence_sha256='e'*64,
                          evidence_reference='synthetic-access',effective_timezone='UTC')
@@ -124,6 +126,9 @@ class MigrationCollectorTests(unittest.TestCase):
         result=collectors.collect_omni(request,policy_path=self.policy_path,candidate_root=self.candidate,approval=approval,transport=remote)
         self.assertEqual(result['status'],'collected',result);self.assertFalse(result['native_verified'])
         self.assertEqual(result['payload'],[{'fleet.journeys':7}]);self.assertEqual(result['remote_before'],result['remote_after'])
+        journal=json.loads((self.root/'private-state'/'omni-test.json').read_bytes())
+        self.assertEqual(journal['baseline'],{'hashes':remote.expected(),
+                                              'files':{path:fixtures.digest(body) for path,body in remote.files.items()}})
         calls=[c for c in remote.calls if c['method']=='POST']
         self.assertEqual(len(calls),1);self.assertEqual(calls[0]['path'],'/api/v1/query/run')
         self.assertEqual(calls[0]['body'],collectors.omni_body(request));self.assertFalse(result['evidence_authenticated'])
@@ -141,13 +146,26 @@ class MigrationCollectorTests(unittest.TestCase):
             return result
         remote.request=changed
         result=collectors.collect_omni(request,policy_path=self.policy_path,candidate_root=self.candidate,approval=approval,transport=remote)
-        self.assertEqual(result['status'],'blocked');self.assertNotIn('payload',result)
+        self.assertEqual(result['code'],'snapshot.changed_during_validation');self.assertNotIn('payload',result)
+
+    def test_omni_reuse_checks_current_view_name_before_query(self):
+        request,remote,approval=self.omni(reuse={})
+        destination={'target':request['target'],'view_names':{'fleet.view':'reviewed_fleet'},
+                     'identity_origins':{'fleet.view':'root_path'}}
+        # The candidate bytes match. Only the reviewed native view identity differs.
+        with patch.object(native,'_reviewed_reuse',return_value=(destination,{'files':{}})):
+            result=collectors.collect_omni(request,policy_path=self.policy_path,candidate_root=self.candidate,
+                                           approval=approval,transport=remote)
+        self.assertEqual(result['code'],'reuse.identity_changed',result)
+        self.assertFalse(any(call['method']=='POST' for call in remote.calls))
+        self.assertNotIn('payload',result)
 
     def test_omni_limit_reached_is_not_a_complete_comparison(self):
         request,remote,approval=self.omni()
         remote.query_reply=native.Response(200,json.dumps([{'fleet.journeys':i} for i in range(10)]).encode(),'application/json')
         result=collectors.collect_omni(request,policy_path=self.policy_path,candidate_root=self.candidate,approval=approval,transport=remote)
-        self.assertEqual(result['status'],'unsupported');self.assertTrue(result['truncated'])
+        self.assertEqual(result['status'],'unsupported',result);self.assertTrue(result['truncated'])
+        self.assertEqual(result['code'],'query.limit_reached')
 
     def test_actual_bigquery_http_adapter_uses_fixed_tls_endpoint_and_bounds(self):
         class Response(io.BytesIO): status=200

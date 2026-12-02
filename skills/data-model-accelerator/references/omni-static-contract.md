@@ -79,6 +79,8 @@ Inherited definitions use `inherited_views[view_name] = {"definition": <resolved
 - Strict YAML: duplicate/non-string mapping keys, multiple documents, invalid shapes and non-JSON values fail. Anchors/aliases are unsupported. Inputs are bounded by file, byte, structure and depth limits.
 - Object/parameter placement and supported types; unfamiliar parameters produce unsupported coverage instead of being silently dropped.
 - Dimensions, measures, field SQL references, dependency cycles and physical catalogue columns. Unresolved references fail. Templated SQL, statements, unknown SQL functions and physically qualified expressions outside the declared view remain unsupported.
+- View-level `filters` declares filter-only fields. Each name shares the namespace of the view's dimensions and measures and follows the same inheritance and Topic selector rules. Supply `type` as `boolean`, `column`, `number`, `string` or `timestamp`. For the bounded checker, use suggestion entries with a `value` and optional `label`. A single-selection control takes a boolean `filter_single_select_only`. `suggest_from_field` must resolve to a modeled field. [Omni filter-only field parameters](https://docs.omni.co/modeling/templated-filters#filter-only-fields)
+- Topic `default_filters`, `always_where_filters` and modeled query filters can target a dimension or a filter-only field. A selected filter-only field can drive a control or fixed predicate. Projected columns, sorts and access filters have different requirements. Access filters still require a dimension. A direct SQL reference such as `${events.window}` raises `reference.filter_only_in_sql`. Native branch qualification is required for templated SQL that consumes the control.
 - `aggregate_type` names, percentile bounds, custom deduplication keys and nested aggregation. Compound measure SQL remains explicit. See [aggregate types](https://docs.omni.co/modeling/measures/parameters/aggregate-type).
 - Bracket time references such as `events.recorded_at[date]`, in block lists or quoted flow lists. Documented uppercase timeframe forms are accepted case-insensitively; `time` is invalid. Known numeric physical columns cannot acquire temporal behavior through configuration. Derived temporal types not established by the bounded checker remain unresolved. See [timeframes](https://docs.omni.co/modeling/dimensions/parameters/timeframes).
 - Title-case weekdays on dimensions, topics and models; a known non-temporal dimension cannot use temporal overrides. See [dimension weekday](https://docs.omni.co/modeling/dimensions/parameters/week-start-day) and [model weekday](https://docs.omni.co/modeling/models/week-start-day).
@@ -96,6 +98,8 @@ Other unsupported areas include arbitrary SQL and query controls, materializatio
 ## Generator specification v1, static contract v2
 
 `generate_omni_model.generate_model(spec, context, model_version, placement_version)` returns `files`, `check` and `manifest`. It generates only explicit mappings. The supplied accepted model and placement artifacts remain arbitrary JSON contracts; their exact hashes are pinned. Their internal business approval is not inferred by this module.
+
+For an existing model, use the [destination-aware generator](omni-delivery.md#reuse-an-existing-model) and pass its pinned packet as the fifth argument. The return includes a complete effective candidate and its validation context. The `files` object contains only changed authored files. A reviewed `view_decisions` entry can select a candidate path, resolve a field alias, authorize an exact property override, or justify a genuinely new view. Bind the target and its decisions in the specification review hash.
 
 Required specification fields:
 
@@ -133,7 +137,9 @@ Required specification fields:
 
 All hash placeholders must be actual 64-character lowercase hexadecimal hashes. The example pointer is illustrative and must exist in the supplied model artifact.
 
-Every emitted dimension and measure requires exactly one `field_mappings` entry. Extra mappings and unmapped fields fail:
+Every emitted dimension, measure and view-level filter-only field requires a reviewed `field_mappings` entry. Extra mappings and unmapped fields fail.
+
+- `filter_only_field` under the view's `filters` section carries `source_refs` for the original control. Preserve its type, defaults and suggestions. A Topic-local control can use a matching reviewed view mapping or an explicit `topic_filter_mappings` entry for its Topic and role.
 
 - `physical`: dimension, exact catalogue `column`, and `source_refs`. SQL is generated as a dialect-quoted identifier when omitted. Supplied physical SQL must resolve to that exact column.
 - `derived`: explicit SQL and `source_refs`; no physical column key.

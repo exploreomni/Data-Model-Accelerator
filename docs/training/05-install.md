@@ -10,7 +10,7 @@
 
 Use your organization’s approved assistant. Ask your support contact if one is not available.
 
-Have a technical partner confirm the maintained runtime: **Python 3.12 on macOS or Linux (POSIX)**, helper dependencies and file/execution permissions. Windows needs a separately qualified Linux environment, such as WSL or a remote environment.
+If you already have a checkout, point your assistant at its main skill. For a locked-down Windows machine use the [no-install local preview](../../skills/data-model-accelerator/references/local-setup.md). Python 3.12 on macOS/Linux remains the maintained execution lane. Optional host-specific installation is described below.
 
 Cloud skill discovery does not prove helper execution or file access. Keep those checks separate.
 

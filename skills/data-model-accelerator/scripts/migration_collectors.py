@@ -52,7 +52,10 @@ class _Tap:
 
 def omni_body(request):
     """Exact request-body value whose hash should be frozen in the parity plan."""
-    native.validate_request(request)
+    return _omni_body(native.validate_request(request))
+
+
+def _omni_body(request):
     require(request['operation']=='query' and request['query_mode']=='execute','collector.query_execute_only')
     return {'query':copy.deepcopy(request['query']),'branchId':request['target']['branch_id'],
             'environmentConnectionId':request['target']['environment_connection_id'],'cache':'SkipCache',
@@ -68,7 +71,9 @@ def collect_omni(request, *, policy_path, candidate_root, approval=None, transpo
     """
     result=_result('omni',request,transport is not None); journal=None
     try:
-        body=omni_body(request)
+        derived={}
+        request=native.validate_request(request,_derived=derived)
+        body=_omni_body(request)
         policy,digest=native._policy(policy_path,candidate_root,request['destination_id'],request['target'])
         client,mode=native._transport(policy,request['target'],transport)
         result['execution_mode']=mode
@@ -81,14 +86,18 @@ def collect_omni(request, *, policy_path, candidate_root, approval=None, transpo
         authorize()
         before=native._state(client,request['target'])
         native._need(bool(set(before['identity']['permissions']) & {'QUERY_TOPICS','QUERY_FULL_MODEL'}),'authorization.query_permission_missing')
-        native._need(before['hashes']==request['expected_remote'],'snapshot.baseline_changed')
+        if 'reuse' in request:
+            native._check_readonly_reuse(client,request,before,derived['reuse'])
+        else:
+            native._need(before['hashes']==request['expected_remote'],'snapshot.baseline_changed')
         native._assert_candidate(before,request)
         journal=native._Journal(policy,candidate_root,request,digest)
         baseline=journal.data.get('baseline')
         if baseline is not None:
             native._need(baseline['hashes']==before['hashes'],'snapshot.resume_dependencies_changed')
         else:
-            journal.data['baseline']={'hashes':before['hashes'],'files':{k:native.canonical_hash(v) for k,v in before['snapshots']['authored']['files'].items()}}
+            combined=before['snapshots']['branch_combined']['files']
+            journal.data['baseline']={'hashes':before['hashes'],'files':{k:native.canonical_hash(v) for k,v in combined.items()}}
             journal.save()
         tap=_Tap(client)
         evidence=native._query(tap,request,journal,authorize)
