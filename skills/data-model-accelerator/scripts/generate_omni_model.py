@@ -106,7 +106,12 @@ def generate_model(spec, context, model_version, placement_version, destination=
         _bounded(value)
         _require(type(value) is dict and bool(value), 'generation.object_required')
     required={'schema_version','kind','contract_version','review','pins','model','views','topics','relationships'}
-    _require(required<=set(spec)<=required|{'target','view_decisions','topic_filter_mappings'},'generation.spec_fields')
+    _require(required<=set(spec)<=required|{'target','view_decisions','topic_filter_mappings','source_platform'},'generation.spec_fields')
+    if 'source_platform' in spec or 'looker_migration' in context:
+        profile = context.get('looker_migration')
+        _require(spec.get('source_platform','looker') == 'looker' and isinstance(profile,dict) and
+                 isinstance(profile.get('topics'),dict) and isinstance(spec['topics'],dict) and
+                 set(profile['topics']) == set(spec['topics']), 'generation.looker_source_scope_required')
     _require(type(spec['schema_version']) is int and spec['schema_version']==1
              and spec['kind']=='omni_generation_spec' and spec['contract_version']==CONTRACT_VERSION,'generation.version')
     original_spec_hash=canonical_hash(spec)
@@ -129,6 +134,9 @@ def generate_model(spec, context, model_version, placement_version, destination=
         _require(target!='new_model' and (target is None or target==destination['target']) and
                  context.get('environment')==destination['target']['environment'],'generation.destination_scope_mismatch')
         expected['destination_sha256']=destination['sha256']
+    if 'looker_migration' in context:
+        from looker_model_assurance import target_capabilities
+        target_capabilities(context, destination=destination, verify_destination=True)
     _require(type(pins) is dict and set(pins)==set(expected)
              and all(_sha(v) for v in pins.values()) and pins==expected,'generation.stale_pins')
     _require(type(context.get('warehouse')) is str and context['warehouse'] in DIALECTS,'generation.warehouse')
@@ -299,6 +307,13 @@ def generate_model(spec, context, model_version, placement_version, destination=
     effective_files=files
     if destination is not None:
         files,effective_files,decisions=reconcile(files,spec,context,destination,index,plans)
+        if 'looker_migration' in context:
+            from looker_model_assurance import guard_shared, guard_topic_governance
+            guard_shared(destination['effective'], {p:effective_files[p] for p in files}, {value['path'] for (kind,_),value in index.items()
+                                                          if kind == 'view'}, yaml.safe_load)
+            for (kind,_),value in index.items():
+                if kind == 'topic' and value['path'] in files:
+                    guard_topic_governance(value['definition'], yaml.safe_load(effective_files[value['path']]))
     validation_files=effective_files
     if destination is not None:
         from omni_view_reuse import validation_scope
@@ -392,15 +407,31 @@ def main(argv=None):
     evidence=parser.add_mutually_exclusive_group()
     evidence.add_argument('--destination',type=Path,help='Reviewed authored and effective model inventory')
     evidence.add_argument('--run',type=Path,help='Reuse the pinned destination inventory registered in this engagement')
+    parser.add_argument('--task',help='Selected guided semantic task, when the design has multiple scopes')
     args=parser.parse_args(argv)
     try:
+        _require(not args.task or args.run,'generation.task_requires_engagement')
         from ae_common import load_json
         spec=load_json(args.spec)
+        context=load_json(args.context)
         destination=load_json(args.destination) if args.destination else None
         if args.run:
-            from omni_destination import from_engagement
-            destination=from_engagement(args.run,spec.get('pins',{}).get('destination_sha256'))
-        result=generate_model(spec,load_json(args.context),load_json(args.model_version),load_json(args.placement_version),destination)
+            from guided_workflow import status_engagement
+            from omni_destination import from_state
+            from looker_model_assurance import task_scope, validate_selected_sources
+            state=status_engagement(args.run,refresh=True)
+            wf=state.get('workflow',{})
+            if args.task:
+                task=next((t for t in wf.get('tasks',[]) if t['id']==args.task and t['stage']=='semantic'),None)
+                _require(task is not None,'generation.semantic_task_required')
+                selected=task['entity_ids']
+            else:
+                selected=[e['id'] for e in (wf.get('design') or {}).get('entities',[])]
+            scope=task_scope(state,selected) if selected else None
+            if scope is not None:
+                validate_selected_sources(state,scope,spec,context)
+            destination=from_state(state,spec.get('pins',{}).get('destination_sha256'))
+        result=generate_model(spec,context,load_json(args.model_version),load_json(args.placement_version),destination)
         if result['check']['status']!='passed':
             print(json.dumps(result['check'],sort_keys=True)); return 1
         write_candidate(result,args.output)

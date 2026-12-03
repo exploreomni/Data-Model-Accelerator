@@ -5,6 +5,7 @@ verified execution, business approval, deployment permission or production statu
 """
 import argparse
 import codecs
+import copy
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
@@ -33,10 +34,11 @@ ANSWER_KEYS = {'engagement_type', 'priority_domain', 'framework', 'warehouse',
                'execution_mode', 'audience', 'metadata_policy', 'naming_policy',
                'migration_scope', 'input_handling', 'security_reviewer',
                'business_reviewer', 'catalogue_authority', 'dbt_runtime', 'delivery_destination',
-               'personal_data'}
+               'personal_data', 'modeling_scope'}
 DELIVERABLES = {'implementation', 'diagrams', 'documentation', 'dictionary',
                 'validation', 'sample_data', 'technical_audit'}
 ENUMS = {'engagement_type': {'migration', 'refactor', 'new_model', 'blind_test'},
+         'modeling_scope': {'omni_native_only', 'warehouse_and_semantic'},
          'migration_scope': {'model_only', 'model_semantic', 'full_dashboard'},
          'input_handling': {'metadata_only', 'pre_sanitized', 'protected_environment'},
          'framework': set(FRAMEWORKS),
@@ -298,7 +300,7 @@ def _selection(answers):
     target = {key: answers.get(key) for key in ('framework', 'warehouse', 'semantic_target')}
     # Preserve historical fingerprints when the feature was never selected.
     # Once supplied, all choices participate in invalidation, including null.
-    for key in ('metadata_policy', 'naming_policy'):
+    for key in ('metadata_policy', 'naming_policy', 'modeling_scope'):
         if key in answers:
             target[key] = answers[key]
     for key in ('migration_scope', 'input_handling', 'security_reviewer', 'business_reviewer', 'catalogue_authority'):
@@ -413,6 +415,15 @@ def _provisional_handoff_allowed(state):
     return bool(models and models <= draft_entities(state))
 
 
+def _native_handoff_allowed(state):
+    if not state['readiness'].get('omni_design_destination'):
+        return False
+    from engagement_stages import approved_entities
+    models = {e['id'] for e in (state.get('workflow', {}).get('design') or {}).get('entities', [])
+              if e.get('object_kind') != 'interface'}
+    return bool(models and models <= approved_entities(state,stage='semantic'))
+
+
 def _delivery_progress(state):
     prepared = next((item for item in reversed(state['evidence'])
                      if item['kind'] in {'prepared_handoff', 'checkpoint_handoff'} and item['status'] == 'current'
@@ -432,7 +443,7 @@ def _delivery_progress(state):
             'action': 'Run finalize_delivery.py --checkpoint to review the available files, then resume outstanding work. This is not a completed handoff.'})
         return
     provisional = not state['readiness']['generation_ready'] and _provisional_handoff_allowed(state)
-    if prepared is None or (not state['readiness']['generation_ready'] and not provisional):
+    if prepared is None or (not state['readiness']['generation_ready'] and not provisional and not _native_handoff_allowed(state)):
         if state['status'] == 'handoff_prepared':
             state['status'] = 'candidate_preparation_ready' if state['readiness']['generation_ready'] else 'needs_evidence'
             state['next_actions'] = [a for a in state['next_actions'] if a['id'] != 'review_prepared_handoff']
@@ -459,6 +470,8 @@ def _invalidate(state, *, handoffs_only=False):
         if (item.get('kind') == 'static_readiness' and 'runtime' not in item['dependencies']
                 and state['inputs']['runtime'].get('dbt_runtime') is not None):
             changed.append('runtime')
+        if 'grain_summary' in item and item['grain_summary']['design_sha256'] != (state.get('workflow',{}).get('design') or {}).get('sha256'):
+            changed.append('design')
         if 'receipt' in item:
             try:
                 receipt_path = _path(item['receipt']['path'])
@@ -600,6 +613,10 @@ def _refresh(state, *, catalogue=UNSET, readiness_options=None, stage_progress=T
     complete = platform.get('coverage', {}).get('complete') is True and fingerprint.get('complete') is True
     capable = platform.get('capabilities', {}).get('generation', {}).get('status') == 'agent_assisted'
     generation_ready = not missing and complete and capable and not blockers
+    native_only = a.get('modeling_scope') == 'omni_native_only' and a.get('semantic_target') == 'omni'
+    destinations = [row['destination_summary']['sha256'] for row in state['evidence']
+                    if row.get('status') == 'current' and row.get('kind') == 'omni_destination_inventory'
+                    and row.get('destination_summary', {}).get('effective_files', 0) > 0]
     # Unknown business semantics are precisely what an explicit draft request
     # can carry forward. Target, scope and disclosure choices still must be known.
     provisional_missing = set(missing) - {'trusted_outputs', 'retained_behavior', 'corrected_behavior'}
@@ -612,6 +629,9 @@ def _refresh(state, *, catalogue=UNSET, readiness_options=None, stage_progress=T
                           'assessed_at': _now(),
                           'qualification': 'Candidate preparation guidance only. A catalogue hash proves captured bytes, not normalized physical bindings. verify_catalogue, model, independent baseline and execution gates remain pending; this workflow does not run or replace them.'}
     if a.get('semantic_target') == 'omni':
+        if native_only:
+            state['readiness']['omni_design_destination'] = (destinations[0] if len(destinations) == 1 and
+                complete and not missing and all(f['id'] == 'capture_catalogue' for f in blockers) else None)
         from omni_modeler import plan_request
         state['specialist_requests'] = [plan_request(fingerprint['value'], warehouse=warehouse if warehouse in WAREHOUSES else None)]
     else:
@@ -620,6 +640,8 @@ def _refresh(state, *, catalogue=UNSET, readiness_options=None, stage_progress=T
         state['status'] = 'interview_pending'
     elif generation_ready:
         state['status'] = 'candidate_preparation_ready'
+    elif state['readiness'].get('omni_design_destination'):
+        state['status'] = 'assessment_ready'
     elif blockers or not complete:
         state['status'] = 'needs_evidence'
     else:
@@ -629,7 +651,12 @@ def _refresh(state, *, catalogue=UNSET, readiness_options=None, stage_progress=T
         state['next_actions'].append({'id': 'prepare_omni_modeler', 'scope': 'specialist',
             'action': 'Prepare a pinned Omni Modeler task from approved inputs and invoke the available host adapter. This routing request has not run a specialist.'})
     if not missing:
-        state['next_actions'] += [{'id': f['id'], 'action': f.get('next_action', f['summary']), 'scope': 'readiness'} for f in blockers]
+        native_ready = state['readiness'].get('omni_design_destination')
+        if native_ready:
+            state['next_actions'].append({'id': 'review_native_design', 'scope': 'review',
+                'action': 'Review the design against the registered Omni development model, resolve its decisions and record exact-scope design approval.'})
+        state['next_actions'] += [{'id': f['id'], 'action': f.get('next_action', f['summary']), 'scope': 'readiness'} for f in blockers
+                                  if not (native_ready and f['id'] == 'capture_catalogue')]
         if not generation_ready and not blockers:
             state['next_actions'].append({'id': 'review_generation_contract', 'action': platform.get('capabilities', {}).get('generation', {}).get('reason', 'Resolve the generation contract and coverage gaps.'), 'scope': 'readiness'})
         if generation_ready:
@@ -762,6 +789,7 @@ def resume_engagement(run_dir):
 def record_evidence(run_dir, path, kind, depends_on=('source', 'catalogue', 'target', 'discovery')):
     """Register an external JSON receipt, always unverified; never copy its contents."""
     from looker_compiled_evidence import KIND, inspect_packet
+    import looker_grain
     path, run_dir = _path(path), _path(run_dir)
     _require(type(kind) is str and re.fullmatch(r'[a-z][a-z0-9_-]{0,79}', kind), 'Evidence kind must be a short lowercase identifier.')
     _require(type(depends_on) in (list, tuple) and depends_on and set(depends_on) <= DEPENDENCIES and len(set(depends_on)) == len(depends_on), 'Evidence dependencies must be distinct known input names.')
@@ -774,6 +802,11 @@ def record_evidence(run_dir, path, kind, depends_on=('source', 'catalogue', 'tar
         _require(not isinstance(packet, dict) or packet.get('kind') != destination_kind or kind == destination_kind,
                  'Register the destination under its declared inventory kind.')
         extra = {'compiled_sql_summary': inspect_packet(path, packet)} if kind == KIND else {}
+        _require(not isinstance(packet, dict) or packet.get('kind') != looker_grain.KIND or kind == looker_grain.KIND,
+                 'Register grain evidence under its declared kind.')
+        if kind == looker_grain.KIND:
+            from engagement_stages import design
+            extra = {'grain_summary': looker_grain.inspect(packet, design(state)['sha256'])}
         if kind == destination_kind:
             from omni_destination import summary as destination_summary
             extra = {'destination_summary': destination_summary(packet)}
@@ -807,7 +840,7 @@ def record_handoff(run_dir, review_path, artifact_root, audience=None, include=N
     with _lock(run_dir):
         state = load_engagement(run_dir)
         invalidated = _refresh(state)
-        _require(checkpoint or state['readiness']['generation_ready'] or _provisional_handoff_allowed(state),
+        _require(checkpoint or state['readiness']['generation_ready'] or _provisional_handoff_allowed(state) or _native_handoff_allowed(state),
                  'Record a current scoped provisional request or resolve interview prerequisites before recording a prepared handoff; use --checkpoint for incomplete work.')
         audience = audience or state['answers'].get('audience') or 'engineer'
         snapshot = _handoff_snapshot(state, review_path, artifact_root, audience, include, checkpoint=checkpoint)
@@ -974,7 +1007,42 @@ def stage_action(run_dir, action, *, document=None, entities=None, stage=None,
                 state['answers']['priority_domain'] = selected['name']
                 invalidated += _refresh(state)
         elif action == 'import-design':
-            stages.import_design(state, document)
+            looker_sources = {}
+            if isinstance(document,dict) and 'looker_scopes' in document:
+                from source_adapters.looker_explores import design_decisions
+                stages.fields(document, {'design','looker_scopes'})
+                _require(isinstance(document['looker_scopes'], list) and 0 < len(document['looker_scopes']) <= 256,
+                         'Select the captured LookML Explore scopes for this design.')
+                proposed = copy.deepcopy(document['design'])
+                reports = {}
+                for scope in document['looker_scopes']:
+                    stages.fields(scope, {'report_path','report_sha256','object_id','model_ids','asset_ids'})
+                    key = scope['report_path'],scope['report_sha256']
+                    if key not in reports:
+                        source, raw_hash = _nonsecret_json(_path(key[0]))
+                        _require(raw_hash == key[1] and source['kind'] == 'source_adapter_result' and source['source'] == 'looker',
+                                 'The Looker source report differs from its recorded bytes.')
+                        _require(all(stages._source_hash(state, item['path']) == item['sha256'] for item in source['source_files']),
+                                 'The captured LookML no longer matches the design intake.')
+                        reports[key] = {r['id']:r for r in source['objects'] if r['kind'] == 'lookml_explore_review'}
+                    _require(scope['object_id'] in reports[key], 'Unresolved Explore policy or incorrect source object ID.')
+                    review = reports[key][scope['object_id']]
+                    from looker_model_assurance import digest
+                    stages.ids(scope['model_ids'], [entity['id'] for entity in proposed['entities']], True)
+                    stages.ids(scope['asset_ids'], [asset['id'] for asset in proposed['assets']])
+                    for entity_id in scope['model_ids']:
+                        looker_sources.setdefault(entity_id,{})[review['id']] = digest(review)
+                    proposed['decisions'].extend(design_decisions(review,scope['model_ids'],scope['asset_ids']))
+                    details = review['details']
+                    source_paths = sorted({details['model_path'], *(e['path'] for e in
+                        details['source_chain'] + details.get('view_evidence',[]))})
+                    for entity in proposed['entities']:
+                        if entity['id'] in scope['model_ids']:
+                            entity['source_paths'] = list(dict.fromkeys(entity['source_paths'] + source_paths))
+                document = proposed
+            design = stages.import_design(state, document)
+            if looker_sources:
+                state['workflow']['looker_design_sources'] = {'design_sha256':design['sha256'],'entities':looker_sources}
         elif action == 'assemble-design':
             from design_builder import assemble
             stages.import_design(state, assemble(document))
@@ -1220,11 +1288,21 @@ def main(argv=None):
         else:
             print('Engagement ' + state['engagement_id'] + ' — ' + state['status'])
             print('State: ' + str(_path(args.run) / 'state.json'))
+            if args.command == 'answer-decisions':
+                binding = state['workflow']['last_decision_binding']
+                print('Answers recorded for design {} revision {} ({})'.format(
+                    binding['design_id'], binding['design_revision'], binding['design_sha256']))
             runtime = (state.get('runtime_observations') or [{}])[-1]
             print('Accelerator revision: ' + str(runtime.get('installed_revision') or 'unavailable (portable install)')
                   + '; freshness: ' + runtime.get('freshness', {}).get('status', 'unknown'))
             if args.command in ('record-evidence', 'resume', 'status'):
                 from looker_compiled_evidence import KIND, context
+                for item in state['evidence']:
+                    if item.get('kind') == 'looker_grain_evidence' and 'grain_summary' in item:
+                        detail = item['grain_summary']
+                        print('Looker grain probe {} | {} | {}; expectation {}.'.format(
+                            detail['plan_sha256'][:12], item['status'], detail['evidence_mode'],
+                            'matched' if detail['matches_expectation'] else 'mismatched'))
                 for packet in context(state).get(KIND, []):
                     print('Looker compiled SQL {}: {} observed, {} unresolved, {} outside scope, {} open definition gaps.'
                           .format(packet['packet_sha256'][:12], packet['observed'], packet['unresolved'],

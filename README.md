@@ -10,6 +10,7 @@ Turn tangled analytics code into documented, testable warehouse models and an Om
 
 | Your goal | Guide |
 | --- | --- |
+| Scope a sign-off batch, verify access and update its tracker | [Migration batches](skills/data-model-accelerator/references/migration-batches.md) |
 | Run your first engagement | [End-to-end how-to](docs/HOW_TO.md) |
 | Run one stage or continue a reviewed design | [Independent stages](skills/data-model-accelerator/references/staged-engagement.md) |
 | Check installation, source coverage and design evidence | [Reliable design workflow](skills/data-model-accelerator/references/design-reliability.md) |

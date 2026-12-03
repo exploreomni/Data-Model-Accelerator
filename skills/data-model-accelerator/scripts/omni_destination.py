@@ -126,9 +126,13 @@ def summary(packet):
 
 
 def from_engagement(run_dir, expected_sha256):
-    from guided_workflow import status_engagement, _nonsecret_json
+    from guided_workflow import status_engagement
+    return from_state(status_engagement(run_dir, refresh=True), expected_sha256)
+
+
+def from_state(state, expected_sha256):
+    from guided_workflow import _nonsecret_json
     require(isinstance(expected_sha256, str) and len(expected_sha256) == 64, 'spec_pin_required')
-    state = status_engagement(run_dir, refresh=True)
     current = [row for row in state['evidence'] if row['status'] == 'current' and row['kind'] == KIND
                and row.get('destination_summary', {}).get('sha256') == expected_sha256]
     require(bool(current), 'current_receipt_required')

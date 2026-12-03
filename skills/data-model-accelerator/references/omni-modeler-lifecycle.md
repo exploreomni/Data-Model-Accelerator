@@ -61,3 +61,5 @@ The documented Content Validator API may supply a reference capture: `GET /api/v
 Sources: [access](https://docs.omni.co/modeling/develop/data-access-control), [dbt environments](https://docs.omni.co/integrations/dbt/environments), [virtual schemas](https://docs.omni.co/integrations/dbt/virtual-schemas), [Git best practices](https://docs.omni.co/integrations/git/best-practices), [followers](https://docs.omni.co/integrations/git/follower-mode).
 
 Additional contract: [Content Validator API](https://docs.omni.co/api/content-validator/validate-content). A successful deploy-key connection test does not verify webhooks, follower synchronization or review enforcement; those remain separate observations.
+
+For an active migration wave, use the [migration wave contract](omni-migration-waves.md) to bind the branch-cut main, additions, resolved readback, cumulative dashboard regression, and any separately approved maintenance or cleanup.

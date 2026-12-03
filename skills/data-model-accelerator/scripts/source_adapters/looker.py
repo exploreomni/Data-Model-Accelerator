@@ -18,7 +18,7 @@ CAPABILITY = {
     'limitations': [
         'No live acquisition, LookML compilation, query execution or native validation.',
         'Includes match supplied paths only; imported projects and export completeness remain unverified.',
-        'Extends, refinements, Liquid, parameters and user attributes are preserved without evaluation.',
+        'Bounded Explore inheritance produces source-scoped review records. Refinements, dynamic SQL and effective access still require independent evidence.',
         'Connection names do not establish SQL dialect; field references are unbound candidates.',
         'Effective permissions, PDT behavior and native LookML dashboard YAML are not interpreted.',
     ],
@@ -190,8 +190,9 @@ def _block(report, path, kind, declaration, parent, loc, namespace=None):
                    'Refinement and include order are preserved; effective overrides are not computed.', loc)
     extensions = properties.get('extends__all', [])
     if extensions:
-        report.gap(path, 'looker.extends_not_applied',
-                   'Extends lists are preserved; inherited definitions and defaults are not computed.', loc)
+        if kind != 'explore':
+            report.gap(path, 'looker.extends_not_applied',
+                       'This declaration is outside the bounded Explore inheritance resolver.', loc)
         for group in extensions:
             for target in group if isinstance(group, list) else [group]:
                 _reference(report, path, loc + '.extends__all', owner, target, 'extends')
@@ -254,6 +255,7 @@ def _lookml(report, path, text):
         for index, child in enumerate(rows):
             _block(report, path, child_kind, child, owner, '$.' + key + '[%d]' % index)
     report.cover(path, 'parsed', 'LookML declarations only; no effective model or SQL compilation.')
+    return data
 
 
 def _dashboard(report, path, text):
@@ -318,11 +320,16 @@ def _dashboard(report, path, text):
 
 def parse(files):
     report = Report('looker', files)
+    declarations = {}
     for path, text in sorted(files.items()):
         if path.endswith('.json'):
             _dashboard(report, path, text)
         elif path.endswith(('.dashboard.lkml', '.dashboard', '.dashboard.lookml')):
             report.cover(path, 'unsupported', 'Native LookML dashboard YAML is outside this adapter subset.')
         elif path.endswith(('.lkml', '.model', '.view', '.explore')):
-            _lookml(report, path, text)
+            document = _lookml(report, path, text)
+            if document is not None:
+                declarations[path] = document
+    from .looker_explores import add_reviews
+    add_reviews(report, declarations)
     return report.finish()

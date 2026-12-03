@@ -104,6 +104,10 @@ def verify_entity_files(state, task, root):
 
 def required_stages(state):
     selected = set(state['answers'].get('deliverables', []))
+    if (state['answers'].get('modeling_scope') == 'omni_native_only'
+            and state['answers'].get('semantic_target') == 'omni'):
+        return (['semantic','validation'] if 'implementation' in selected else
+                ['validation'] if 'validation' in selected else [])
     stages = ['implementation'] if 'implementation' in selected else []
     if stages and state['answers'].get('semantic_target') not in (None, 'none', 'retain_existing') \
             and state['answers'].get('migration_scope') != 'model_only':

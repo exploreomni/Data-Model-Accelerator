@@ -236,6 +236,7 @@ def import_design(state, value):
                 'Keep design identity and advance its revision')
     value['sha256'] = hash_json(value)
     workflow(state)['design'] = value
+    workflow(state).pop('looker_design_sources',None)
     from design_consistency import assess_design
     workflow(state)['design_checks'] = assess_design(value)
     from workflow_reconciliation import on_import
@@ -391,18 +392,25 @@ def entity_bindings(state, selected, *, presentation=False, stage=None, _cache=N
 def review_bindings(state, selected):
     doc = design(state)
     cache = {}
-    return {'engagement_id': state['engagement_id'], 'operation': 'design_review',
+    bindings = {'engagement_id': state['engagement_id'], 'operation': 'design_review',
             'design_id': doc['id'], 'design_revision': doc['revision'],
             'entities': entity_bindings(state, selected, stage='implementation', _cache=cache),
             'stage_entities': {stage: entity_bindings(state, selected, stage=stage, _cache=cache) for stage in STAGES},
             'target_sha256': state['inputs']['target']['sha256'],
             'discovery_sha256': state['inputs']['discovery']['sha256']}
+    if state['answers'].get('modeling_scope') == 'omni_native_only':
+        destination = state['readiness'].get('omni_design_destination')
+        require(destination, 'Native-only design review requires one current Omni destination and completed discovery')
+        bindings.update(design_sha256=doc['sha256'], omni_destination_sha256=destination,
+                        decision_answers_sha256=hash_json(workflow(state)['responses']))
+    return bindings
 
 
 def record_responses(state, request):
-    fields(request, {'schema_version', 'kind', 'intent', 'engagement_id', 'design_id', 'design_revision',
-                     'design_sha256', 'answers', 'request_only'})
+    fields(request, {'schema_version', 'kind', 'intent', 'design_id', 'design_revision',
+                     'answers', 'request_only'}, {'engagement_id', 'design_sha256'})
     doc = design(state)
+    request = {'engagement_id': state['engagement_id'], 'design_sha256': doc['sha256'], **request}
     require(request['schema_version'] == 1 and request['kind'] == 'decision_responses' and
             request['intent'] == 'record_answers' and request['request_only'] is True, 'Answers are requests, never approval')
     require(request['engagement_id'] == state['engagement_id'] and request['design_id'] == doc['id'] and
@@ -418,9 +426,13 @@ def record_responses(state, request):
         require(type(answer['rationale']) is str and len(answer['rationale']) <= 8000, 'Invalid answer rationale')
         decision = decisions[answer['decision_id']]
         require(answer['option_id'] is None or answer['option_id'] in {o['id'] for o in decision['options']}, 'Unknown answer option')
+        if (re.fullmatch(r'access-[0-9a-f]{32}', decision['id']) and decision['reviewer_role'] == 'access owner'):
+            require(answer['option_id'] in ('grant','open','retire'), 'Choose an explicit disposition for the source grant')
         new.append({**answer, 'decision_sha256': hash_json(decision)})
     previous = workflow(state)['responses']
     workflow(state)['responses'] = [r for r in previous if r['decision_id'] not in {a['decision_id'] for a in new}] + new
+    workflow(state)['last_decision_binding'] = {key:request[key] for key in
+        ('engagement_id','design_id','design_revision','design_sha256')}
 
 
 def _design_gaps(state, selected, stage='design'):
@@ -471,7 +483,8 @@ def approve_design(state, selected, policy_path, envelope):
     require_scope(state, selected)
     from deployment_authority import load_policy, verify_attestation
     selected = ids(selected, [e['id'] for e in design(state)['entities']], True)
-    require(state['readiness']['generation_ready'], 'Resolve catalogue and discovery prerequisites')
+    require(state['readiness']['generation_ready'] or state['readiness'].get('omni_design_destination'),
+            'Resolve catalogue and discovery prerequisites or register the native-only Omni destination')
     gaps = _design_gaps(state, selected)
     require(not gaps, '; '.join(gaps))
     from source_roots import approved_roots
@@ -499,7 +512,8 @@ def record_design_review(state, selected, request):
     require(type(request['schema_version']) is int and request['schema_version'] == 1
             and request['kind'] == 'human_design_review' and request['decision'] == 'approve', 'Invalid human review record')
     text(request['reviewer']); text(request['review_reference'])
-    require(state['readiness']['generation_ready'], 'Resolve catalogue and discovery prerequisites')
+    require(state['readiness']['generation_ready'] or state['readiness'].get('omni_design_destination'),
+            'Resolve catalogue and discovery prerequisites or register the native-only Omni destination')
     gaps = _design_gaps(state, selected)
     require(not gaps, '; '.join(gaps))
     bindings = review_bindings(state, selected)
@@ -530,6 +544,12 @@ def _current_reviews(state, *, stage='implementation', _cache=None):
                 require(policy_hash == approval['policy_sha256'] and policy['mode'] == 'live', 'Approval policy changed')
                 verify_attestation(approval['envelope'], policy, purpose='model_signoff', bindings=approval['bindings'])
             pins = approval['bindings']
+            if 'omni_destination_sha256' in pins or state['answers'].get('modeling_scope') == 'omni_native_only':
+                require(stage in ('design','semantic','validation') and state['answers'].get('modeling_scope') == 'omni_native_only'
+                        and pins.get('omni_destination_sha256') == state['readiness'].get('omni_design_destination')
+                        and pins.get('design_sha256') == design(state)['sha256']
+                        and pins.get('decision_answers_sha256') == hash_json(workflow(state)['responses']),
+                        'Native-only design sign-off no longer matches this semantic scope')
             # Legacy stage records bind all decisions and remain conservative.
             # Never infer narrower approval by changing a stored signed payload.
             pinned_entities = pins['stage_entities'][stage] if 'stage_entities' in pins else pins['entities']
@@ -608,7 +628,8 @@ def generation_mode(state, stage, scope, approved=None):
     if stage not in {'implementation', 'semantic'}:
         return 'reviewed_candidate'
     approved = approved if approved is not None else approved_entities(state, stage=stage)
-    reviewed = (state['readiness']['generation_ready'] and set(scope) <= approved
+    ready = state['readiness']['generation_ready'] or stage == 'semantic' and state['readiness'].get('omni_design_destination')
+    reviewed = (ready and set(scope) <= approved
                 and not _design_gaps(state, scope, stage))
     return 'provisional' if not reviewed and set(scope) <= draft_entities(state, stage) else 'reviewed_candidate'
 
@@ -625,21 +646,27 @@ def require_stage(state, stage, selected, *, _planning=False, _approved=None):
     if stage not in {'design', 'packaging'}:
         approved = _approved if _approved is not None else approved_entities(state, stage=stage)
         if generation_mode(state, stage, scope, approved) != 'provisional':
-            require(state['readiness']['generation_ready'], 'Discovery or physical prerequisites are incomplete; an explicit user draft request may allow provisional code')
+            require(state['readiness']['generation_ready'] or stage in ('semantic','validation') and state['readiness'].get('omni_design_destination'),
+                    'Discovery or physical prerequisites are incomplete; an explicit user draft request may allow provisional code')
             require(set(scope) <= approved, 'Current recorded human or signed design review is required for this scope')
             gaps = _design_gaps(state, scope, stage)
             require(not gaps, '; '.join(gaps))
     if stage == 'semantic':
         require(state['answers'].get('semantic_target') not in (None, 'none'), 'Semantic delivery is not selected')
-    if stage in {'semantic', 'validation'} and not _planning:
+    if (stage in {'semantic', 'validation'} and not _planning and
+            not (stage == 'semantic' and state['readiness'].get('omni_design_destination'))):
         wf = workflow(state)
-        require(wf.get('artifact_root') and wf['tasks'], 'Record physical implementation or reused-binding tasks before ' + stage)
+        native_validation = stage == 'validation' and state['readiness'].get('omni_design_destination')
+        prereq = 'semantic' if native_validation else 'implementation'
+        require(wf.get('artifact_root') and wf['tasks'], 'Record '+('reviewed semantic' if native_validation else 'physical implementation')+' or reused-binding tasks before '+stage)
         plan = plan_tasks(state, wf['artifact_root'])
-        bound = {e for task in plan['tasks'] if task['stage'] == 'implementation' and task['action'] == 'reuse'
+        bound = {e for task in plan['tasks'] if task['stage'] == prereq and task['action'] == 'reuse'
                  and (stage != 'validation' or task.get('generation_mode') != 'provisional')
                  for e in task['entity_ids']}
+        if native_validation:
+            bound = set(closure({e['id']: e['depends_on'] for e in doc['entities']},sorted(bound))) if bound else set()
         physical = {e['id'] for e in doc['entities'] if e.get('object_kind') != 'interface'}
-        require(set(scope) & physical <= bound, 'Current physical implementation or reused-binding outputs are required before ' + stage)
+        require(set(scope) & physical <= bound, 'Current '+('reviewed semantic' if native_validation else 'physical implementation or reused-binding')+' outputs are required before ' + stage)
     if stage == 'deployment':
         raise ValueError('Use the separate signed deployment workflow; stage selection does not authorize execution')
     return scope
@@ -702,12 +729,17 @@ def register_tasks(state, request):
     waves({t['id']: t['depends_on'] for t in request['tasks']})
     for task in request['tasks']:
         require(all(STAGES.index(by_id[p]['stage']) <= STAGES.index(task['stage']) for p in task['depends_on']), 'Stage dependency points backward')
-        if task['stage'] in {'semantic', 'validation'}:
+        if (task['stage'] in {'semantic', 'validation'} and
+                not (task['stage'] == 'semantic' and state['readiness'].get('omni_design_destination'))):
             ancestors = closure({t['id']: t['depends_on'] for t in request['tasks']}, [task['id']])
-            bound = {e for p in ancestors if by_id[p]['stage'] == 'implementation' for e in by_id[p]['entity_ids']}
+            native_validation = task['stage'] == 'validation' and state['readiness'].get('omni_design_destination')
+            prerequisite = 'semantic' if native_validation else 'implementation'
+            bound = {e for p in ancestors if by_id[p]['stage'] == prerequisite for e in by_id[p]['entity_ids']}
+            if native_validation and bound:
+                bound = set(closure({e['id']: e['depends_on'] for e in doc['entities']},sorted(bound)))
             required = closure({e['id']: e['depends_on'] for e in doc['entities']}, task['entity_ids'])
             physical = {e['id'] for e in doc['entities'] if e.get('object_kind') != 'interface'}
-            require(set(required) & physical <= bound, 'Semantic/validation tasks need scoped physical implementation dependencies (including reused bindings)')
+            require(set(required) & physical <= bound, 'Semantic/validation tasks need scoped '+('semantic' if native_validation else 'physical implementation')+' dependencies (including reused bindings)')
     workflow(state)['tasks'] = copy.deepcopy(request['tasks'])
     workflow(state)['last_plan'] = None
 
@@ -757,6 +789,13 @@ def plan_tasks(state, artifact_root):
             # reviewed entity design. Preserve old fingerprints when unselected.
             runtime_binding = ({'dbt_runtime': state['answers']['dbt_runtime']}
                                if task['stage'] != 'design' and 'dbt_runtime' in state['answers'] else {})
+            if task['stage'] == 'semantic' and state['answers'].get('semantic_target') == 'omni':
+                from looker_model_assurance import task_scope
+                looker = task_scope(state,task['entity_ids'])
+                if looker is not None:
+                    runtime_binding['looker_source_scope'] = looker
+            if task['stage'] == 'semantic' and state['answers'].get('modeling_scope') == 'omni_native_only':
+                runtime_binding['omni_destination_sha256'] = state['readiness'].get('omni_design_destination')
             fingerprint = hash_json({'task': task, 'entities': material,
                 **runtime_binding,
                 'generation_mode': mode,
@@ -801,6 +840,12 @@ def plan_tasks(state, artifact_root):
                         'generation_mode': mode if fingerprint is not None else None,
                         'reason': reason, 'fingerprint': fingerprint, 'original_run_id': original['run_id'] if original else None,
                         'outputs': original['outputs'] if original else None}
+        if task['stage'] == 'semantic' and state['answers'].get('semantic_target') == 'omni':
+            from looker_model_assurance import task_scope
+            looker = task_scope(state,task['entity_ids'])
+            if looker is not None:
+                results[key]['looker_source_scope'] = looker
+                results[key]['reviewed_generation_input'] = 'record-task requires looker_generation bound to these effective Explore digests'
         from migration_context import task_contracts
         intent_context = task_contracts(state, task['entity_ids'])
         if intent_context:
@@ -821,7 +866,7 @@ def plan_tasks(state, artifact_root):
 
 
 def record_task(state, artifact_root, request, *, refresh_plan=True):
-    fields(request, {'task_id', 'run_id', 'plan_sha256', 'fingerprint', 'outputs', 'evidence_reference'}, {'authoring_contract', 'execution'})
+    fields(request, {'task_id', 'run_id', 'plan_sha256', 'fingerprint', 'outputs', 'evidence_reference'}, {'authoring_contract', 'execution', 'looker_generation'})
     identifier(request['run_id']); text(request['evidence_reference'])
     require(all(r['run_id'] != request['run_id'] for r in workflow(state)['runs']), 'Run ID already recorded')
     plan = plan_tasks(state, artifact_root)
@@ -838,6 +883,13 @@ def record_task(state, artifact_root, request, *, refresh_plan=True):
         from deliverable_contract import verify_entity_files
         verify_entity_files(state, specification, artifact_root)
     require(request['outputs'] == outputs, 'Output manifest does not match generated files')
+    source_check = None
+    if 'looker_source_scope' in task and task['generation_mode'] != 'provisional':
+        from looker_model_assurance import verify_guided_generation
+        source_check = verify_guided_generation(state, task['looker_source_scope'],request.get('looker_generation'),
+                                                 artifact_root, _code_artifacts(state,specification),outputs)
+    else:
+        require('looker_generation' not in request,'A reviewed Looker semantic task is required for this input')
     execution = None
     if 'execution' in request:
         from agent_execution import record_execution
@@ -868,7 +920,9 @@ def record_task(state, artifact_root, request, *, refresh_plan=True):
         observe_task(state, artifact_root, specification, task['generation_mode'],
                      observation_id='checks-' + hash_json(request['run_id'])[:32], run_id=request['run_id'],
                      contract=request.get('authoring_contract'))
-    recorded = {key: copy.deepcopy(value) for key, value in request.items() if key not in {'authoring_contract', 'execution'}}
+    recorded = {key: copy.deepcopy(value) for key, value in request.items() if key not in {'authoring_contract', 'execution','looker_generation'}}
+    if source_check is not None:
+        recorded['looker_source_assurance'] = source_check
     from run_control import task_execution
     recorded['dispatch'] = task_execution(state, request['task_id'], request['fingerprint'])
     if execution is not None:
@@ -961,14 +1015,8 @@ def _requested_progress(state, result):
     if domain_ledger(state) and domain_ledger(state)['active_domain_id']:
         expected = domain_scope(state)
     expected -= {e['id'] for e in doc['entities'] if e.get('object_kind') == 'interface'}
-    selections = set(state['answers'].get('deliverables', []))
-    code_selected = 'implementation' in selections
-    required = ['implementation'] if code_selected else []
-    if (code_selected and state['answers'].get('semantic_target') not in (None, 'none', 'retain_existing')
-            and state['answers'].get('migration_scope') != 'model_only'):
-        required.append('semantic')
-    if code_selected or 'validation' in selections:
-        required.append('validation')
+    from deliverable_contract import required_stages
+    required = required_stages(state)
     tasks = result.get('task_plan', {}).get('tasks', [])
     rows = {row['id']: row for row in result['stages']}
     result['requested_stages'] = required
@@ -1027,7 +1075,8 @@ def public_view(state, *, _refresh=True):
     wf = workflow(state)
     from review_assurance import public_summary
     doc = wf['design']
-    review_records = _current_reviews(state) if doc else []
+    native_only = state['answers'].get('modeling_scope') == 'omni_native_only' and state['answers'].get('semantic_target') == 'omni'
+    review_records = _current_reviews(state,stage='design' if native_only else 'implementation') if doc else []
     approved = set().union(*(scope for _, scope in review_records))
     signed = set().union(*(scope for record, scope in review_records
                            if record.get('assurance') != 'host_reported_human_review'))
@@ -1072,7 +1121,9 @@ def public_view(state, *, _refresh=True):
         result['next_action'] = 'Review and approve the exact design scope.' if not approved else 'Assess development effort and plan the selected implementation scope.'
     for stage in STAGES:
         status = 'ready' if stage in {'design', 'packaging'} else 'blocked'
-        if approved and stage == 'implementation':
+        if native_only and stage == 'implementation':
+            status = 'not_selected'
+        elif approved and stage == ('semantic' if native_only else 'implementation'):
             status = 'ready'
         if stage == 'semantic' and state['answers'].get('semantic_target') == 'none':
             status = 'not_selected'

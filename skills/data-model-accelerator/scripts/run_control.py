@@ -346,7 +346,7 @@ def prepare_dispatch(state, request):
     require(hash_json(current) == attempt['fingerprint'], 'Inputs changed before dispatch was recorded')
     if assignment:
         require(request.get('packet_dir'), 'Tracked assignment requires the actual context packet directory')
-        from agent_execution import _read, _json, _context, MAX_PACKET_BYTES, MAX_CONTEXT_RECEIPT_BYTES, TASK_MARKER
+        from agent_execution import _read, _json, _context, MAX_PACKET_BYTES, MAX_CONTEXT_RECEIPT_BYTES
         from ae_common import _path
         import hashlib
         root = _path(request['packet_dir'])
@@ -354,8 +354,7 @@ def prepare_dispatch(state, request):
         receipt = _json(_read(root / 'CONTEXT_RECEIPT.json', MAX_CONTEXT_RECEIPT_BYTES))
         pin = hashlib.sha256(packet).hexdigest()
         require(request.get('packet_sha256') == pin, 'Dispatch packet hash differs')
-        _context(receipt, packet, {'task_id': assignment['task_id'], 'packet_sha256': pin})
-        data = _json(packet.decode().split(TASK_MARKER, 1)[1])
+        data = _context(receipt, packet, {'task_id': assignment['task_id'], 'packet_sha256': pin})
         require(data.get('assignment') == assignment, 'Dispatch packet assignment differs from reserved work')
     return {'attempt_id': attempt['attempt_id'], 'status': 'ready' if assignment else 'legacy_untracked',
             'agents_dispatched': False, 'qualification': 'Preflight only; host execution and disclosure review remain separate'}

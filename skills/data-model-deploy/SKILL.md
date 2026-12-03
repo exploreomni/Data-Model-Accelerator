@@ -33,3 +33,5 @@ After the selected Omni candidate or authorized release is ready, follow the opt
 Reuse known dashboard scope and decisions; ask once when the follow-up was not requested.
 Missing companion support never blocks this stage. A handoff is not Topic deployment,
 dashboard acceptance, or authorization for native writes.
+
+For a staged Omni migration, prepare and assess each [model migration wave](../data-model-accelerator/references/omni-migration-waves.md). Carry the complete dashboard regression portfolio forward across waves. Route any approved merge, targeted key removal, rollback or branch cleanup through the dedicated scoped operation and independently verified host.

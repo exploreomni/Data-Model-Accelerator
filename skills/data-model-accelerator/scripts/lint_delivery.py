@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import workflow_files
 
 from ae_common import require, load_json, _json_bytes, hash_json
 from platform_matrix import SQLFLUFF_VERSION
@@ -45,6 +46,10 @@ def _sha(data):
 
 
 def _path(value, *, exists=True):
+    if workflow_files.windows is not None:
+        path = workflow_files.windows.no_links(Path(value).expanduser())
+        require(not exists or path.exists(), 'Input path is unavailable')
+        return path
     path = Path(value).expanduser().absolute()
     require('..' not in path.parts and not any(p.is_symlink() for p in (path, *path.parents)), 'Symlink/traversal input path')
     if exists:
@@ -76,7 +81,9 @@ def _target(value):
 
 
 def _manifest(manifest, limits):
-    require(type(manifest) is dict and set(manifest) <= {'schema_version', 'kind', 'files', 'expected_execution_units', 'physical_models', 'style_exceptions', 'omni_context'}, 'Invalid lint manifest')
+    require(type(manifest) is dict and set(manifest) <= {'schema_version', 'kind', 'files', 'expected_execution_units', 'physical_models', 'style_exceptions', 'omni_context', 'omni_model_root'}, 'Invalid lint manifest')
+    if 'omni_model_root' in manifest:
+        _relative(manifest['omni_model_root'])
     require(type(manifest.get('schema_version')) is int and manifest['schema_version'] == 1
             and manifest.get('kind') == 'sql_lint_manifest', 'Unsupported lint manifest')
     files, units = manifest.get('files'), manifest.get('expected_execution_units')
@@ -147,6 +154,13 @@ def _style_exceptions(manifest, by_path):
 
 def _read(path, maximum):
     path = _path(path)
+    if workflow_files.windows is not None:
+        try:
+            return workflow_files.windows.read_path(path, maximum)
+        except ValueError as error:
+            if str(error) == 'windows_file_too_large':
+                raise OverflowError('File exceeds configured byte limit') from error
+            raise
     fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as stream:
         before = os.fstat(stream.fileno())
@@ -173,6 +187,8 @@ def _inventory(root, limits):
             visited += 1
             require(visited <= limits['max_files'] * 4, 'Directory inventory limit exceeded')
             path = Path(directory) / name
+            if workflow_files.windows is not None:
+                workflow_files.windows.no_links(path)
             require(not path.is_symlink(), 'Symlink in lint scope')
         for name in files:
             relative = (Path(directory) / name).relative_to(root).as_posix()
@@ -186,6 +202,7 @@ def _inventory(root, limits):
 
 def _run(executable, arguments, cwd, timeout, maximum):
     """Trusted interpreter only; bounded output/time, no inherited credentials."""
+    require(os.name != 'nt', 'Run external lint subprocesses on a qualified process-group runner; local Windows file intake is supported.')
     env = {'PATH': '/usr/bin:/bin', 'HOME': str(cwd), 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8',
            'XDG_CONFIG_HOME': str(cwd), 'TMPDIR': str(cwd), 'NO_COLOR': '1'}
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
@@ -315,9 +332,12 @@ def _omni_check(runtime, work, manifest, target, source_data, results, limits):
         context = manifest.get('omni_context')
         require(context is None or type(context) is dict and context.get('warehouse') == target['warehouse'],
                 'Omni catalogue context differs from selected warehouse')
-        names = [Path(f['path']).name for f in expected]
-        require(len(set(names)) == len(names), 'Multiple Omni models need separate lint scopes')
-        inputs = {Path(f['path']).name: source_data[f['path']].decode('utf-8') for f in expected}
+        paths = [PurePosixPath(f['path']) for f in expected]
+        anchors = {p.parent for p in paths if p.name in ('model','model.yaml','model.yml')}
+        require(len(anchors) <= 1, 'Multiple Omni models need separate lint scopes')
+        root = PurePosixPath(manifest['omni_model_root']) if 'omni_model_root' in manifest else next(iter(anchors), PurePosixPath('.'))
+        require(not anchors or anchors == {root}, 'Omni model root differs from captured model')
+        inputs = {path.relative_to(root).as_posix(): source_data[path.as_posix()].decode('utf-8') for path in paths}
         request = {'files': inputs, 'context': context}
         (work / 'omni-input.json').write_bytes(_json_bytes(request))
         trusted_scripts = str(script.parent)
