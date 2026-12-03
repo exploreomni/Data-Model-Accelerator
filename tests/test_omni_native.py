@@ -1,11 +1,13 @@
 """Focused transport, recovery and receipt tests; no live network calls."""
 import copy
+from contextlib import closing
 from email.message import Message
 import io
 import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -27,6 +29,32 @@ class Journal:
 
 
 class NativeTransportTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'Exercises the existing POSIX journal and file lock')
+    def test_resume_existing_posix_journal_without_rewriting_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            workspace = Path(temp).resolve()
+            candidate, state = workspace / 'candidate', workspace / 'state'
+            candidate.mkdir()
+            state.mkdir(mode=0o700)
+            request = {'run_id': 'prior-run'}
+            digest = 'a' * 64
+            policy = {'state_root': str(state)}
+            saved = {'schema_version': 1, 'kind': 'omni_operation_journal',
+                     'request_sha256': native.canonical_hash(request), 'policy_sha256': digest,
+                     'updates': [{'file': 'activity.topic', 'state': 'confirmed'}], 'query': None}
+            path = state / 'prior-run.json'
+            original = json.dumps(saved, indent=2).encode() + b'\n'
+            path.write_bytes(original)
+            path.chmod(0o600)
+            with closing(native._Journal(policy, candidate, request, digest)) as current:
+                self.assertEqual(current.data, saved)
+                with self.assertRaisesRegex(native.AdapterError, 'runner.run_already_active'):
+                    native._Journal(policy, candidate, request, digest)
+            with closing(native._Journal(policy, candidate, request, digest)) as resumed:
+                self.assertEqual(resumed.data, saved)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
     def test_actual_http_408_retains_bounded_resume_body(self):
         headers = Message(); headers['Content-Type'] = 'application/json'
         data = b'{"remaining_job_ids":["a0000000-0000-4000-8000-000000000001"]}'

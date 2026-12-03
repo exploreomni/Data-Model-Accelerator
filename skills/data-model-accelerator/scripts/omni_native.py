@@ -7,9 +7,9 @@ acceptance, protected-data qualification, or permission to merge/publish.
 import argparse
 import base64
 import copy
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import fcntl
 import hashlib
 import json
 import os
@@ -18,6 +18,7 @@ import re
 import socket
 import ssl
 import stat
+import sys
 import tempfile
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
@@ -25,9 +26,13 @@ from urllib.request import Request, build_opener, HTTPSHandler, HTTPRedirectHand
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+if __name__ == '__main__' and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from deployment_authority import load_policy, verify_attestation, canonical_path, outside
 from omni_contract import check_model, canonical_hash, _bounded
 from sensitive_data import scan_bytes
+from workflow_files import windows
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_FILES = 64
@@ -367,10 +372,11 @@ def _state(transport, target):
     return {'hashes': hashes, 'snapshots': values, 'identity': identity}
 
 
-def _policy(policy_path, candidate_root, destination_id, target):
+def _policy(policy_path, candidate_root, destination_id, target, *, model_operation=None):
     root = canonical_path(candidate_root)
     _need(root.is_dir(), 'runner.candidate_root')
-    policy, digest = load_policy(policy_path, excluded_roots=(root,))
+    policy, digest = load_policy(policy_path, excluded_roots=(root,),
+        windows_omni_model=model_operation in ('inspect', 'validate', 'update_and_validate'))
     _need('deploy_development' in policy['allowed_actions'] and policy['destinations'].get(destination_id) == target,
           'runner.destination_not_provisioned')
     return policy, digest
@@ -408,6 +414,12 @@ def _approval(request, policy, digest, envelope):
 
 def _private_file(path, body, replace=False):
     path = canonical_path(path, exists=False)
+    if windows is not None:
+        try:
+            windows.private_write(path, _json_bytes(body) + b'\n', replace=replace)
+        except FileExistsError:
+            raise AdapterError('runner.output_exists') from None
+        return
     _need(path.parent.is_dir() and (replace or not path.exists()), 'runner.output_exists')
     tmp = None
     try:
@@ -428,22 +440,16 @@ def _private_file(path, body, replace=False):
 class _Journal:
     def __init__(self, policy, candidate_root, request, policy_hash):
         self.root = outside(policy['state_root'], (candidate_root,))
-        self.root.mkdir(mode=0o700, exist_ok=True)
-        info = self.root.stat()
-        _need(info.st_uid == os.getuid() and info.st_mode & 0o077 == 0, 'runner.private_state_required')
         self.path = self.root / (request['run_id'] + '.json')
         self.lock_path = self.root / (request['run_id'] + '.lock')
-        fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        self.lock = os.fdopen(fd, 'r+')
+        self._handles = ExitStack()
+        self._directory = None
         try:
-            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            self.lock.close()
-            raise AdapterError('runner.run_already_active') from None
-        try:
-            if self.path.exists():
-                self.data = _json(_read(self.path))
-                _need(self.path.stat().st_mode & 0o077 == 0 and self.data.get('request_sha256') == canonical_hash(request)
+            existing = self._open_windows() if windows is not None else self._open_posix()
+            self._saved = existing is not None
+            if self._saved:
+                self.data = _json(existing)
+                _need(type(self.data) is dict and self.data.get('request_sha256') == canonical_hash(request)
                       and self.data.get('policy_sha256') == policy_hash, 'runner.journal_binding_mismatch')
             else:
                 self.data = {'schema_version': 1, 'kind': 'omni_operation_journal',
@@ -454,11 +460,50 @@ class _Journal:
             self.close()
             raise
 
+    def _open_posix(self):
+        import fcntl
+        self.root.mkdir(mode=0o700, exist_ok=True)
+        info = self.root.stat()
+        _need(info.st_uid == os.getuid() and info.st_mode & 0o077 == 0, 'runner.private_state_required')
+        fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        lock = self._handles.enter_context(os.fdopen(fd, 'r+'))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise AdapterError('runner.run_already_active') from None
+        if self.path.exists():
+            _need(self.path.stat().st_mode & 0o077 == 0, 'runner.journal_binding_mismatch')
+            return _read(self.path)
+        return None
+
+    def _open_windows(self):
+        try:
+            self._directory = self._handles.enter_context(windows.pinned_directory(self.root, private_root=True))
+        except FileNotFoundError:
+            try:
+                windows.mkdir_private(self.root)
+            except FileExistsError:
+                pass  # A concurrent run created the root. Check its ACL on the held handle.
+            self._directory = self._handles.enter_context(windows.pinned_directory(self.root, private_root=True))
+        try:
+            self._handles.enter_context(windows.locked(self._directory, self.lock_path.name))
+        except BlockingIOError:
+            raise AdapterError('runner.run_already_active') from None
+        try:
+            return windows.read(self._directory, self.path.name, MAX_BYTES, private=True)
+        except FileNotFoundError:
+            return None
+
     def save(self):
-        _private_file(self.path, self.data, replace=self.path.exists())
+        if self._directory is None:
+            _private_file(self.path, self.data, replace=self.path.exists())
+            return
+        windows.atomic_write(self._directory, self.path.name, _json_bytes(self.data) + b'\n',
+                             replace=self._saved, require_existing=self._saved)
+        self._saved = True
 
     def close(self):
-        self.lock.close()
+        self._handles.close()
 
 
 def _same_dependencies(before, after):
@@ -811,7 +856,8 @@ def run(request, *, policy_path, candidate_root, approval=None, transport=None):
         derived = {}
         request = validate_request(request, _derived=derived)
         report['lifecycle'] = derived.get('lifecycle') or _lifecycle(request, derived['reuse'])
-        policy, policy_hash = _policy(policy_path, candidate_root, request['destination_id'], request['target'])
+        policy, policy_hash = _policy(policy_path, candidate_root, request['destination_id'], request['target'],
+                                      model_operation=request['operation'])
         report.update(request_sha256=canonical_hash(request), target=copy.deepcopy(request['target']),
                       candidate_sha256=canonical_hash(request['files']), context_sha256=canonical_hash(request['context']),
                       policy_sha256=policy_hash, operation=request['operation'])
@@ -823,7 +869,8 @@ def run(request, *, policy_path, candidate_root, approval=None, transport=None):
         if mode == 'live' and not client.available:
             report.update(status='pending', code='credentials.unavailable'); return report
         def authorize():
-            current_policy, current_hash = _policy(policy_path, candidate_root, request['destination_id'], request['target'])
+            current_policy, current_hash = _policy(policy_path, candidate_root, request['destination_id'], request['target'],
+                                                  model_operation=request['operation'])
             _need(current_hash == policy_hash, 'authorization.policy_changed')
             return _approval(request, current_policy, current_hash, approval)
         if request['operation'] != 'validate':
@@ -953,7 +1000,7 @@ def verify_receipt(request, receipt, policy_sha256):
 def inspect_remote(target, *, policy_path, candidate_root, destination_id, transport=None):
     """Read-only bootstrap snapshot; raw remote YAML must stay private."""
     target = validate_target(target)
-    policy, _ = _policy(policy_path, candidate_root, destination_id, target)
+    policy, _ = _policy(policy_path, candidate_root, destination_id, target, model_operation='inspect')
     client, mode = _transport(policy, target, transport)
     if mode == 'live' and not client.available:
         return {'schema_version': 1, 'kind': 'omni_remote_snapshot', 'status': 'pending', 'code': 'credentials.unavailable'}
@@ -992,7 +1039,7 @@ def inspect_destination(request, *, policy_path, candidate_root, transport=None)
     """Collect a branch-effective baseline and verify a separately exported authored inventory."""
     from omni_destination import capture, review_destination
     target = validate_target(request['target'])
-    policy, _ = _policy(policy_path, candidate_root, request['destination_id'], target)
+    policy, _ = _policy(policy_path, candidate_root, request['destination_id'], target, model_operation='inspect')
     client, mode = _transport(policy, target, transport)
     if mode == 'live' and not client.available:
         return {'status': 'pending', 'code': 'credentials.unavailable'}
@@ -1037,7 +1084,8 @@ def run_reviewed_variants(requests, *, policy_path, candidate_root, approvals, t
     results = []
     for index, request in enumerate(requests):
         if index:
-            policy, digest = _policy(policy_path, candidate_root, request['destination_id'], request['target'])
+            policy, digest = _policy(policy_path, candidate_root, request['destination_id'], request['target'],
+                                     model_operation=request.get('operation'))
             payload = _approval(request, policy, digest, approvals[index])
             claims = payload.get('claims', {})
             if (claims.get('semantic_scope_unchanged') is not True
@@ -1054,6 +1102,8 @@ def run_reviewed_variants(requests, *, policy_path, candidate_root, approvals, t
 
 def _read(path):
     path = canonical_path(path)
+    if windows is not None:
+        return windows.read_path(path, MAX_BYTES)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as stream:
         before = os.fstat(stream.fileno())
@@ -1083,7 +1133,8 @@ def main(argv=None):
             result = inspect_destination(request, policy_path=args.policy, candidate_root=args.candidate_root)
         elif args.action == 'bindings':
             request = validate_request(request)
-            _, digest = _policy(args.policy, args.candidate_root, request['destination_id'], request['target'])
+            _, digest = _policy(args.policy, args.candidate_root, request['destination_id'], request['target'],
+                                model_operation=request['operation'])
             result = request_bindings(request, digest)
         elif args.action == 'repair':
             result = run_reviewed_variants(request, policy_path=args.policy, candidate_root=args.candidate_root, approvals=approval)

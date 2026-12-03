@@ -140,7 +140,7 @@ class WindowsGuidedTests(unittest.TestCase):
             'dashboard_ids': ['r1']}))
         state = self.cli('configure-frontend', '--document', request)
         self.assertTrue(state['workflow']['frontend_continuations']['items'])
-        with self.assertRaisesRegex(ValueError, 'qualified POSIX runner'):
+        with self.assertRaisesRegex(ValueError, 'attributable human review record or external signed attestation'):
             guided.stage_action(self.run, 'approve-design', policy='test-policy')
         with guided._lock(self.run):
             with self.assertRaisesRegex(ValueError, 'Another workflow writer'):
@@ -163,6 +163,12 @@ class WindowsGuidedTests(unittest.TestCase):
         self.assertEqual(set(self.double.reads), {nested / 'fact.sql'})
         with self.assertRaisesRegex(ValueError, 'credential exclusions'):
             platform_readiness.assess_repository(self.repo, None, None, include_paths=['.Git'])
+
+    def test_signed_non_omni_review_still_requires_its_existing_runner(self):
+        state = guided.start_engagement(self.repo, self.run, {'semantic_target': 'retain_existing'})
+        with self.assertRaisesRegex(ValueError, 'qualified POSIX runner'):
+            guided.stage_action(self.run, 'approve-design', policy='test-policy')
+        self.assertEqual(guided.load_engagement(self.run)['revision'], state['revision'])
 
     def test_semantic_candidate_writer_preserves_registration_and_private_files(self):
         import omni_handoff as handoff

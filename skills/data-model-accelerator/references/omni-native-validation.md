@@ -14,6 +14,20 @@ A trusted runner loads a `deployment_runner_policy` outside the candidate direct
 
 The initial release permits approved **synthetic development data only**. A classifier pass does not qualify data as public or prove access control. Live observations are not customer acceptance, correctness, or privacy qualification. Any injected transport is permanently labeled simulation, regardless of the supplied policy. Missing credentials produce `pending`, not a pass.
 
+## Windows development-branch preview
+
+1. Start or resume the [guided engagement](local-setup.md) on Windows 11 x64 with a fixed local NTFS workspace. Complete the Omni design review and generate the candidate. Keep the reviewed files, field bindings and destination together.
+2. Use the existing approved native Windows Python environment with the repository's pinned semantic parser and Ed25519 verification dependencies. The trusted runner operator provisions a protected, current-account-only policy file in a protected, current-account-only directory outside the candidate. The runner's configured state directory also lives outside the candidate. The bundled `windows_files.mkdir_private` and `private_write` functions create the required protected ACLs when the trusted operator provisions these paths. An ordinary copied file may have inherited permissions. Report a missing runtime or policy to the operator and retain the candidate.
+3. From the skill directory, follow the `inspect` or `inspect-destination`, `bindings`, and `run` sequence below against the selected development branch. In PowerShell, use the approved interpreter and the actual file paths. For example, once the issuer has signed the exact `update_and_validate` request:
+
+   ```powershell
+   & $approvedPython -I -B .\scripts\omni_native.py run --request "$request" --policy "$policy" --candidate-root "$candidate" --approval "$approval" --output "$receipt"
+   ```
+
+4. If an update is interrupted, use the same run ID, request and runner state, a current matching approval, and a fresh receipt path. The helper checks the saved journal against the branch before issuing another write. A busy lock means the first writer still owns that run. A successful response records model readback and validation.
+
+This preview covers model inspection, validation and reviewed YAML updates. Query execution and other deployment routes retain their own qualification requirements. For an offline verification on a Windows 11 x64 machine with the approved runtime, run `& $approvedPython -I -B tests/native_windows_model_smoke.py --approved-model-runtime` from the checkout. The smoke uses local NTFS and a simulated Omni transport.
+
 ## Request and execution
 
 `schema_version: 1`, `kind: omni_native_request` requires:

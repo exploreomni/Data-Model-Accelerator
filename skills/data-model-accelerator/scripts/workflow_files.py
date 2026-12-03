@@ -38,10 +38,13 @@ def workspace_check(workspace, run=None):
             raise ValueError('Select existing local workspace and engagement directories.')
         platform = {'scope': 'existing_local_directory', 'status': 'posix'}
         local = 'existing_posix_workflow'
+    operations = {key: local for key in ('guided_start', 'source_readiness', 'evidence_intake',
+                                         'status_and_resume', 'frontend_continuation')}
+    if windows is not None:
+        operations['omni_development_model_change'] = 'windows_preview_requires_approved_runner'
     return {'kind': 'dma_workspace_check', 'schema_version': 1, 'platform': platform,
             'existing_run_checked': run is not None,
-            'operations': {key: local for key in ('guided_start', 'source_readiness', 'evidence_intake',
-                           'status_and_resume', 'frontend_continuation')},
+            'operations': operations,
             'native_validation': 'requires_separate_qualification', 'publication': 'requires_separate_authorization',
             'qualification': 'Read-only host capability check. No write, lock, dependency or native-target test ran.'}
 

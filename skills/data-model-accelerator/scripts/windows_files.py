@@ -362,11 +362,12 @@ def _parent(root, relative):
         yield current, parts[-1]
 
 
-def read(root, relative, maximum):
+def read(root, relative, maximum, *, private=False):
     with _parent(root, relative) as (parent, name):
         # A writer can atomically install a new name while this read pins the
         # old object. In-place writes still conflict with this sharing mode.
-        with _child(parent, name, READ_DATA | READ_ATTR, directory=False, share=SHARE_READ | SHARE_DELETE) as handle:
+        with _child(parent, name, READ_DATA | READ_ATTR, directory=False,
+                    private=private, share=SHARE_READ | SHARE_DELETE) as handle:
             before = _info(handle, directory=False)
             size = (before.size_high << 32) | before.size_low
             if size > maximum:
