@@ -65,6 +65,8 @@ recreate navigation, design files or packaging evidence.
 
 For a local checkout or a user who cannot install software, begin with the [no-install entry and recovery procedure](references/local-setup.md). Reuse the approved interpreter, current answers and retained evidence. On Windows run the native workspace check before starting or resuming. A blocked optional operation does not block the whole engagement.
 
+DMA supports native Windows 11 x64 for intake through a reviewed Omni development model change. To apply a change, continue from the saved design review into the [native model workflow](references/omni-native-validation.md#windows-development-branch-workflow). Use the existing approved Windows interpreter, private runner policy and exact-action approval. If a prerequisite is missing, identify it and preserve the candidate for the authorized runner. WSL is unnecessary for this route.
+
 Ask about optional [domain classifications and customer standards](references/customer-modeling-standards.md). Import them as evidence, preserve existing domain decisions and naming governance, and pass only relevant pinned rules to specialists. Missing exports do not block provisional work.
 
 For refactoring, follow [migration intent](references/migration-intent.md). Record

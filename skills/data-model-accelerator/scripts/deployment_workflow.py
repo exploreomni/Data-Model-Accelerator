@@ -30,6 +30,7 @@ import uuid
 from ae_common import require, hash_json, hash_file, load_json, _json_bytes
 from deployment_authority import load_policy, verify_attestation, canonical_path, outside, publication_destination, ACTIONS
 import guided_workflow as workflow
+import workflow_files
 
 MAX_RESPONSE = 8 * 1024 * 1024
 MAX_RELEASE_BYTES = 100 * 1024 * 1024
@@ -60,6 +61,8 @@ def relative_path(value):
 
 def _stable_bytes(path):
     path = canonical_path(path)
+    if workflow_files.windows is not None:
+        return workflow_files.windows.read_path(path, MAX_RELEASE_BYTES)
     fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as stream:
         before = os.fstat(stream.fileno())

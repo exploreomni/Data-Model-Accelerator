@@ -62,6 +62,11 @@ def load_json(path, max_bytes=MAX_JSON_BYTES):
         with path.open('rb') as stream:
             content = stream.read(max_bytes + 1)
     require(len(content) <= max_bytes, 'JSON byte limit exceeded')
+    return decode_json(content)
+
+
+def decode_json(content):
+    """Decode already bounded UTF-8 evidence, rejecting duplicate keys and nonfinite numbers."""
     return json.loads(content.decode('utf-8'), object_pairs_hook=_pairs,
                       parse_float=_float, parse_constant=_nonfinite)
 

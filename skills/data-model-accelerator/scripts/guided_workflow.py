@@ -848,11 +848,12 @@ def stage_action(run_dir, action, *, document=None, entities=None, stage=None,
                  artifact_root=None, policy=None, attestation=None):
     """Persist stage work using the same lock, fresh context and immutable history."""
     import engagement_stages as stages
-    if workflow_files.windows is not None and action == 'approve-design' and (policy is not None or attestation is not None):
-        raise ValueError('Signed runner policy validation requires its qualified POSIX runner. Resume the local design separately.')
     run_dir = _path(run_dir)
     with _lock(run_dir):
         state = load_engagement(run_dir)
+        if (workflow_files.windows is not None and action == 'approve-design' and
+                (policy is not None or attestation is not None) and state['answers'].get('semantic_target') != 'omni'):
+            raise ValueError('Signed design review for this target requires its qualified POSIX runner.')
         invalidated = _refresh(state, stage_progress=False)
         if document is not None:
             _secrets(document)

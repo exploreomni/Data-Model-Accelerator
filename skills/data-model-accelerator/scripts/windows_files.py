@@ -1,4 +1,4 @@
-"""Private local NTFS operations for the native-Windows preview (standard library only).
+"""Private local NTFS operations for Windows 11 x64 (standard library only).
 
 Each existing component is opened relative to a held directory handle, without
 following reparse points. The sharing modes pin directories against renames
@@ -128,7 +128,7 @@ def _api():
 @lru_cache(maxsize=1)
 def _supported_host():
     if sys.version_info < (3, 9):
-        raise ValueError('python_3_9_or_later_required_for_windows_preview')
+        raise ValueError('python_3_9_or_later_required_for_windows')
     api = _api()
     version = sys.getwindowsversion()
     process, native = U16(), U16()
@@ -323,7 +323,7 @@ def pinned_directory(path, *, private_root=False):
 
 def check_workspace(parent):
     with pinned_directory(parent):
-        return {'filesystem': 'NTFS', 'scope': 'fixed_local_drive', 'status': 'preview'}
+        return {'filesystem': 'NTFS', 'scope': 'fixed_local_drive', 'status': 'supported'}
 
 
 def check_private_project(root):
@@ -362,11 +362,12 @@ def _parent(root, relative):
         yield current, parts[-1]
 
 
-def read(root, relative, maximum):
+def read(root, relative, maximum, *, private=False):
     with _parent(root, relative) as (parent, name):
         # A writer can atomically install a new name while this read pins the
         # old object. In-place writes still conflict with this sharing mode.
-        with _child(parent, name, READ_DATA | READ_ATTR, directory=False, share=SHARE_READ | SHARE_DELETE) as handle:
+        with _child(parent, name, READ_DATA | READ_ATTR, directory=False,
+                    private=private, share=SHARE_READ | SHARE_DELETE) as handle:
             before = _info(handle, directory=False)
             size = (before.size_high << 32) | before.size_low
             if size > maximum:

@@ -10,7 +10,7 @@
 
 Use your organization’s approved assistant. Ask your support contact if one is not available.
 
-If you already have a checkout, point your assistant at its main skill. For a locked-down Windows machine use the [no-install local preview](../../skills/data-model-accelerator/references/local-setup.md). Python 3.12 on macOS/Linux remains the maintained execution lane. Optional host-specific installation is described below.
+If you already have a checkout, point your assistant at its main skill. On Windows 11 x64, use the [no-install setup](../../skills/data-model-accelerator/references/local-setup.md) for intake, review and Omni development-branch changes. For macOS and Linux, use the Python 3.12 setup. Optional host-specific installation is described below.
 
 Cloud skill discovery does not prove helper execution or file access. Keep those checks separate.
 

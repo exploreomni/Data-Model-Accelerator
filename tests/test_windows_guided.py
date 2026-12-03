@@ -34,7 +34,7 @@ class WindowsRoutingDouble:
     def check_workspace(self, path):
         if not self.no_links(path).is_dir():
             raise ValueError('workspace')
-        return {'status': 'preview'}
+        return {'status': 'supported'}
 
     def mkdir_private(self, path):
         self.no_links(path).mkdir()
@@ -105,7 +105,11 @@ class WindowsGuidedTests(unittest.TestCase):
 
     def test_existing_answers_status_resume_design_and_frontend_selection(self):
         before = set(self.root.iterdir())
-        self.assertEqual(workflow_files.workspace_check(self.root)['operations']['guided_start'], 'windows_preview')
+        result = workflow_files.workspace_check(self.root)
+        self.assertEqual(result['platform']['status'], 'supported')
+        self.assertEqual(result['operations']['guided_start'], 'windows_supported')
+        self.assertEqual(result['operations']['omni_development_model_change'],
+                         'windows_supported_requires_approved_runner')
         self.assertEqual(set(self.root.iterdir()), before)
         model = candidate()
         for row in model['entities']:
@@ -140,7 +144,7 @@ class WindowsGuidedTests(unittest.TestCase):
             'dashboard_ids': ['r1']}))
         state = self.cli('configure-frontend', '--document', request)
         self.assertTrue(state['workflow']['frontend_continuations']['items'])
-        with self.assertRaisesRegex(ValueError, 'qualified POSIX runner'):
+        with self.assertRaisesRegex(ValueError, 'attributable human review record or external signed attestation'):
             guided.stage_action(self.run, 'approve-design', policy='test-policy')
         with guided._lock(self.run):
             with self.assertRaisesRegex(ValueError, 'Another workflow writer'):
@@ -163,6 +167,12 @@ class WindowsGuidedTests(unittest.TestCase):
         self.assertEqual(set(self.double.reads), {nested / 'fact.sql'})
         with self.assertRaisesRegex(ValueError, 'credential exclusions'):
             platform_readiness.assess_repository(self.repo, None, None, include_paths=['.Git'])
+
+    def test_signed_non_omni_review_still_requires_its_existing_runner(self):
+        state = guided.start_engagement(self.repo, self.run, {'semantic_target': 'retain_existing'})
+        with self.assertRaisesRegex(ValueError, 'qualified POSIX runner'):
+            guided.stage_action(self.run, 'approve-design', policy='test-policy')
+        self.assertEqual(guided.load_engagement(self.run)['revision'], state['revision'])
 
     def test_semantic_candidate_writer_preserves_registration_and_private_files(self):
         import omni_handoff as handoff

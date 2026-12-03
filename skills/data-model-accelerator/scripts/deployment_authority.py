@@ -11,7 +11,8 @@ from pathlib import Path
 import re
 import stat
 
-from ae_common import require, hash_json, load_json, _json_bytes
+from ae_common import MAX_JSON_BYTES, decode_json, require, hash_json, load_json, _json_bytes
+import workflow_files
 
 VERSION = 1
 ACTIONS = {'publish_pr', 'deploy_development', 'promote'}
@@ -33,19 +34,34 @@ def timestamp(value):
 
 
 def canonical_path(value, *, exists=True):
-    path = Path(value).expanduser().absolute()
-    require(not any(p.is_symlink() for p in (path, *path.parents)), 'Symlink path is not allowed')
-    require('..' not in path.parts, 'Parent traversal is not allowed')
+    if workflow_files.windows is not None:
+        path = workflow_files.windows.no_links(Path(value).expanduser())
+    else:
+        path = Path(value).expanduser().absolute()
+        require(not any(p.is_symlink() for p in (path, *path.parents)), 'Symlink path is not allowed')
+        require('..' not in path.parts, 'Parent traversal is not allowed')
     if exists:
         require(path.exists(), 'Required path is unavailable: ' + str(path))
     return path
+
+
+def _same_path(left, right):
+    if left == right:
+        return True
+    if workflow_files.windows is not None:
+        # Existing NTFS objects can have a second, short-name spelling.
+        try:
+            return left.samefile(right)
+        except FileNotFoundError:
+            pass
+    return False
 
 
 def outside(path, roots):
     path = canonical_path(path, exists=False)
     for root in roots:
         root = canonical_path(root)
-        require(path != root and root not in path.parents,
+        require(not any(_same_path(root, parent) for parent in (path, *path.parents)),
                 'Runner policy/state must be outside the input and candidate directories')
     return path
 
@@ -65,14 +81,21 @@ def publication_destination(value):
     return dict(value)
 
 
-def load_policy(path, *, excluded_roots=()):
-    require(hasattr(os, 'getuid'), 'Signed policy verification requires a qualified POSIX runner.')
+def load_policy(path, *, excluded_roots=(), windows_omni_model=False):
+    win = workflow_files.windows
+    if win is not None:
+        require(windows_omni_model is True, 'This operation requires a qualified POSIX runner.')
     path = outside(path, excluded_roots)
-    info = path.stat()
-    require(stat.S_ISREG(info.st_mode), 'Runner policy must be a regular file')
-    require(info.st_mode & 0o022 == 0, 'Runner policy cannot be group/world writable')
-    require(info.st_uid == os.getuid(), 'Runner policy must be owned by the configured runner account')
-    policy = load_json(path)
+    if win is not None:
+        with win.pinned_directory(path.parent, private_root=True) as parent:
+            policy = decode_json(win.read(parent, path.name, MAX_JSON_BYTES, private=True))
+    else:
+        require(hasattr(os, 'getuid'), 'Signed policy verification requires a qualified POSIX runner.')
+        info = path.stat()
+        require(stat.S_ISREG(info.st_mode), 'Runner policy must be a regular file')
+        require(info.st_mode & 0o022 == 0, 'Runner policy cannot be group/world writable')
+        require(info.st_uid == os.getuid(), 'Runner policy must be owned by the configured runner account')
+        policy = load_json(path)
     require(type(policy.get('schema_version')) is int and policy.get('schema_version') == VERSION and policy.get('kind') == 'deployment_runner_policy',
             'Unsupported runner policy')
     require(isinstance(policy.get('runner_id'), str) and policy['runner_id'], 'Runner identity is required')
@@ -113,7 +136,7 @@ def load_policy(path, *, excluded_roots=()):
     ttl = policy.get('max_attestation_age_seconds', 86400)
     require(type(ttl) is int and 1 <= ttl <= 31 * 86400, 'Invalid attestation lifetime policy')
     state_root = outside(policy['state_root'], excluded_roots)
-    require(state_root != path, 'Runner state cannot replace its policy')
+    require(not _same_path(state_root, path), 'Runner state cannot replace its policy')
     require(type(policy.get('revoked_ids', [])) is list, 'Invalid revocation list')
     return policy, hash_json(policy)
 
@@ -149,7 +172,7 @@ def verify_attestation(envelope, policy, *, purpose, bindings, now=None):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
         from cryptography.exceptions import InvalidSignature
     except ImportError as error:
-        raise ValueError('Install the pinned deployment verification requirements in the runner environment') from error
+        raise ValueError('Signed verification requires an approved runner with the pinned deployment verification runtime.') from error
     try:
         public = base64.b64decode(issuer['public_key'], validate=True)
         signature = base64.b64decode(envelope['signature'], validate=True)
