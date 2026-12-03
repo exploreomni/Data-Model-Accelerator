@@ -145,7 +145,15 @@ def _model_sql(page):
         by_stem.setdefault(PurePosixPath(path).stem, []).append(path)
     mapped = {}
     for model in page.get('models') or []:
-        paths = [model['code']] if model.get('code') else by_stem.get(model['id'], [])
+        code = model.get('code')
+        if code in files:
+            paths = [code]
+        elif code:
+            # Portable delivery places selected files under a different root.
+            paths = [p for p in by_stem.get(PurePosixPath(code).stem, [])
+                     if PurePosixPath(p).name == PurePosixPath(code).name]
+        else:
+            paths = by_stem.get(model['id'], [])
         if len(paths) == 1 and paths[0] in files:
             mapped[model['id']] = files[paths[0]]
     return mapped

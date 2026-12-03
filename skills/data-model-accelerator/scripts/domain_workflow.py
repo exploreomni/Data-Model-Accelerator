@@ -239,11 +239,8 @@ def guard_dispatch(state, request):
 
 
 def _required_stages(state):
-    selected = set(state['answers'].get('deliverables', []))
-    result = ['implementation'] if 'implementation' in selected else []
-    if result and state['answers'].get('semantic_target') not in (None, 'none', 'retain_existing') and state['answers'].get('migration_scope') != 'model_only':
-        result.append('semantic')
-    return result
+    from deliverable_contract import required_stages
+    return [stage for stage in required_stages(state) if stage in ('implementation','semantic')]
 
 
 def _plan(state):
@@ -264,7 +261,8 @@ def _progress(state, domain, tasks, selected=None):
     if not selected:
         gaps.append('Design the selected domain and its required shared interfaces.')
     else:
-        approved = selected <= stages.approved_entities(state)
+        native_only = state['answers'].get('modeling_scope') == 'omni_native_only' and state['answers'].get('semantic_target') == 'omni'
+        approved = selected <= stages.approved_entities(state,stage='design' if native_only else 'implementation')
         statuses['design_status'] = 'review_recorded' if approved else 'needs_review'
         if not approved:
             gaps.append('Obtain current human design review for the domain and its shared dependencies.')

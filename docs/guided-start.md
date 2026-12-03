@@ -167,3 +167,7 @@ ledger makes an older prepared handoff stale without deleting its files.
 
 
 Run a representative project through discovery, a real mismatch, interrupted/resumed work, source drift and reviewer export. Then obtain separately authorized native target and consumer evidence. Local fixtures and a polished page do not establish customer acceptance. The first customer pilot should expose its actual compatibility and validation gaps before a delivery commitment is made.
+
+### Existing Omni model without warehouse generation
+
+Choose `modeling_scope=omni_native_only` for a reviewed semantic change to an existing Omni development model. Complete the usual discovery, register its authored/effective inventory using `record-evidence --kind omni_destination_inventory`, import the design, answer decisions and record the lead's scoped approval. The engagement stores the design revision, current destination and decision answers together. This permits semantic candidate preparation without inventing a warehouse catalogue. A changed source, destination or approved design requires review. [Looker source and grant intake](../skills/data-model-accelerator/references/specialists/looker.md#from-an-explore-to-a-reviewed-omni-design)

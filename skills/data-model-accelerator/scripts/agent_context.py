@@ -213,6 +213,15 @@ def build_packet(root, request, output):
             'authorized by this packet. Author only assigned candidate outputs. A prompt is not '
             'host isolation. Stop at the declared output or concrete evidence gap.\n\n'
             '## Task data and selected evidence\n\n')
+        if profile or 'migration_intents' in data:
+            data['report_owned_commands'] = True
+            instructions = instructions.replace('## Task data and selected evidence',
+                'For migrations use the reviewed access, join, label and field-scope evidence. Check '
+                'branch overlays, default filters and readback against the selected endpoint. Never expose '
+                'credentials. Work only on the named branch. Wait for every owned command. Record owned_commands '
+                'with one terminal receipt per command, or an empty list if none started. The coordinator '
+                'independently verifies validation, removed keys and scoped parity before approval.\n\n'
+                '## Task data and selected evidence')
         packet = (instructions + json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
         require(len(packet) <= limit, 'Context packet exceeds byte budget; select smaller coherent evidence or split the task')
         packet_hash = hashlib.sha256(packet).hexdigest()

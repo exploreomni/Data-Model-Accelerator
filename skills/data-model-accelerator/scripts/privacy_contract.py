@@ -361,13 +361,17 @@ def main(argv=None):
                 raise ValueError('Use a new private candidate output')
             # Migrated dictionaries retain original data: never echo their body.
             content = _json_bytes(result) + b'\n'
-            descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            try:
-                with os.fdopen(descriptor, 'wb') as stream:
-                    stream.write(content)
-            except BaseException:
-                output.unlink(missing_ok=True)
-                raise
+            import workflow_files
+            if workflow_files.windows is not None:
+                workflow_files.windows.private_write(output, content)
+            else:
+                descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                try:
+                    with os.fdopen(descriptor, 'wb') as stream:
+                        stream.write(content)
+                except BaseException:
+                    output.unlink(missing_ok=True)
+                    raise
             report = {'status': 'private_candidate', 'privacy_schema_version': 1, 'approval_granted': False}
         else:
             from sensitive_data import scan_file

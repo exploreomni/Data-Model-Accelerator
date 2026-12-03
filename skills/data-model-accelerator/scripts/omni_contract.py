@@ -255,7 +255,7 @@ def check_model(files, context=None, *, _scoped=False, _known_topics=None):
         except (ValueError, TypeError, OverflowError, RecursionError):
             valid_context = False; issue('context.invalid'); context = {}
     required = {'schema_version','kind','warehouse','environment','catalogue_sha256','bindings','inherited_views','default_catalog','user_attributes','access_grants'}
-    if valid_context and (type(context) is not dict or set(context) - CONTEXT_KEYS != required
+    if valid_context and (type(context) is not dict or set(context) - CONTEXT_KEYS - {'looker_migration'} != required
             or type(context.get('schema_version')) is not int or context['schema_version'] != 1
             or context.get('kind') != 'omni_model_context' or type(context.get('warehouse')) is not str or context['warehouse'] not in DIALECTS
             or not _text(context.get('environment')) or not _sha(context.get('catalogue_sha256'))
@@ -264,6 +264,18 @@ def check_model(files, context=None, *, _scoped=False, _known_topics=None):
         issue('context.invalid'); valid_context = False
     if not valid_context:
         context = {'bindings':{},'inherited_views':{},'default_catalog':None,'user_attributes':[],'access_grants':[]}
+    capabilities = {}
+    if 'looker_migration' in context:
+        from looker_model_assurance import target_capabilities
+        try:
+            capabilities = target_capabilities(context)
+        except ValueError:
+            issue('migration.target_capabilities_invalid')
+    def qualify_feature(feature, path, loc, unsupported_code):
+        if feature not in capabilities:
+            issue('migration.target_capability_unverified', path, loc, True)
+        elif not capabilities[feature]:
+            issue(unsupported_code, path, loc)
     warehouse = context.get('warehouse')
     bindings = context['bindings']; inherited = context['inherited_views']
     default = context['default_catalog']
@@ -307,6 +319,8 @@ def check_model(files, context=None, *, _scoped=False, _known_topics=None):
             if type(obj['format']) is dict:
                 issue('format.conditional_unqualified',path,loc+'/format',True)
             elif not _text(obj['format']): issue('format.string_required',path,loc+'/format')
+            elif 'looker_migration' in context and obj['format'] == 'usd_2':
+                qualify_feature('format.usd_2',path,loc+'/format','migration.use_usdcurrency_2')
             elif '{{' in obj['format']: issue('format.template_unqualified',path,loc+'/format',True)
         if 'required_access_grants' in obj and type(obj['required_access_grants']) is list:
             if not grants_resolve(obj['required_access_grants'], context['access_grants']):
@@ -473,6 +487,8 @@ def check_model(files, context=None, *, _scoped=False, _known_topics=None):
             issue('sql.invalid_expression',path,loc); return
         if len(trees)!=1 or trees[0] is None: issue('sql.single_expression_required',path,loc); return
         tree=trees[0]
+        if 'looker_migration' in context and any(n.key == 'corr' for n in tree.walk()):
+            qualify_feature('sql.corr',path,loc,'migration.unsupported_correlation')
         if any(isinstance(n,(exp.Query,exp.DDL,exp.DML,exp.Command,exp.Subquery)) for n in tree.walk()):
             issue('sql.statement_unqualified',path,loc,True); return
         if aggregate is not None and any(isinstance(n,exp.AggFunc) for n in tree.walk()): issue('measure.nested_aggregate',path,loc)
@@ -689,6 +705,9 @@ def check_model(files, context=None, *, _scoped=False, _known_topics=None):
             if 'values_for_unfiltered' in item and (type(item['values_for_unfiltered']) is not list or not all(type(v) is str for v in item['values_for_unfiltered'])):
                 issue('access.string_list_required',path,at)
             if 'enable_sql_like_wildcards' in item and type(item['enable_sql_like_wildcards']) is not bool: issue('access.boolean_required',path,at)
+    if 'looker_migration' in context and not _scoped:
+        from looker_model_assurance import check
+        check(context['looker_migration'], resolved_topics, resolved, global_relations, issue, report['topic_scopes'])
     return finish()
 
 

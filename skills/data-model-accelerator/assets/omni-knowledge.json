@@ -589,9 +589,12 @@
       "operations": {
         "deploy": {
           "documented": true,
-          "evidence_ids": [],
+          "evidence_ids": [
+            "migration_wave",
+            "wave_receipt"
+          ],
           "implemented": [],
-          "limitation": "No implemented qualification for this full object/operation; preserve unsupported behavior and request a scoped review.",
+          "limitation": "Wave planning and readback are dialect-independent and exercised with synthetic hosts. Live execution requires a separately qualified operator host and retains per-dialect qualification.",
           "live_qualified": false,
           "locally_tested": []
         },
@@ -1505,7 +1508,7 @@
     },
     "core": {
       "path": "references/omni-modeler.md",
-      "sha256": "a92f98604d818f36177835db45c54bc13632c8ed54b4650ef6ad44030fc3a6bd",
+      "sha256": "d3413f11fbf3f60a9e0546699e4fe81bc845a1768d52c367e807e3f1402fed4c",
       "source_ids": [
         "layers"
       ],
@@ -1539,7 +1542,7 @@
     },
     "lifecycle": {
       "path": "references/omni-modeler-lifecycle.md",
-      "sha256": "230237e46e7f9eca53e9e6e50a91df97217610e5f6bba269a92797d9c2a77a02",
+      "sha256": "97af2e578e199f57f233d48ff73111122bfd40a6bd159ad54445ef9ccff2efff",
       "source_ids": [
         "access",
         "dbt_environments",
@@ -1595,17 +1598,17 @@
     "checker": {
       "description": "Bounded omni-static-v2-2026-10-05 core/query static contract; local synthetic tests, no native acceptance.",
       "path": "scripts/omni_contract.py",
-      "sha256": "24388d83574fb9a2a96f743a5319f287ff693a9d0ca3ca57aa1e6eb9e1fb7199"
+      "sha256": "87f5664332a3440979cf5c84da4e7a011ec41c0bbb694808d8ee707c8a7c7cb1"
     },
     "destination_capture": {
       "description": "Scoped authored/effective capture and byte pins for existing destinations.",
       "path": "scripts/omni_destination.py",
-      "sha256": "e39edf5055dc9a78bd32de93ee160039ac9cbbb565be42b579c4fac5c7beaf12"
+      "sha256": "302413291ced09dc7b8b253da3d52714a6f417aff36713e8628ad737594f50ba"
     },
     "generator": {
       "description": "Explicit reviewed physical, inherited and query mappings; synthetic candidate generation tests.",
       "path": "scripts/generate_omni_model.py",
-      "sha256": "1db329b2fa39f78a5d01ad85ef0894984353fd8c284ea2a98e82f4dfdf36ed59"
+      "sha256": "a732105bd97379386a5af52777d84b36745fefd48ae6f5831057270efd4b453e"
     },
     "handoff": {
       "description": "Curated exact-candidate semantic handoff rebuilt before export; no warehouse-layer or native acceptance claims.",
@@ -1622,6 +1625,11 @@
       "path": "scripts/omni_lifecycle.py",
       "sha256": "5a6bdd50cec6f5aaadef167a4663e18c7353ba3dedde93061af4aece7e8c5f4e"
     },
+    "migration_wave": {
+      "description": "Scoped migration-wave planning, readback and adapter protocol; simulated host qualification.",
+      "path": "scripts/omni_migration_wave.py",
+      "sha256": "b387e7426cc5129e5da1c3a4c067c4b643e35b34ade401732f89d2c332be3344"
+    },
     "modeler": {
       "description": "Pinned presanitized task callback and installation comparison; no SDK adapter or external-host qualification.",
       "path": "scripts/omni_modeler.py",
@@ -1630,7 +1638,7 @@
     "native": {
       "description": "Signed isolated synthetic-development adapter with optional lifecycle binding; simulated transport tests only.",
       "path": "scripts/omni_native.py",
-      "sha256": "c38bc24fef5f6cb4fbb804674b501cb21282a82c84bbb2c58c1e69dd44d3139e"
+      "sha256": "c1efed09687ac32b73859618ad733a173693b6317e6bef3340f9be1ec9fcfe62"
     },
     "native_identity": {
       "description": "Model-relative native identities and verified schema conventions.",
@@ -1640,7 +1648,7 @@
     "queries": {
       "description": "Bounded modeled/read-only SQL query output and population lineage; local independent comparisons, no native compiler.",
       "path": "scripts/omni_query_views.py",
-      "sha256": "94079d9009b1d5f6c5e2b609196efb5828f7781f9a2a9bdcadcac4d49b8253bf"
+      "sha256": "17c73aaa59e1f1b9f3300687130c81d18e7b226f36c3771cb9b59474649f4dfc"
     },
     "reuse_impact": {
       "description": "Effective before/after Topic impact and pending branch checks.",
@@ -1651,6 +1659,11 @@
       "description": "Bind existing view and field identities and form sparse edits.",
       "path": "scripts/omni_view_reuse.py",
       "sha256": "4233e4c8a3d4da5099d11766b0bb727a0a4d040dcd6377ce16743744058ec0a1"
+    },
+    "wave_receipt": {
+      "description": "Portable migration-wave evidence binding for both accelerators; supplied evidence is advisory.",
+      "path": "scripts/omni_wave_receipt.py",
+      "sha256": "0ce6358ece192aa5da16a3cc36731b8228d676c2078328363c125df9ef141f42"
     }
   },
   "schema_version": 1,

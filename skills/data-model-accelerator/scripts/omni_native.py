@@ -1116,17 +1116,36 @@ def _read(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('inspect', 'inspect-destination', 'run', 'bindings', 'repair'))
+    parser.add_argument('action', choices=('inspect', 'inspect-destination', 'run', 'bindings', 'repair', 'wave-plan', 'wave-assess'))
     parser.add_argument('--request', type=Path, required=True)
-    parser.add_argument('--policy', type=Path, required=True)
+    parser.add_argument('--policy', type=Path, help='operator policy required for native actions')
     parser.add_argument('--candidate-root', type=Path, required=True)
     parser.add_argument('--approval', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.action not in ('wave-plan', 'wave-assess') and args.policy is None:
+        parser.error('--policy is required for native actions')
     try:
         request = _json(_read(args.request))
         approval = _json(_read(args.approval)) if args.approval else None
-        if args.action == 'inspect':
+        if args.action in ('wave-plan','wave-assess'):
+            import omni_migration_wave as wave
+            import omni_contract
+            _need(approval is None and args.policy is None, 'wave.offline_only')
+            loader = omni_contract._load if omni_contract.yaml is not None else None
+            if args.action == 'wave-plan':
+                result = wave.prepare(request,loader)
+            else:
+                _need(type(request) is dict and set(request) in ({'plan','receipt'},{'plan','snapshot'}),'wave.assessment')
+                if 'receipt' in request:
+                    result = wave.verify_receipt(request['receipt'],request['plan'])
+                else:
+                    plan = request['plan']
+                    prepared = wave.prepare(plan,loader)
+                    wave.snapshot(request['snapshot'],plan['target'], plan['target']['branch_id'] if plan['action'] == 'build' else None)
+                    result = {**wave.diff_readback(plan,request['snapshot'],loader),
+                              'request_sha256':prepared['request_sha256'],'native_verified':False}
+        elif args.action == 'inspect':
             result = inspect_remote(request['target'], policy_path=args.policy, candidate_root=args.candidate_root,
                                     destination_id=request['destination_id'])
         elif args.action == 'inspect-destination':
@@ -1141,11 +1160,16 @@ def main(argv=None):
         else:
             result = run(request, policy_path=args.policy, candidate_root=args.candidate_root, approval=approval)
         _private_file(outside(args.output, (args.candidate_root,)), result)
+        if args.action in ('wave-plan','wave-assess'):
+            print(json.dumps({'status':result.get('status','offline_assessed'),'native_verified':False,
+                              'qualified':result.get('qualified')}))
+            return 0 if result.get('qualified',True) else 1
         status = result.get('status', 'private_destination_capture' if args.action == 'inspect-destination' else 'private_bindings')
         print(json.dumps({'status': status, 'native_verified': result.get('native_verified', False)}))
         return 0 if status in ('passed', 'private_snapshot', 'private_destination_capture') or args.action == 'bindings' else 1
-    except (ValueError, OSError, TypeError, KeyError, RecursionError, TransportError):
-        print(json.dumps({'status': 'blocked', 'code': 'native.invalid_or_unavailable_input', 'native_verified': False}))
+    except (ValueError, OSError, TypeError, KeyError, RecursionError, TransportError) as exc:
+        code = str(exc) if args.action in ('wave-plan','wave-assess') and re.fullmatch(r'wave\.[a-z0-9_]+',str(exc)) else 'native.invalid_or_unavailable_input'
+        print(json.dumps({'status': 'blocked', 'code': code, 'native_verified': False}))
         return 1
 
 

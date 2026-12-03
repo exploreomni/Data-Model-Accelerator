@@ -7,6 +7,7 @@ warehouse execution, data accuracy, business acceptance or authorization.
 import copy
 import hashlib
 import json
+import re
 from collections import Counter
 
 from ae_common import _json_bytes, hash_json, require
@@ -228,6 +229,14 @@ def assess_design(design):
             if endpoint is None:
                 _finding(report, 'unknown_relationship_endpoint', path + '/' + side, 'Relationship endpoint is not a declared entity.')
         bindings = _bindings(edge)
+        predicate = edge.get('predicate')
+        if (edge.get('kind') == 'relationship' and isinstance(predicate, str)
+                and re.fullmatch(r'\s*1\s*=\s*1\s*', predicate)
+                and (bindings is None or bindings == (['1'], ['1']))):
+            _finding(report, 'cross_join_grain_unverified', path,
+                     'The predicate is unconditional. Verify the multiplied row count and the intended grain.',
+                     unknown=True, scope='physical')
+            continue
         if bindings is None:
             if edge.get('kind') == 'relationship':
                 _finding(report, 'relationship_columns_unknown', path, 'No machine-readable relationship column binding; predicates were not parsed.', unknown=True)

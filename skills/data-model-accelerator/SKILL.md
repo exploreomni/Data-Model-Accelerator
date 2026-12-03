@@ -17,6 +17,8 @@ content reaches an agent; a later export scan cannot undo earlier disclosure.
 
 Resolve supporting paths relative to this SKILL.md, not the input repository. Core planning, catalogue and review helpers plus the SQLite demonstrator use Python 3.9 or newer and the standard library. Optional E2E exercises use Python 3.12: Looker dependencies are in `scripts/requirements-e2e.txt`, and Hex adds `scripts/requirements-hex-e2e.txt`. Examples are local development fixtures, not customer evidence.
 
+For batch migrations, run the [migration preflight and sign-off workflow](references/migration-batches.md) before scoping. Bind source and target identities, visible populations and the selected asset IDs. Reuse its receipts across model and artifact work. Verify the scoped branch and post-merge results before updating a tracker.
+
 ## Delegate with targeted context
 
 The coordinator loads this workflow once per active context and owns intake,

@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 import shutil
 import stat
 
+import workflow_files
 from ae_common import load_json, require, write_json, _path, hash_json
 from plan_specialists import is_secret
 from privacy_contract import evaluate_disclosure
@@ -37,14 +38,17 @@ def prepare(root, request, output):
         require(scan_bytes(item['path'].encode(), 'path.txt')['status'] == 'clear', 'Input path needs sanitization')
         source = _path(root / item['path'])
         require(root in source.parents, 'Input path escapes source')
-        fd = os.open(str(source), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, 'rb') as stream:
-            before = os.fstat(stream.fileno())
-            require(stat.S_ISREG(before.st_mode) and before.st_size <= MAX_BYTES, 'Input file outside supported bounds')
-            content = stream.read(MAX_BYTES + 1)
-            after = os.fstat(stream.fileno())
-        identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
-        require(identity(before) == identity(after) and len(content) == after.st_size, 'Input changed during capture')
+        if workflow_files.windows is not None:
+            content = workflow_files.windows.read_path(source, MAX_BYTES)
+        else:
+            fd = os.open(str(source), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, 'rb') as stream:
+                before = os.fstat(stream.fileno())
+                require(stat.S_ISREG(before.st_mode) and before.st_size <= MAX_BYTES, 'Input file outside supported bounds')
+                content = stream.read(MAX_BYTES + 1)
+                after = os.fstat(stream.fileno())
+            identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+            require(identity(before) == identity(after) and len(content) == after.st_size, 'Input changed during capture')
         total += len(content)
         require(total <= MAX_TOTAL_BYTES, 'Input inventory exceeds bounded projection size')
         digest = hashlib.sha256(content).hexdigest()
@@ -53,10 +57,18 @@ def prepare(root, request, output):
         result = evaluate_disclosure(item.get('classification'), request.get('policy'), 'agent_input', scan)
         require(result['allowed'], 'Agent input denied; review classification, destination and scan coverage')
         captured.append((item['path'], content, digest))
-    output.mkdir(mode=0o700)
+    if workflow_files.windows is not None:
+        workflow_files.windows.mkdir_private(output)
+    else:
+        output.mkdir(mode=0o700)
     try:
         for name, content, _ in captured:
             destination = output / name
+            if workflow_files.windows is not None:
+                if destination.parent != output:
+                    workflow_files.run_directory(destination.parent, parents=True)
+                workflow_files.windows.private_write(destination, content)
+                continue
             # New run-owned directories only; originals are never changed.
             for parent in reversed(destination.parents):
                 if output == parent or output in parent.parents:
@@ -71,7 +83,8 @@ def prepare(root, request, output):
                     'assurance': 'Scanned pre-sanitized projection under declared policy; does not sandbox a host.'}
         require(not (output/'AGENT_INPUT_MANIFEST.json').exists(), 'Reserved output name collision')
         write_json(output/'AGENT_INPUT_MANIFEST.json', manifest)
-        os.chmod(output/'AGENT_INPUT_MANIFEST.json', 0o600)
+        if workflow_files.windows is None:
+            os.chmod(output/'AGENT_INPUT_MANIFEST.json', 0o600)
         return manifest
     except BaseException:
         shutil.rmtree(output)

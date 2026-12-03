@@ -59,7 +59,18 @@ def _sha(value):
 
 def validate_request(request):
     """Validate explicit host input without resolving unknown observed values."""
-    _fields(request, REQUEST_FIELDS, {'usage', 'usage_reference'})
+    _fields(request, REQUEST_FIELDS, {'usage', 'usage_reference', 'owned_commands'})
+    if 'owned_commands' in request:
+        commands = request['owned_commands']
+        require(isinstance(commands, list) and len(commands) <= 256, 'Invalid owned commands')
+        refs = set()
+        for command in commands:
+            _fields(command, {'ref', 'state', 'evidence_sha256'})
+            _text(command['ref'], 256)
+            _sha(command['evidence_sha256'])
+            require(command['ref'] not in refs and command['state'] in {'completed', 'failed', 'cancelled'},
+                    'Wait for every owned command and retain one terminal observation per command')
+            refs.add(command['ref'])
     require(type(request['schema_version']) is int and request['schema_version'] == 1
             and request['kind'] == 'agent_execution_request', 'Unsupported execution observation version')
     for name in ('task_id', 'run_id'):
@@ -148,7 +159,9 @@ def _context(receipt, packet, request):
     data = _json(text.split(TASK_MARKER, 1)[1])
     _fields(data, {'task_id', 'role', 'bindings', 'mode', 'brief', 'evidence', 'file_coverage'},
             {'requested_role', 'specialist_profile', 'delta', 'migration_intents', 'design_evidence', 'naming_contract', 'assignment',
-             'modeling_standards', 'domain_classification'})
+             'modeling_standards', 'domain_classification', 'report_owned_commands'})
+    if 'report_owned_commands' in data:
+        require(data['report_owned_commands'] is True, 'Invalid specialist command reporting requirement')
     require(all(data[key] == receipt[key] for key in ('task_id', 'role', 'bindings', 'mode', 'file_coverage')),
             'Context packet identity or bindings differ')
     if 'assignment' in data or 'assignment_sha256' in receipt:
@@ -171,6 +184,7 @@ def _context(receipt, packet, request):
     require(type(data['mode']) is str and data['mode'] in {'initial', 'delta'}
             and type(data['brief']) is dict and type(data['evidence']) is list,
             'Malformed specialist packet metadata')
+    return data
 
 
 def record_execution(packet_dir, request):
@@ -186,7 +200,9 @@ def record_execution(packet_dir, request):
     require(packet_sha == normalized['packet_sha256'] and receipt_sha == normalized['source_context_receipt_sha256'],
             'Execution request contains stale context pins')
     context_receipt = _json(source_receipt)
-    _context(context_receipt, packet, normalized)
+    data = _context(context_receipt, packet, normalized)
+    if data.get('report_owned_commands'):
+        require('owned_commands' in normalized, 'Report the complete owned command inventory for this specialist packet')
     require(_read(packet_path, MAX_PACKET_BYTES) == packet
             and _read(receipt_path, MAX_CONTEXT_RECEIPT_BYTES) == source_receipt,
             'Context evidence changed during recording')
@@ -195,6 +211,7 @@ def record_execution(packet_dir, request):
             'request_sha256': hash_json(request), 'packet_bytes': len(packet),
             'packet_sha256': packet_sha, 'source_context_receipt_sha256': receipt_sha,
             'context_bindings': copy.deepcopy(context_receipt['bindings']),
+            **({'owned_commands': normalized['owned_commands']} if 'owned_commands' in normalized else {}),
             'usage': normalized['usage'], 'usage_reference': normalized['usage_reference'],
             'observed_model_status': 'unknown' if normalized['observed_model'] is None else 'host_reported',
             'observed_effort_status': 'unknown' if normalized['observed_effort'] is None else 'host_reported',

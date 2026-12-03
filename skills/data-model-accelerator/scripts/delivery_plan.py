@@ -15,6 +15,8 @@ def binding(state):
         from migration_context import task_contracts, contract_bindings
         selected = [journey['active_domain_id']] if journey.get('active_domain_id') else None
         intent = {'migration_intents': contract_bindings(task_contracts(state, selected))}
+    if 'modeling_scope' in state['answers']:
+        intent['modeling_scope'] = state['answers']['modeling_scope']
     return hash_json({**intent, 'selection': {k: state['answers'].get(k) for k in
         ('deliverables', 'framework', 'warehouse', 'semantic_target', 'migration_scope')},
         'active_domain_id': journey.get('active_domain_id'),
@@ -40,7 +42,7 @@ def record_plan(state, request):
             stages.text(row.get('request_reference'))
         rows[row['stage']] = copy.deepcopy(row)
     require(required <= set(rows), 'Delivery plan must account for every requested stage: ' + ', '.join(sorted(required - set(rows))))
-    if rows.get('semantic', {}).get('status') == 'planned':
+    if rows.get('semantic', {}).get('status') == 'planned' and not state.get('readiness',{}).get('omni_design_destination'):
         require(rows.get('implementation', {}).get('status') == 'planned',
                 'Omni/semantic authoring requires a planned warehouse implementation or verified reuse-binding stage')
     from domain_workflow import ledger, scope

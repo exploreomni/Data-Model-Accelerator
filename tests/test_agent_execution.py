@@ -35,6 +35,7 @@ class AgentExecutionTests(unittest.TestCase):
                 'sha256': self.sha((self.source/'orders.sql').read_bytes()), 'classification': classification,
                 'purpose': 'Source expression', 'ranges': [[1, 1]]}],
             'policy': policy, 'classification': classification}
+        self.context_request = context_request
         agent_context.build_packet(self.source, context_request, self.packet)
         self.request = {'schema_version': 1, 'kind': 'agent_execution_request', 'task_id': 'orders-implementation',
             'run_id': 'run-1', 'packet_sha256': self.sha((self.packet/'TASK.md').read_bytes()),
@@ -53,6 +54,33 @@ class AgentExecutionTests(unittest.TestCase):
         path = self.packet/'CONTEXT_RECEIPT.json'; document = json.loads(path.read_text())
         change(document); path.write_text(json.dumps(document))
         if repin: self.request['source_context_receipt_sha256'] = self.sha(path.read_bytes())
+
+    def test_terminal_ownership_observation(self):
+        command = {'ref':'query-7', 'state':'running', 'evidence_sha256':'a'*64}
+        with self.assertRaisesRegex(ValueError,'Wait for every owned command'):
+            execution.record_execution(self.packet, {**self.request, 'owned_commands':[command]})
+        command['state']='failed'
+        result=execution.record_execution(self.packet, {**self.request, 'owned_commands':[command]})
+        self.assertEqual(result['owned_commands'],[command])
+        self.assertFalse(result['execution_verified'])
+
+    def test_new_source_specialist_must_supply_inventory_even_when_no_commands_started(self):
+        from specialist_profiles import load_profile
+        profile = load_profile('looker')
+        self.context_request.update(role='source_specialist', source_type='looker')
+        self.context_request['bindings']['specialist_profile'] = profile['sha256']
+        self.packet = self.root/'source-review'
+        agent_context.build_packet(self.source,self.context_request,self.packet)
+        self.request.update(packet_sha256=self.sha((self.packet/'TASK.md').read_bytes()),
+                            source_context_receipt_sha256=self.sha((self.packet/'CONTEXT_RECEIPT.json').read_bytes()))
+        dispatch = {'task_id': self.request['task_id'], 'packet_sha256': self.request['packet_sha256']}
+        parsed = execution._context(json.loads((self.packet/'CONTEXT_RECEIPT.json').read_bytes()),
+                                    (self.packet/'TASK.md').read_bytes(), dispatch)
+        self.assertTrue(parsed['report_owned_commands'])
+        with self.assertRaisesRegex(ValueError,'complete owned command inventory'):
+            self.record()
+        self.request['owned_commands'] = []
+        self.assertEqual(self.record()['owned_commands'],[])
 
     def test_real_packet_pins_exact_bytes_and_never_infers_observed_model(self):
         before = {path.name: path.read_bytes() for path in self.packet.iterdir()}

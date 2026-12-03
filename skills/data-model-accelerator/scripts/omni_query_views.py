@@ -51,7 +51,7 @@ def analyze_query_views(files,context,topic=None,*,_suggestion_topics=None):
         result['candidate_sha256']=canonical_hash(files);result['context_sha256']=canonical_hash(context)
         _need(type(context) is dict and context.get('warehouse') in DIALECTS and
               type(context.get('bindings')) is dict and type(context.get('inherited_views')) is dict,'query.context')
-        _need(set(context)-CONTEXT_KEYS=={'schema_version','kind','warehouse','environment','catalogue_sha256','bindings',
+        _need(set(context)-CONTEXT_KEYS-{'looker_migration'}=={'schema_version','kind','warehouse','environment','catalogue_sha256','bindings',
                              'inherited_views','default_catalog','user_attributes','access_grants'} and
               type(context['schema_version']) is int and context['schema_version']==1 and context['kind']=='omni_model_context'
               and _sha(context['catalogue_sha256']) and type(context['environment']) is str,'query.context')

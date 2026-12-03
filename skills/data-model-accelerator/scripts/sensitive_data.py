@@ -871,6 +871,11 @@ def scan_bytes(data, filename):
 def scan_file(path):
     """Bounded regular-file read; no symlinks, no output containing the path."""
     path = Path(path).absolute()
+    if os.name == 'nt':
+        if __name__ == '__main__':
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import workflow_files
+        return scan_bytes(workflow_files.windows.read_path(path, MAX_BYTES), path.name)
     if path.resolve() != path:
         raise ValueError('Scanner input must be a canonical regular file')
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
