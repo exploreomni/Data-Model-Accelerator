@@ -1,4 +1,4 @@
-"""Private local NTFS operations for the native-Windows preview (standard library only).
+"""Private local NTFS operations for Windows 11 x64 (standard library only).
 
 Each existing component is opened relative to a held directory handle, without
 following reparse points. The sharing modes pin directories against renames
@@ -128,7 +128,7 @@ def _api():
 @lru_cache(maxsize=1)
 def _supported_host():
     if sys.version_info < (3, 9):
-        raise ValueError('python_3_9_or_later_required_for_windows_preview')
+        raise ValueError('python_3_9_or_later_required_for_windows')
     api = _api()
     version = sys.getwindowsversion()
     process, native = U16(), U16()
@@ -323,7 +323,7 @@ def pinned_directory(path, *, private_root=False):
 
 def check_workspace(parent):
     with pinned_directory(parent):
-        return {'filesystem': 'NTFS', 'scope': 'fixed_local_drive', 'status': 'preview'}
+        return {'filesystem': 'NTFS', 'scope': 'fixed_local_drive', 'status': 'supported'}
 
 
 def check_private_project(root):

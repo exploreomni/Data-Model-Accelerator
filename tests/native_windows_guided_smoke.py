@@ -15,7 +15,7 @@ class NativeWindowsGuidedSmoke(unittest.TestCase):
     def test_private_run_recovery_and_writer_contention(self):
         with tempfile.TemporaryDirectory() as temp:
             workspace = Path(temp)
-            self.assertEqual(workflow_files.workspace_check(workspace)['platform']['status'], 'preview')
+            self.assertEqual(workflow_files.workspace_check(workspace)['platform']['status'], 'supported')
             source, run = workspace / 'source', workspace / 'run'
             source.mkdir()
             (source / 'fact.sql').write_bytes(b'select 1\r\n')

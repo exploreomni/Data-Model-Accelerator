@@ -32,7 +32,7 @@ def workspace_check(workspace, run=None):
         platform = windows.check_workspace(workspace)
         if run is not None:
             windows.check_private_project(run)
-        local = 'windows_preview'
+        local = 'windows_supported'
     else:
         if not workspace.is_dir() or (run is not None and not Path(run).is_dir()):
             raise ValueError('Select existing local workspace and engagement directories.')
@@ -41,7 +41,7 @@ def workspace_check(workspace, run=None):
     operations = {key: local for key in ('guided_start', 'source_readiness', 'evidence_intake',
                                          'status_and_resume', 'frontend_continuation')}
     if windows is not None:
-        operations['omni_development_model_change'] = 'windows_preview_requires_approved_runner'
+        operations['omni_development_model_change'] = 'windows_supported_requires_approved_runner'
     return {'kind': 'dma_workspace_check', 'schema_version': 1, 'platform': platform,
             'existing_run_checked': run is not None,
             'operations': operations,

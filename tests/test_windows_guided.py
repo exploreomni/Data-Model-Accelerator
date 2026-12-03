@@ -34,7 +34,7 @@ class WindowsRoutingDouble:
     def check_workspace(self, path):
         if not self.no_links(path).is_dir():
             raise ValueError('workspace')
-        return {'status': 'preview'}
+        return {'status': 'supported'}
 
     def mkdir_private(self, path):
         self.no_links(path).mkdir()
@@ -105,7 +105,11 @@ class WindowsGuidedTests(unittest.TestCase):
 
     def test_existing_answers_status_resume_design_and_frontend_selection(self):
         before = set(self.root.iterdir())
-        self.assertEqual(workflow_files.workspace_check(self.root)['operations']['guided_start'], 'windows_preview')
+        result = workflow_files.workspace_check(self.root)
+        self.assertEqual(result['platform']['status'], 'supported')
+        self.assertEqual(result['operations']['guided_start'], 'windows_supported')
+        self.assertEqual(result['operations']['omni_development_model_change'],
+                         'windows_supported_requires_approved_runner')
         self.assertEqual(set(self.root.iterdir()), before)
         model = candidate()
         for row in model['entities']:

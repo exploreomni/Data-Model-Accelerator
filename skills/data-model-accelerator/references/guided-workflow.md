@@ -2,7 +2,7 @@
 
 Use [`guided_workflow.py`](../scripts/guided_workflow.py) to start once, answer a short round of questions, and resume later with the same discovery record. It inventories the supplied repository without importing, running, or modifying its code. The repository may describe a different platform from the requested target. A dbt source does not select dbt as the target, and GCP does not select BigQuery.
 
-This helper supports the maintained POSIX workflow and a [native Windows preview for local intake, review and handoff](local-setup.md). It uses the standard library and the sibling [platform readiness collector](platform-adapters.md). It works locally without warehouse access or credentials. A reviewed Omni candidate can continue to an [authorized development-branch change](omni-native-validation.md#windows-development-branch-preview) through the separate native model helper.
+This helper supports the POSIX workflow and [native Windows intake, review and handoff](local-setup.md). It uses the standard library and the sibling [platform readiness collector](platform-adapters.md). It works locally without warehouse access or credentials. A reviewed Omni candidate can continue to an [authorized development-branch change](omni-native-validation.md#windows-development-branch-workflow) through the separate native model helper.
 
 ## One local start path
 

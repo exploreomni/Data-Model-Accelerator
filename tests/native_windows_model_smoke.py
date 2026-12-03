@@ -56,7 +56,7 @@ def qualify(workspace):
     check = unittest.TestCase()
     windows = workflow_files.windows
     capabilities = workflow_files.workspace_check(workspace)
-    check.assertEqual(capabilities['platform']['status'], 'preview')
+    check.assertEqual(capabilities['platform']['status'], 'supported')
     engagement, state = start_design(workspace)
     check.assertTrue(state['readiness']['generation_ready'], state['readiness'])
     key = fixture.Ed25519PrivateKey.generate()
