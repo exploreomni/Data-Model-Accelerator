@@ -10,6 +10,6 @@ rpds-py==2026.9.1
 typing-extensions==4.16.0
 # Shared development environment includes dbt-common, which requires python-dateutil<3.0.
 python-dateutil==2.9.0.post0
-pytz==2026.3.post1
+pytz==2026.6
 tzdata==2026.3
 six==1.17.0
