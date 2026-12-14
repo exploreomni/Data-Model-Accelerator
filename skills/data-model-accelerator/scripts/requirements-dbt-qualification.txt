@@ -2,6 +2,6 @@
 dbt-core==1.12.7
 # dbt-core's OpenTelemetry dependency needs the fix for GHSA-mf5v-w3w3-f6cg.
 opentelemetry-api>=1.45.2
-dbt-duckdb==1.11.0
+dbt-duckdb==1.11.1
 duckdb==1.5.5
 PyYAML==6.0.3
