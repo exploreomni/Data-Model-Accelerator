@@ -29,7 +29,7 @@ git clone https://github.com/exploreomni/Data-Model-Accelerator.git
 cd Data-Model-Accelerator
 ```
 
-Ask your coding agent to read [`skills/data-model-accelerator/SKILL.md`](skills/data-model-accelerator/SKILL.md). Keep the complete skill folder together; [host setup](skills/data-model-accelerator/references/targets-and-hosts.md) distinguishes installation guidance from tested compatibility.
+Ask your coding agent to read [`skills/data-model-accelerator/SKILL.md`](skills/data-model-accelerator/SKILL.md). When installing or sharing skills separately, keep the complete main skill folder, including its [licenses and notices](skills/data-model-accelerator/NOTICE.md), with any optional stage skills. See [host setup](skills/data-model-accelerator/references/targets-and-hosts.md) for installation guidance and tested compatibility.
 
 Copy this prompt and replace the paths:
 
@@ -157,4 +157,10 @@ Generated reports, run logs, delivery ZIPs and internal planning notes stay out 
 
 [Architecture](docs/architecture.md) · [Engineer/analyst coordination](docs/analytics-engineering-workflow.md) · [Guided CLI](docs/guided-start.md) · [Raw catalogue](skills/data-model-accelerator/references/raw-catalogue.md) · [Metadata delivery](skills/data-model-accelerator/references/warehouse-metadata.md) · [Sensitive-data handling](skills/data-model-accelerator/references/sensitive-data.md)
 
-Project-authored material uses the [MIT license](LICENSE). Vendor schemas retain their own terms; see [NOTICE](NOTICE.md). The optional Hex schema is acquired explicitly from its publisher with checksum verification. Review the [security policy](SECURITY.md) before using customer inputs.
+The optional Hex schema is acquired explicitly from its publisher with checksum verification. Review the [security policy](SECURITY.md) before using customer inputs.
+
+## Licensing
+
+For new project material released under the source-available license, customers can run and modify the accelerator internally, and partners can charge for migration work and deliver the resulting models. Free forks are permitted with attribution and a description of changes. Selling the covered accelerator or a rebranded fork, commercially sublicensing it, or charging for hosted access requires a separate written agreement. Contact the repository maintainers for commercial licensing. [License](LICENSE)
+
+**Previously released MIT material stays MIT**, including portions carried forward in a later file. You can still fork and sell the MIT version under its original terms. Vendored schemas and fonts retain their own licenses. [MIT snapshot](https://github.com/exploreomni/Data-Model-Accelerator/tree/0337106d99d558e5907dd868cfe71babf56f3f7a) · [Original MIT grant](LICENSE-MIT) · [Third-party notices](NOTICE.md)

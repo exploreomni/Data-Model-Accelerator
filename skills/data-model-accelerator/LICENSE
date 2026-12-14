@@ -1,0 +1,81 @@
+Accelerator Source-Available License, version 1.0
+
+Scope and grant
+
+The Accelerator is the original software, agent skills, prompts,
+documentation, templates and examples identified in the scope below. Each
+copyright holder grants you a worldwide, royalty-free, nonexclusive license
+to use, copy and modify its covered material, and to distribute it free of
+charge, including in a modified form, subject to these terms. Each recipient
+receives these permissions directly from the applicable copyright holders.
+
+Permitted uses
+
+You may use the Accelerator inside your organization, including for commercial
+work. You may make and share free forks. You may charge clients for services
+such as installation, customization, migration, training, support and operation
+of a client's own installation. You may charge for and deliver resulting work
+such as dashboards, models, applications and reports. Your clients may use,
+modify and distribute those deliverables.
+
+You and your clients retain whatever rights you have in your inputs and
+outputs. Ordinary generated project files, including templates and snippets
+incorporated into a deliverable in normal use, may be used and distributed as
+part of that deliverable on terms you choose. A copy of the reusable
+Accelerator, or a substantial portion of it packaged for reuse, remains
+subject to this license even if supplied alongside a deliverable.
+
+Separate commercial permission
+
+You must obtain a separate written agreement from the applicable rights holder
+or its authorized representative before you or anyone acting on your behalf:
+
+- Sell, rent, commercially sublicense or otherwise provide a copy of all or a
+  substantial portion of the Accelerator, including a modified or rebranded
+  fork, in exchange for payment or other consideration.
+- Charge third parties for access to the Accelerator's functionality as a
+  hosted service, API, agent or plugin, including through a paid bundle or
+  subscription. This includes offering that access under another brand.
+
+These conditions apply even when the charge for the software or access is
+bundled into another fee. A client may obtain its own free copy and pay a
+partner to run it, make client-specific modifications or build deliverables
+on the client's behalf. The partner may charge for that work.
+
+Redistribution and attribution
+
+Redistribute covered material under these terms. With each copy of the
+Accelerator or a substantial portion of it, include this license and retain
+the original source identification, copyright notices and applicable
+third-party notices. Mark modified versions and describe the changes.
+You must not claim authorship of the original work or present a fork as an
+official release. You may accurately identify the source. This license grants
+no right to use a name, trademark or logo to imply endorsement or affiliation.
+
+Other rights and warranty
+
+Material offered under a separate license remains available under its own
+terms. This license does not withdraw permissions already granted under
+another license or limit rights you have independently of this grant.
+
+To the extent permitted by applicable law, the Accelerator is provided
+"as is", without any express or implied warranty, including warranties of
+merchantability, fitness for a particular purpose and noninfringement. To the
+extent permitted by applicable law, the copyright holders and contributors
+are not liable for damages arising from use or distribution of the Accelerator.
+
+Repository scope and earlier MIT material
+
+Data Model Accelerator
+Original source: https://github.com/exploreomni/Data-Model-Accelerator
+
+These terms apply only to newly authored project material first distributed
+under this license, including new portions of modified files. Material
+previously released under MIT remains available under MIT, including where
+that material is carried forward in this repository. Anyone may continue to
+use, modify, distribute or sell that earlier material on its MIT terms.
+
+The MIT snapshot at revision 0337106d99d558e5907dd868cfe71babf56f3f7a is a
+reference for identifying earlier material. The same treatment applies to any
+other material released under MIT. The original MIT text and attribution
+are reproduced in LICENSE-MIT. See NOTICE.md for separately licensed material.
