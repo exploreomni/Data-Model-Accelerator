@@ -1,6 +1,6 @@
 # Third-party notices and example provenance
 
-The root MIT license covers original Data Model Accelerator material. It does not replace third-party licenses, grant rights to external datasets, or imply vendor endorsement.
+The [root license](LICENSE) applies to newly authored material first distributed under its terms. Material previously released under MIT, including the [reference snapshot](https://github.com/exploreomni/Data-Model-Accelerator/tree/0337106d99d558e5907dd868cfe71babf56f3f7a) and portions carried forward from it, retains its [original MIT grant and attribution](LICENSE-MIT). Keep that notice with copies or substantial portions of MIT material. External datasets, vendor assets and dependencies retain their own terms.
 
 ## Redistributed schema files
 
@@ -18,4 +18,4 @@ Historical release packages, external dataset provenance and their accompanying 
 
 ## Training artwork and typography
 
-The training guide includes Cal Sans and IBM Plex fonts under the SIL Open Font License 1.1. Retain the [font licenses and provenance](docs/training/assets/fonts/PROVENANCE.md). The supplied Omni wordmark remains subject to its owner's trademark and artwork rights; the project MIT license does not relicense that mark or imply endorsement. Original teaching illustrations and the unchanged synthetic ERD have [documented provenance](docs/training/MAINTAINING.md#assets-and-provenance).
+The training guide includes Cal Sans and IBM Plex fonts under the SIL Open Font License 1.1. Retain the [font licenses and provenance](docs/training/assets/fonts/PROVENANCE.md). The supplied Omni wordmark remains subject to its owner's trademark and artwork rights. Original teaching illustrations and the unchanged synthetic ERD have [documented provenance](docs/training/MAINTAINING.md#assets-and-provenance).

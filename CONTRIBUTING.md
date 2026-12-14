@@ -2,6 +2,8 @@
 
 Use a focused branch and pull request. Keep user-facing behavior, security boundaries, independent expectations and documentation consistent. Public CI uses synthetic inputs and no customer credentials.
 
+Submit original contributions you are authorized to license under the [project terms](LICENSE). When reusing code or documentation, identify its source and retain the applicable license, including the [historical MIT notice](LICENSE-MIT) for earlier DMA material. A separate commercial agreement can cover only the rights its signers control. [Notices](NOTICE.md)
+
 ## Run checks
 
 Use isolated Python 3.12 for the complete dependency set:
