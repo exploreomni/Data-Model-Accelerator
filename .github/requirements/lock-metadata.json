@@ -7,7 +7,7 @@
     ".github/requirements/bootstrap.in": "0b897bd2e718a14e8883d8c162f3f2d97b62dba92d5dbd99d6f71abaa6c7901a",
     ".github/requirements/browser.in": "feeaf410adc726411f56a85c7883b6fdd45e966e9cba68b9180b403dc2a65b05",
     ".github/requirements/native-wheels.json": "ba85395029d58447d062445f0c0ae2eaf82c8b22f671bb458c08594f6b7ccc1b",
-    ".github/requirements/security.in": "7b4acc391ab477d5fedd5d34f8d7c4da0afdae1a6c0643aa0f877220386c75ba",
+    ".github/requirements/security.in": "290f1f3e8f7cd07a09e82bd85a5887d7bae021b81d46619e5b9c37f533f60f07",
     ".github/scripts/update_locks.py": "b68563f14bb53834ef9b5f474a3273f9ba6313baed09dc48d6f68ea766740cb5",
     "docs/training/requirements-build.txt": "c39d336a64523434243f925a0bc916f56d74121547e6608d9c79b8432c9e8205",
     "requirements-dev.txt": "4234245c6b6930cdef03c2d06792ab94e65f7ba36bc8fe4887a0e2f9a7ad6fee",
@@ -36,7 +36,7 @@
     "hex.txt": "ec2b795f76282e34d212453b4d8c0c316ce91612f06fdb18db55601aff691185",
     "lint.txt": "665c011352eaada372eefbe3ca8b82fe53e689ad2c68548c73554d5da6e0bd6e",
     "powerbi.txt": "a697f15bf8b783085636d5e8cc1e4a92360ed6ec1c1e7a6a566bb425903ae365",
-    "security.txt": "355f0f89c798b341027fbf8536fc24a3b9fec712c7ac2754d46fd8dc9f205efa",
+    "security.txt": "1d135f0c193786749ffb355333f2cccba62ec2c13251dd271efdd4f180466cb0",
     "source-adapters.txt": "69cdc204754901e2f3d85d75f73e0eb63e703e5441a653891387746ac1215768",
     "tableau.txt": "a697f15bf8b783085636d5e8cc1e4a92360ed6ec1c1e7a6a566bb425903ae365",
     "training.txt": "b33f5fccbf51245fdc4221999a181f7d35de8251bb0ab2ac4479320a75103c33"
