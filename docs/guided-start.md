@@ -45,6 +45,28 @@ python3 skills/data-model-accelerator/scripts/guided_workflow.py assess \
 
 The browser is an offline review surface. Saving answers downloads a request; the agent applies it and refreshes the page. It does not secretly persist approvals, call an API, or execute SQL. Keep credentials out of interview answers and exports.
 
+## Prioritize a migration with a workbook
+
+After the agent records migration intent and observes a successful read-only asset listing in the previous BI tool, it can offer a workbook. An approved source export also works. The agent retains the source platform, instance, visible scope, capture time, coverage and typed asset IDs. An Omni destination connection alone does not establish source visibility. New-model and refactor engagements use their usual interview.
+
+For the commands below, `RUN` is the private engagement directory and `INVENTORY.json` is the normalized source capture. The [workbook guide](../skills/data-model-accelerator/references/migration-workbook.md) describes inventory and tracker formats. Run the installed `skills/data-model-accelerator/scripts/guided_workflow.py` with the local interpreter and `-I -S -B`. The agent can supply the inventory options directly on `start`, `answer` or `assess` when it already has the capture.
+
+| User or source event | Guided command arguments |
+| --- | --- |
+| The agent obtains a source listing | `migration-workbook --run RUN --action observe --inventory INVENTORY.json --source-evidence read_only_listing --source-ref READ-RECEIPT` |
+| The user approves a retained source export | Use the same command with `--source-evidence approved_retained_inventory --source-ref USER-RESPONSE`. |
+| Create a new workbook | `migration-workbook --run RUN --action create`. Give the user the resulting private workbook path. |
+| Use an existing tracker | `migration-workbook --run RUN --action use_existing --tracker TRACKER.xlsx --config MAPPING.json`. The agent supplies header, sheet and source-instance mappings when needed. A generated workbook with standard headers carries its own mapping. Imports are read-only. |
+| Proceed without a workbook | `migration-workbook --run RUN --action continue`. The saved choice suppresses the offer on resume. |
+| The user has filled in priorities | `migration-workbook --run RUN --action preview`. Read the returned private preview file and show the first eligible tier, its asset types and IDs, and the reasons other rows were held. |
+| The user confirms that exact batch | `migration-workbook --run RUN --action confirm --digest PREVIEW_SHA256 --confirmation-ref USER-RESPONSE`. Use the returned confirmation file as the planning input. |
+| The Artifact Accelerator already holds the user's decision | Observe the same source capture and select the same tracker and mapping. Run `migration-workbook --run RUN --action adopt --receipt CONFIRMED-WAVE.json`. DMA recomputes the complete receipt, including the source scope, tracker, configuration, original decision reference and asset list. An exact match carries that decision into DMA's selected modeling scope without a second interview. If the inputs differ, show a fresh preview for confirmation. |
+| Return to the engagement | `resume --run RUN` shows the saved choice and any next action. Tracker edits invalidate the prior preview and confirmation. A fresh source observation can refresh the generated workbook into a separate file. |
+
+For a confirmed wave, the migration planning coordinator receives the confirmed receipt. To delegate a slice through normal `claim-work`, add `migration_assets` to the claim document with the exact `asset_type` and `asset_id` for each source asset. The worker receives that slice, the receipt hash and instructions to return structured issues, notes and mappings through `scripts/migration_work_log.py`. A row held in preview cannot be claimed for workbook-scoped work.
+
+In model-only and semantic migrations the priority order determines which source dependencies to address first. Asset rows do not add dashboard work. For a full dashboard migration, pass only the relevant confirmed IDs to the existing artifact handoff. Continue to use the existing design, access and delivery approvals.
+
 ## Review the design before generating code
 
 The agent creates the design contract and imports it into the saved engagement:
