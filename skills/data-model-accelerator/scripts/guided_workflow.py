@@ -664,6 +664,9 @@ def _refresh(state, *, catalogue=UNSET, readiness_options=None, stage_progress=T
     _delivery_progress(state)
     if stage_progress:
         _stage_progress(state)
+    if 'migration_workbook' in state:
+        from guided_migration_workbook import sync
+        sync(state)
     bindings = _bindings(state)
     assessment_dependencies = ('source', 'target', 'runtime') if 'dbt_runtime' in a else ('source', 'target')
     state['evidence'].append({'id': 'assessment-' + uuid.uuid4().hex, 'kind': 'static_readiness',
@@ -724,7 +727,7 @@ def load_engagement(run_dir):
     return _validate_state(run_dir, _json(run_dir / 'state.json'))
 
 
-def start_engagement(repo, run_dir, answers=None, catalogue=None, engagement_id=None, readiness_options=None):
+def start_engagement(repo, run_dir, answers=None, catalogue=None, engagement_id=None, readiness_options=None, *, workbook_source=None):
     repo, run_dir = _path(repo), _path(run_dir)
     _require(repo.is_dir(), 'Input repository must be an existing directory.')
     _outside(run_dir, repo)
@@ -744,10 +747,18 @@ def start_engagement(repo, run_dir, answers=None, catalogue=None, engagement_id=
         from engagement_stages import empty_workflow
         state['workflow'] = empty_workflow()
         invalidated = _refresh(state, catalogue=catalogue, readiness_options=readiness_options)
+        _observe_workbook_source(state, run_dir, workbook_source)
         return _save(run_dir, state, 'started', changed_answers=supplied, invalidated=invalidated)
 
 
-def update_answers(run_dir, answers, *, catalogue=UNSET, readiness_options=None):
+def _observe_workbook_source(state, run_dir, source):
+    if source is not None:
+        from guided_migration_workbook import observe, sync
+        observe(state, run_dir, **source)
+        sync(state)
+
+
+def update_answers(run_dir, answers, *, catalogue=UNSET, readiness_options=None, workbook_source=None):
     updates = _answers(answers)
     run_dir = _path(run_dir)
     with _lock(run_dir):
@@ -755,19 +766,27 @@ def update_answers(run_dir, answers, *, catalogue=UNSET, readiness_options=None)
         changed = [key for key, value in updates.items() if key not in state['answers'] or state['answers'][key] != value]
         state['answers'].update(updates)
         invalidated = _refresh(state, catalogue=catalogue, readiness_options=readiness_options)
+        _observe_workbook_source(state, run_dir, workbook_source)
         return _save(run_dir, state, 'answers_updated', changed_answers=changed, invalidated=invalidated)
 
 
-def assess_engagement(run_dir, *, catalogue=UNSET, readiness_options=None, _action='assessed'):
+def assess_engagement(run_dir, *, catalogue=UNSET, readiness_options=None, _action='assessed', workbook_source=None):
     run_dir = _path(run_dir)
     with _lock(run_dir):
         state = load_engagement(run_dir)
         invalidated = _refresh(state, catalogue=catalogue, readiness_options=readiness_options)
+        _observe_workbook_source(state, run_dir, workbook_source)
         return _save(run_dir, state, _action, invalidated=invalidated)
 
 
 def status_engagement(run_dir, refresh=False):
-    return assess_engagement(run_dir) if refresh else load_engagement(run_dir)
+    if refresh:
+        return assess_engagement(run_dir)
+    state = load_engagement(run_dir)
+    if 'migration_workbook' in state:
+        from guided_migration_workbook import apply
+        return apply(run_dir, 'status')
+    return state
 
 
 def resume_engagement(run_dir):
@@ -1199,7 +1218,7 @@ def main(argv=None):
                       'record-legacy-alignment', 'review-legacy-alignment',
                       'configure-migration-planning', 'record-migration-plan', 'edit-migration-items',
                       'register-source-roots', 'register-domains', 'select-domain', 'pause-domain', 'complete-domain', 'select-batch', 'pause-batch', 'complete-batch')
-    for command in ('init', 'start', 'answer', 'assess', 'status', 'resume', 'record-handoff', 'record-evidence') + stage_commands:
+    for command in ('init', 'start', 'answer', 'assess', 'status', 'resume', 'migration-workbook', 'record-handoff', 'record-evidence') + stage_commands:
         p = sub.add_parser(command)
         p.add_argument('--run', type=Path, required=True, help='Local engagement folder outside the input repository.')
         p.add_argument('--no-render', action='store_true', help='Skip the offline START_HERE.html refresh.')
@@ -1212,6 +1231,18 @@ def main(argv=None):
         if command in ('init', 'start', 'answer', 'assess'):
             p.add_argument('--catalogue', type=Path)
             p.add_argument('--readiness-options', type=Path, help='Nonsecret JSON scan limits, include_paths, or a Coalesce contract; saved for resume.')
+        if command in ('init', 'start', 'answer', 'assess', 'migration-workbook'):
+            from guided_migration_workbook import ACTIONS, BASES
+            p.add_argument('--inventory', type=Path, help='Normalized source asset inventory for an optional migration workbook.')
+            p.add_argument('--source-evidence', choices=BASES)
+            p.add_argument('--source-ref', help='Nonsecret reference to the successful source listing or approval to use retained inventory.')
+        if command == 'migration-workbook':
+            p.add_argument('--action', choices=ACTIONS, required=True)
+            p.add_argument('--tracker', type=Path)
+            p.add_argument('--config', type=Path)
+            p.add_argument('--digest')
+            p.add_argument('--confirmation-ref')
+            p.add_argument('--receipt', type=Path, help='Previously confirmed migration wave transferred with its original inputs.')
         if command == 'status':
             p.add_argument('--refresh', action='store_true')
         if command == 'record-handoff':
@@ -1252,14 +1283,22 @@ def main(argv=None):
         if args.command == 'workspace-check':
             print(json.dumps(workflow_files.workspace_check(args.workspace, args.run), indent=2))
             return 0
+        workbook_source = None
+        if args.command in ('init', 'start', 'answer', 'assess') and any((args.inventory, args.source_evidence, args.source_ref)):
+            workbook_source = dict(inventory=args.inventory, source_evidence=args.source_evidence, source_ref=args.source_ref)
         if args.command in ('init', 'start'):
-            state = start_engagement(args.repo, args.run, _cli_answers(args), catalogue=args.catalogue, readiness_options=_cli_options(args))
+            state = start_engagement(args.repo, args.run, _cli_answers(args), catalogue=args.catalogue, readiness_options=_cli_options(args), workbook_source=workbook_source)
         elif args.command == 'answer':
-            state = update_answers(args.run, _cli_answers(args), catalogue=args.catalogue if args.catalogue else UNSET, readiness_options=_cli_options(args))
+            state = update_answers(args.run, _cli_answers(args), catalogue=args.catalogue if args.catalogue else UNSET, readiness_options=_cli_options(args), workbook_source=workbook_source)
         elif args.command == 'assess':
-            state = assess_engagement(args.run, catalogue=args.catalogue if args.catalogue else UNSET, readiness_options=_cli_options(args))
+            state = assess_engagement(args.run, catalogue=args.catalogue if args.catalogue else UNSET, readiness_options=_cli_options(args), workbook_source=workbook_source)
         elif args.command == 'resume':
             state = resume_engagement(args.run)
+        elif args.command == 'migration-workbook':
+            from guided_migration_workbook import apply
+            state = apply(args.run, args.action, inventory=args.inventory, source_evidence=args.source_evidence,
+                          source_ref=args.source_ref, tracker=args.tracker, config=args.config, digest=args.digest,
+                          confirmation_ref=args.confirmation_ref, receipt=args.receipt)
         elif args.command == 'record-handoff':
             state = record_handoff(args.run, args.review, args.artifact_root, args.audience, args.include,
                                    checkpoint=args.checkpoint)
@@ -1311,6 +1350,17 @@ def main(argv=None):
                     print('The history contains stale Looker compiled SQL evidence. Use only current packets for design.')
             if args.command in ('claim-work', 'record-dispatch', 'checkpoint-work', 'configure-work', 'work-bindings', 'prepare-dispatch', 'review-work'):
                 print('Work action: ' + json.dumps(state['last_work_action'], sort_keys=True))
+            if args.command in ('migration-workbook', 'status', 'resume') and 'migration_workbook' in state:
+                book = state['migration_workbook']
+                print('Migration workbook: ' + book['status'])
+                if book.get('tracker'):
+                    print('Tracker: ' + book['tracker'])
+                if book.get('preview'):
+                    item = book['preview']
+                    print('First batch: {} proposed, {} held. Review {} ({}).'.format(
+                        item['proposed_count'], item['held_count'], item['path'], item['preview_sha256']))
+                if book.get('confirmation'):
+                    print('Confirmed first batch: ' + book['confirmation']['path'])
             for action in state['next_actions']:
                 print('- ' + action['action'])
             print('Assessment is read-only. No execution or business approval is implied.')

@@ -151,6 +151,16 @@ def configure(state, request):
 
 
 def _binding(state, request):
+    binding, task = _base_binding(state, request)
+    if state.get('migration_workbook') or 'migration_assets' in request:
+        from guided_migration_workbook import worker_context
+        context = worker_context(state, request)
+        if context:
+            binding = {**binding, 'migration_first_batch': context}
+    return binding, task
+
+
+def _base_binding(state, request):
     import engagement_stages as stages
     from authoring_evidence import capture
     import guided_workflow as guided
@@ -228,7 +238,7 @@ def claim_work(state, request):
     import engagement_stages as stages
     from guided_workflow import _now
     stages.fields(request, {'schema_version', 'work_id', 'attempt_id', 'role', 'scope_ids', 'source_paths'},
-                  {'task_id', 'execution_mode', 'source_type', 'assignment'})
+                  {'task_id', 'execution_mode', 'source_type', 'assignment', 'migration_assets'})
     require(type(request['schema_version']) is int and request['schema_version'] == 1, 'Unsupported work request')
     stages.identifier(request['work_id']); stages.identifier(request['attempt_id'])
     stages.ids(request['scope_ids'], nonempty=True)
@@ -286,9 +296,12 @@ def claim_work(state, request):
     require(len(ops['attempts']) < 20000, 'Work history limit reached; retain this engagement and start a linked scope')
     ops['attempts'].append(attempt)
     state['operations'] = ops
-    return {'action': 'dispatch', 'attempt_id': attempt['attempt_id'], 'fingerprint': fingerprint,
+    result = {'action': 'dispatch', 'attempt_id': attempt['attempt_id'], 'fingerprint': fingerprint,
             'resumes_attempt_id': attempt['resumes_attempt_id'],
             'qualification': 'Slot reserved only. Invoke the actual host with a bounded packet; this is not execution.'}
+    if 'migration_first_batch' in binding:
+        result['migration_first_batch'] = binding['migration_first_batch']
+    return result
 
 
 def checkpoint_work(state, request, artifact_root):
@@ -356,8 +369,11 @@ def prepare_dispatch(state, request):
         require(request.get('packet_sha256') == pin, 'Dispatch packet hash differs')
         data = _context(receipt, packet, {'task_id': assignment['task_id'], 'packet_sha256': pin})
         require(data.get('assignment') == assignment, 'Dispatch packet assignment differs from reserved work')
-    return {'attempt_id': attempt['attempt_id'], 'status': 'ready' if assignment else 'legacy_untracked',
-            'agents_dispatched': False, 'qualification': 'Preflight only; host execution and disclosure review remain separate'}
+    result = {'attempt_id': attempt['attempt_id'], 'status': 'ready' if assignment else 'legacy_untracked',
+              'agents_dispatched': False, 'qualification': 'Preflight only; host execution and disclosure review remain separate'}
+    if 'migration_first_batch' in current:
+        result['migration_first_batch'] = current['migration_first_batch']
+    return result
 
 
 def record_dispatch(state, request):

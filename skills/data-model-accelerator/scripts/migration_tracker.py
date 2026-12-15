@@ -86,6 +86,8 @@ def csv_data(raw, delimiter=','):
 
 def scope(raw, spec):
     headers, rows, encoding = csv_data(raw, spec.get('delimiter', ','))
+    if 'scope decision' in (header(h) for h in headers) or {'decision', 'scope_decision'} & spec['columns'].keys():
+        raise ValueError('priority_register_requires_confirmed_import')
     idx, roster = table(headers, rows, spec['columns'])
     P.require({'tier','priority','migrated'} <= idx.keys(), 'batch_scoping_headers_required')
     P.unique_strings(spec['tiers'], 'invalid_tier_selection')
@@ -405,7 +407,7 @@ def main():
         else:
             result=plan_after_merge(*(P.load_json(getattr(args,k)) for k in ('snapshot','request','wave','receipt','bindings')))
     except (ValueError, IndexError, KeyError, TypeError, AttributeError, OSError, csv.Error):
-        parser.exit(2,'Invalid tracker inputs. Check the selected encoding, headers, typed IDs and requested fields.\n')
+        parser.exit(2,'Invalid tracker inputs. For a scope decision column, use migration_register.py preview and confirm. Check headers, typed IDs and requested fields.\n')
     print(json.dumps(result,indent=2))
 
 
