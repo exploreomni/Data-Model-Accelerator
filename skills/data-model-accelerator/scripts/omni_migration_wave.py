@@ -17,6 +17,7 @@ import time
 from omni_wave_receipt import (
     ACTIONS, MAX_CASES, RECEIPT, VERSION, checked_portfolio, checked_target,
     digest, encoded, hashed, ident, need, verify_receipt,
+    checked_looker_scope, checked_looker_report, initial_portfolio,
 )
 
 
@@ -121,6 +122,11 @@ def prepare(plan, yaml_parser=None):
          and plan.get('kind') == 'omni_migration_wave' and plan.get('action') in ACTIONS
          and ident(plan.get('wave_id')), 'plan')
     keys = {'schema_version','kind','action','wave_id','target','baseline','changes','resolved_changes','new_files','portfolio'}
+    scoped = 'looker_regression' in plan
+    if scoped:
+        need(plan['action'] in ('build', 'merge', 'regress'), 'looker_regression_action')
+        checked_looker_scope(plan['looker_regression'], plan['portfolio'])
+        keys.add('looker_regression')
     if plan['action'] == 'maintenance':
         keys.update(('removals','use_before_definition'))
     need(set(plan) == keys and len(encoded(plan)) <= 32 * 1024 * 1024, 'plan_shape')
@@ -147,10 +153,16 @@ def prepare(plan, yaml_parser=None):
             candidate = parse_document(raw, yaml_parser)
             effective = parse_document(resolved[path], yaml_parser)
             for layer, proposed in (('authored',candidate), ('resolved',effective)):
-                if path in base[layer]:
+                # A read-only comparison may inspect an existing edit. It can never
+                # grant permission to build, merge or replace that definition.
+                if path in base[layer] and not (scoped and plan['action'] == 'regress'):
                     need(additions(parse_document(base[layer][path], yaml_parser), proposed, path),
                          'existing_content_removed_or_changed')
-    return {'kind':'omni_migration_wave_plan','schema_version':VERSION,'action':plan['action'],
+    preview = {}
+    if scoped:
+        from looker_regression import selection
+        preview['looker_selection'] = selection(plan, {**base['resolved'], **resolved}, yaml_parser)
+    return {**preview, 'kind':'omni_migration_wave_plan','schema_version':VERSION,'action':plan['action'],
             'wave_id':plan['wave_id'],'target':target.copy(),'request_sha256':digest(plan),
             'baseline_sha256':digest(base),'ordered_files':order,'portfolio_sha256':digest(plan['portfolio']),
             'authorization_granted':False}
@@ -349,6 +361,17 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
              and actual.get('complete') is True and hashed(actual.get('evidence_sha256'))
              and digest(checked_portfolio(actual['portfolio'])) == prepared['portfolio_sha256'], 'portfolio_inventory_drift')
         step('portfolio_bound',evidence_sha256=actual['evidence_sha256'])
+    scoped = 'looker_regression' in plan
+    def inspect_branch(branch):
+        from looker_regression import assess
+        report = assess(plan, branch, host, yaml_parser, sleep)
+        receipt['regression'] = report
+        checked_looker_report(report, plan)
+        need(report['status'] == 'matched', 'looker_regression_pending')
+        need(digest(read(target['branch_id'])) == digest(branch), 'branch_changed_during_regression')
+        portfolio()
+        step('looker_regression_checked', report_sha256=digest(report))
+
     def ownership():
         rows = host.branch_inventory(dict(target))
         need(type(rows) is dict and rows.get('target') == {**target,'branch_id':None} and rows.get('complete') is True
@@ -394,9 +417,22 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
                 need(host.has_intent(operation_id('merge','merge_branch')) is True, 'main_changed_since_baseline')
                 permit('merge')
                 step('prior_merge_intent_readback',operation_id=operation_id('merge','merge_branch'))
+                if scoped:
+                    # Restore the exact pre-merge proof from the operator's durable
+                    # intent. The old baseline can no longer be queried on main.
+                    report = host.load_looker_report(operation_id('merge','merge_branch'))
+                    checked_looker_report(report, plan)
+                    need(report['status'] == 'matched', 'looker_regression_pending')
+                    receipt['regression'] = report
+                    step('looker_regression_recovered', report_sha256=digest(report))
             else:
                 branch = read(target['branch_id'])
                 need(diff_readback(plan,branch,yaml_parser)['qualified'] and validate(target['branch_id']), 'unqualified_branch')
+                if scoped:
+                    inspect_branch(branch)
+                    proof = receipt['regression']
+                    need(host.save_looker_report(operation_id('merge','merge_branch'), deepcopy(proof))
+                         == digest(proof), 'looker_report_not_persisted')
                 need(digest(read(None)) == digest(baseline), 'main_changed_since_baseline')
                 perform('merge','merge_branch',branch)
                 main = read(None)
@@ -404,13 +440,30 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
             valid = validate(None)
             need(receipt['readback']['qualified'] and valid, 'merge_main_readback')
             portfolio()
-            receipt['regression'] = regress(plan['portfolio'],target,main['revision'],host,sleep=sleep)
+            if scoped:
+                # Never substitute model equivalence for a new dashboard's first
+                # comparison with its independently captured Looker result.
+                initial = set(receipt['regression']['initial_case_ids'])
+                matched = True
+                if initial:
+                    receipt['initial_parity'] = regress(initial_portfolio(plan['portfolio'], initial),
+                                                        target, main['revision'], host, sleep=sleep)
+                    matched = receipt['initial_parity']['status'] == 'matched'
+            else:
+                receipt['regression'] = regress(plan['portfolio'],target,main['revision'],host,sleep=sleep)
+                matched = receipt['regression']['status'] == 'matched'
             need(digest(read(None)) == digest(main), 'main_changed_during_regression')
-            receipt['status'] = 'merged_verified' if receipt['regression']['status'] == 'matched' else 'regression_pending'
+            receipt['status'] = 'merged_verified' if matched else 'regression_pending'
         elif action == 'regress':
             need(digest(main) == digest(baseline), 'main_changed_since_baseline')
             portfolio()
-            receipt['regression'] = regress(plan['portfolio'],target,main['revision'],host,sleep=sleep)
+            if scoped:
+                branch = read(target['branch_id'])
+                need(diff_readback(plan, branch, yaml_parser)['qualified']
+                     and validate(target['branch_id']), 'unqualified_branch')
+                inspect_branch(branch)
+            else:
+                receipt['regression'] = regress(plan['portfolio'],target,main['revision'],host,sleep=sleep)
             need(digest(read(None)) == digest(main), 'main_changed_during_regression')
             receipt['status'] = 'regression_verified' if receipt['regression']['status'] == 'matched' else 'regression_pending'
         elif action == 'cleanup':
@@ -462,7 +515,9 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
                          and validate(None), 'rollback_validation')
                     receipt['status'] = 'rolled_back'
                 raise
-    except (ValueError,KeyError,TypeError,OSError,RuntimeError) as exc:
+    except (ValueError,KeyError,TypeError,OSError,RuntimeError,AttributeError) as exc:
+        if isinstance(exc, AttributeError) and not scoped:
+            raise
         code = str(exc)
         receipt['finding'] = code if re.fullmatch(r'wave\.[a-z0-9_]+',code) else 'wave.host_operation_unverified'
     receipt['finished_at'] = utc()

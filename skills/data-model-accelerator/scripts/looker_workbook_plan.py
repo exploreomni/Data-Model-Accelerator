@@ -192,10 +192,19 @@ def prepare_branch(audit, main, branch_id, wave_id, portfolio, *, yaml_parser=No
         for asset in review['assets'].values() for hold in asset['holds']), 'audience_or_scope_unresolved')
     need(all('resolve_dependencies' not in a['sequence'] for a in review['assets'].values()
              if a['requires_wave']), 'missing_model_dependency')
-    need({k for k, a in review['assets'].items() if a['requires_wave']} <= set(portfolio['dashboard_ids']),
-         'missing_dashboard_dependencies')
+    # New OAA registrations carry source dashboard IDs. Existing v1 requests
+    # retain the old document IDs and byte-for-byte evidence bindings.
+    portfolio = dict(portfolio)
+    extension = {}
+    if 'looker_regression' in portfolio:
+        extension['looker_regression'] = portfolio.pop('looker_regression')
+        wave.checked_looker_scope(extension['looker_regression'], portfolio)
+        dependencies = {a['source'].get('dashboard_id') for a in review['assets'].values() if a['requires_wave']}
+    else:
+        dependencies = {k for k, a in review['assets'].items() if a['requires_wave']}
+    need(dependencies <= set(portfolio['dashboard_ids']), 'missing_dashboard_dependencies')
     request = {'schema_version': 1, 'kind': 'omni_migration_wave', 'action': 'build', 'wave_id': wave_id,
-               'target': dict(review['target'], branch_id=branch_id), 'portfolio': portfolio, 'baseline': main,
+               'target': dict(review['target'], branch_id=branch_id), 'portfolio': portfolio, 'baseline': main, **extension,
                **{k: model[k] for k in ('changes', 'resolved_changes', 'new_files')}}
     return {'review_sha256': review['review_sha256'], 'proposal': deepcopy(request),
             'assessment': wave.prepare(request, yaml_parser), 'authorization_granted': False}
@@ -208,8 +217,11 @@ def assess_dependencies(audit, baseline, current, *, verify, build=None, merge_r
     execution = None
     if build is not None or merge_receipt is not None:
         need(build and merge_receipt and build['action'] == 'build', 'branch_and_merge_required')
+        registration = dict(build['portfolio'])
+        if 'looker_regression' in build:
+            registration['looker_regression'] = build['looker_regression']
         expected = prepare_branch(audit, baseline, build['target']['branch_id'], build['wave_id'],
-                                  build['portfolio'], yaml_parser=yaml_parser)
+                                  registration, yaml_parser=yaml_parser)
         need(digest(build) == digest(expected['proposal']), 'changed_branch_plan')
         merge = dict(build, action='merge')
         bound = wave.verify_receipt(merge_receipt, merge)

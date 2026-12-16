@@ -1143,8 +1143,12 @@ def main(argv=None):
             if args.action == 'wave-plan':
                 result = wave.prepare(request,loader)
             else:
-                _need(type(request) is dict and set(request) in ({'plan','receipt'},{'plan','snapshot'}),'wave.assessment')
-                if 'receipt' in request:
+                _need(type(request) is dict and set(request) in (
+                    {'plan','receipt'}, {'plan','snapshot'}, {'plan','looker_archive_receipt'}), 'wave.assessment')
+                if 'looker_archive_receipt' in request:
+                    from looker_regression import replay_archive
+                    result = replay_archive(request['plan'], request['looker_archive_receipt'], loader)
+                elif 'receipt' in request:
                     result = wave.verify_receipt(request['receipt'],request['plan'])
                 else:
                     plan = request['plan']
@@ -1170,6 +1174,8 @@ def main(argv=None):
         if args.action in ('wave-plan','wave-assess'):
             print(json.dumps({'status':result.get('status','offline_assessed'),'native_verified':False,
                               'qualified':result.get('qualified')}))
+            if result.get('kind') == 'looker_regression_archive_review.v1':
+                return 0 if result['status'] == 'archive_matched' else 1
             return 0 if result.get('qualified',True) else 1
         status = result.get('status', 'private_destination_capture' if args.action == 'inspect-destination' else 'private_bindings')
         print(json.dumps({'status': status, 'native_verified': result.get('native_verified', False)}))

@@ -591,7 +591,9 @@
           "documented": true,
           "evidence_ids": [
             "migration_wave",
-            "wave_receipt"
+            "wave_receipt",
+            "looker_model_impact",
+            "looker_regression"
           ],
           "implemented": [],
           "limitation": "Wave planning and readback are dialect-independent and exercised with synthetic hosts. Live execution requires a separately qualified operator host and retains per-dialect qualification.",
@@ -1625,10 +1627,20 @@
       "path": "scripts/omni_lifecycle.py",
       "sha256": "5a6bdd50cec6f5aaadef167a4663e18c7353ba3dedde93061af4aece7e8c5f4e"
     },
+    "looker_model_impact": {
+      "description": "Resolved Looker migration dependencies for scoped regression.",
+      "path": "scripts/looker_model_impact.py",
+      "sha256": "85588fb3849fa4b021271fe1c952b56b891dc7f4828825b67a94709d711f27bc"
+    },
+    "looker_regression": {
+      "description": "Bounded Looker model comparisons using a qualified host.",
+      "path": "scripts/looker_regression.py",
+      "sha256": "b3679276d3416c8b3c112e73e99fda3706dff30ad59ed3a1649f6b45839e0532"
+    },
     "migration_wave": {
       "description": "Scoped migration-wave planning, readback and adapter protocol; simulated host qualification.",
       "path": "scripts/omni_migration_wave.py",
-      "sha256": "b387e7426cc5129e5da1c3a4c067c4b643e35b34ade401732f89d2c332be3344"
+      "sha256": "c087e7a5fe1b257aedf89d43d085ce2af629f8e2dc6540b8312ba358257b3171"
     },
     "modeler": {
       "description": "Pinned presanitized task callback and installation comparison; no SDK adapter or external-host qualification.",
@@ -1638,7 +1650,7 @@
     "native": {
       "description": "Signed isolated synthetic-development adapter with optional lifecycle binding; simulated transport tests only.",
       "path": "scripts/omni_native.py",
-      "sha256": "f66173c1e355a96367531d2578745e5f71bd5a28cec6bf8c250d20821a528364"
+      "sha256": "5b17a3fb3ef92b8f1103b56912e0f38dafd53d62ee7a045b04715c5c2f9b21c7"
     },
     "native_identity": {
       "description": "Model-relative native identities and verified schema conventions.",
@@ -1663,7 +1675,7 @@
     "wave_receipt": {
       "description": "Portable migration-wave evidence binding for both accelerators; supplied evidence is advisory.",
       "path": "scripts/omni_wave_receipt.py",
-      "sha256": "0ce6358ece192aa5da16a3cc36731b8228d676c2078328363c125df9ef141f42"
+      "sha256": "5efedf9abeb9c6a1bf13e8fcc97e2e14b515e17e77281e6cd034c02596f7ebd1"
     }
   },
   "schema_version": 1,
