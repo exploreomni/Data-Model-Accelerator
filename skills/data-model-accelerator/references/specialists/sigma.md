@@ -12,6 +12,14 @@ and the [Sigma adapter boundary](../source-adapters/sigma.md).
 
 ## Required inputs
 
+For a migration, apply [the coordinator's routing decision](../migration-routing.md)
+first. One query alone does not establish semantic equivalence. Reuse the
+authorized source capture, page and revision and the selected Omni binding.
+Check hidden dependencies, filters, effective access and calculated behavior.
+Return a precise missing definition or evidence request to the coordinator.
+Keep dashboard, analytical workbook and App choices there. Never select an
+Importer operation from the availability of an MCP connection.
+
 - Assigned task, asset IDs, source snapshot/hash, exact locators and permitted
   excerpts; parser objects, expressions, dependency findings and coverage gaps.
 - Available acquisition context: workbook/data-model/dataset identity, selected

@@ -9,6 +9,14 @@ Recover the business model behind report-specific transformations. Produce reusa
 
 When Omni is selected, follow [omni-delivery.md](references/omni-delivery.md) and its executable source, generation and validation contracts. YAML syntax or topic existence alone cannot establish completed semantic or dashboard migration. Keep scope, native model validation, query behavior and access evidence separate.
 
+For migrations, first retain the chosen coordinator and translation method.
+Read [migration routing](references/migration-routing.md) before starting modeling
+for an artifact request. Reuse a verified Topic directly in the original workflow.
+An incomplete comparison needs targeted evidence. An OAA model gap stays bound
+to that project, its typed asset IDs, destination and restrictions. Return the
+findings there. Preserve DMA ownership when DMA initiated the work. Connection
+discovery never selects BI Importer. Do not launch an import or duplicate intake.
+
 Select completion scope explicitly: `model_only`, `model_semantic`, or
 `full_dashboard`. Preserve it through source parsing, generated files, tests and
 release evidence. A full dashboard migration cannot quietly become a topic-only
@@ -64,6 +72,10 @@ Use the deterministic finalizer below; do not delegate another source review to
 recreate navigation, design files or packaging evidence.
 
 ## Start with the engagement
+
+For a scoped OAA handoff, resume the saved coordinator decision and adopt any
+confirmed wave. Skip the workbook offer and broader modeling interview below
+when the coordinator has already collected those choices.
 
 For a local checkout or a user who cannot install software, begin with the [no-install entry and recovery procedure](references/local-setup.md). Reuse the approved interpreter, current answers and retained evidence. On Windows run the native workspace check before starting or resuming. A blocked optional operation does not block the whole engagement.
 

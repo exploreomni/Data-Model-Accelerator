@@ -54,7 +54,12 @@ def scoped_context(state, domain_id):
     decisions = [d for d in design.get('decisions', []) if not d.get('model_ids') or set(d['model_ids']) & selected]
     from naming_context import packet_contract
     from looker_compiled_evidence import context
+    route = {}
+    if 'migration_route' in state:
+        from migration_routing import current
+        route['migration_route'] = current(state)
     return copy.deepcopy({
+        **route,
         **context(state),
         'domain': domain, 'entity_ids': sorted(selected),
         'design': {'id': design.get('id'), 'entities': rows,
@@ -130,6 +135,9 @@ def choose(state, document):
                 val = document['destination'].get(k)
                 require(val is None or isinstance(val, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}', val),
                         'Use bounded destination identifiers')
+    if 'migration_route' in state:
+        from migration_routing import frontend
+        frontend(state, document)
     key = {'engagement': state['engagement_id'], 'domain': document['domain_id'],
            'dashboard_ids': sorted(document['dashboard_ids']), 'topic_names': sorted(document['topic_names'])}
     if version == 2:
@@ -162,6 +170,9 @@ def item(state, identity):
             'Continuation is stale; reconcile the affected domain before preparing a new handoff')
     if row['request']['schema_version'] == 2:
         require(row['mode'] == _mode(state, row['request']), 'Backend scope changed; reconcile the frontend selection')
+    if 'migration_route' in state:
+        from migration_routing import frontend
+        frontend(state, row['request'])
     return row
 
 
@@ -298,6 +309,9 @@ def prepare(state, identity, input_root, output, disclosure_reference, *, skills
     records.append({'path': 'inputs/domain-context.json', 'sha256': hashlib.sha256(context_raw).hexdigest(), 'purpose': 'domain_context'})
     require(sum(map(len, contents.values())) <= 16 * 1024 * 1024, 'Handoff exceeds 16 MiB; select a smaller dependency-complete scope')
     unresolved = [] if semantic else ['Semantic candidate unavailable; draft design only until bindings are supplied.']
+    route = context.get('migration_route')
+    if route and route['gap_ids']:
+        unresolved.append('Recheck returned bindings for the scoped model gaps before running the affected queries.')
     compiled_packets = context.get('looker_compiled_sql_evidence', [])
     if any(row['unresolved'] for row in compiled_packets):
         unresolved.append('Some Looker query states lack compiled evidence. Resolve affected mappings before qualifying those states.')
@@ -338,6 +352,11 @@ def prepare(state, identity, input_root, output, disclosure_reference, *, skills
         prompt = ('Continue the ' + request['task_mode'] + ' task for ' + ' and '.join(request['target_surfaces']) +
             ' using $omni-artifact-accelerator and continuation.json. Preserve the source IDs, selected Topics, '
             'destination, decisions and unknowns. Verify current Topic evidence before native work.')
+    if route:
+        prompt += (' Read migration_route in the pinned domain context. Keep ' + route['coordinator'].upper() +
+                   ' as coordinator and retain the method, scope, and tracker decision. Do not start an import or publish.')
+        if route['coordinator'] == 'oaa':
+            prompt += ' Return to the existing OAA project. Do not initialize another engagement.'
     contents['CONTINUE.txt'] = (prompt + '\n').encode()
     require(sum(map(len, contents.values())) <= 16 * 1024 * 1024,
             'Complete handoff exceeds 16 MiB; reduce selected context without dropping dependencies')
@@ -452,7 +471,14 @@ def public_summary(state, selected=None, artifact_ids=()):
         request = row['request']
         missing_domain = request['domain_id'] is not None and not any(
             d['id'] == request['domain_id'] for d in (state.get('workflow', {}).get('domain_journey') or {}).get('domains', []))
-        stale = missing_domain or row['scope_sha256'] != digest(scoped_context(state, request['domain_id']))
+        stale = missing_domain
+        if 'migration_route' in state:
+            from migration_routing import frontend
+            try:
+                frontend(state, request)
+            except (ValueError, OSError):
+                stale = True
+        stale = stale or row['scope_sha256'] != digest(scoped_context(state, request['domain_id']))
         status = 'stale' if stale else 'deferred' if request['choice'] == 'not_now' else (row.get('progress') or {}).get('status', 'selected')
         rows.append({'id': row['id'], 'domain_id': request['domain_id'], 'mode': row['mode'], 'status': status,
             'dashboard_ids': request['dashboard_ids'], 'topic_names': request['topic_names'],

@@ -1,5 +1,13 @@
 # Optional App and dashboard continuation
 
+For a [routed migration](migration-routing.md), retain the original coordinator.
+Use version 2 with the saved migration destination and source IDs. OAA-owned
+model work returns as `prepare_handoff` to that same engagement. The private
+`inputs/domain-context.json` carries the optional `migration_route` inside the
+existing scope digest. An OAA analytical workbook or report remains with its
+coordinator. Return the semantic evidence there without creating a dashboard
+or App continuation. Existing packets without a route retain their protocol.
+
 After selected Omni Topics are generated, reviewed, or separately deployed, offer
 the installed **Omni Artifact Accelerator** for selected Apps, dashboards or both. Reuse an
 existing end-to-end request; otherwise ask once: continue now, prepare a handoff,
