@@ -17,6 +17,7 @@ from omni_wave_receipt import digest, hashed, ident, need
 PINS = ('source', 'source_revision', 'capture_sha256', 'target', 'document_sha256',
         'workbook_model_id', 'workbook_revision', 'workbook_sha256', 'baseline_sha256', 'access_sha256')
 VERSION = 'looker-workbook-pilot.v1'
+PILOT_BYTES = 8 * 1024 * 1024
 
 
 def _check(audit, main):
@@ -29,8 +30,14 @@ def _check(audit, main):
     wave.snapshot(main, target, None)
     need(audit['baseline_sha256'] == digest(main) and audit['shared_revision'] == main['revision'],
          'stale_governance_baseline')
+    need(type(audit['documents']) is list and type(audit['gaps']) is list
+         and type(audit.get('questions', [])) is list and type(audit['expected_documents']) is int
+         and 0 <= len(audit['documents']) <= audit['expected_documents'], 'inventory_counts')
     seen, sources, ids = set(), set(), set()
     for doc in audit['documents']:
+        conflict = doc.get('audience_conflict', False)
+        need(type(conflict) is bool and (not conflict or doc['audience'] == 'viewer'),
+             'audience_conflict_requires_viewer')
         source, dest = doc['source'], doc['target']
         need(source['platform'] == 'looker' and set(source) in (
              {'platform', 'origin', 'look_id'}, {'platform', 'origin', 'dashboard_id'})
@@ -85,7 +92,9 @@ def _helper(edit, check, main):
 def _document(doc, requests, helpers):
     key = doc['target']['document_id']
     tasks, holds = [], []
-    if doc['audience'] not in ('viewer', 'querier'):
+    if doc.get('audience_conflict'):
+        holds.append('reconcile_audience')
+    elif doc['audience'] not in ('viewer', 'querier'):
         holds.append('confirm_audience')
     if doc['drafts']:
         holds.append('resolve_drafts')
@@ -178,6 +187,9 @@ def prepare_branch(audit, main, branch_id, wave_id, portfolio, *, yaml_parser=No
     review = plan(audit, main, yaml_parser=yaml_parser)
     model = review['model']
     need(not review['gaps'] and model['changes'] and not model['blocked'], 'incomplete_or_empty_model_wave')
+    need(not audit.get('questions') and not any(
+        hold in ('confirm_audience', 'reconcile_audience') or hold.startswith('verify_field_scope:')
+        for asset in review['assets'].values() for hold in asset['holds']), 'audience_or_scope_unresolved')
     need(all('resolve_dependencies' not in a['sequence'] for a in review['assets'].values()
              if a['requires_wave']), 'missing_model_dependency')
     need({k for k, a in review['assets'].items() if a['requires_wave']} <= set(portfolio['dashboard_ids']),
@@ -223,22 +235,93 @@ def assess_dependencies(audit, baseline, current, *, verify, build=None, merge_r
     return {'assets': outcomes, 'pilot_only': True, 'production_ready': False, 'authorization_granted': False}
 
 
+class _PilotError(ValueError):
+    """Only fixed, non-sensitive CLI guidance is shown verbatim."""
+
+
+def _pilot_path(path, flag):
+    from deployment_authority import canonical_path
+    # The native helper makes ordinary relative paths absolute and checks every
+    # component. Calling resolve() first could hide traversal or a reparse point.
+    try:
+        if '..' in path.parts:
+            raise ValueError
+        safe = canonical_path(path, exists=False)
+    except (OSError, RuntimeError, ValueError):
+        raise _PilotError(f'{flag} requires a local path without parent traversal, links or junctions. '
+                          'Use the full absolute path to the private file.') from None
+    if flag == '--output':
+        if safe.exists():
+            raise _PilotError('--output already exists. Choose a new private review filename.')
+        if not safe.parent.is_dir():
+            raise _PilotError('--output requires an existing private parent directory.')
+    elif not safe.is_file():
+        raise _PilotError(f'{flag} requires an existing private file. Check its absolute path.')
+    return safe
+
+
+def _too_large(flag):
+    return _PilotError(f'{flag} exceeds the 8 MiB per-file limit. Prepare a smaller complete '
+                       'dependency group with a fresh audit and matching baseline. Do not truncate evidence.')
+
+
+def _read_input(path, flag):
+    from omni_native import _read
+    safe = _pilot_path(path, flag)
+    if safe.stat().st_size > PILOT_BYTES:
+        raise _too_large(flag)
+    # Keep the native bounded, no-follow reader, including its drift checks.
+    raw = _read(safe)
+    if len(raw) > PILOT_BYTES:
+        raise _too_large(flag)
+    return wave.strict_json(raw.decode('utf-8-sig'))
+
+
+def _write_review(path, review):
+    from omni_native import _json_bytes, _private_file
+    safe = _pilot_path(path, '--output')
+    try:
+        # Both native writers append a byte after compact ASCII serialization.
+        if len(_json_bytes(review)) + 1 > PILOT_BYTES:
+            raise _too_large('--output')
+    except ValueError as exc:
+        if str(exc) == 'input.byte_limit':
+            raise _too_large('--output') from None
+        raise
+    _private_file(safe, review, replace=False)
+
+
+def _summary(audit, review):
+    gaps = review['gaps']
+    return {'status': audit['status'], 'expected_documents': audit['expected_documents'],
+            'inspected_documents': len(review['assets']),
+            'holds': len(gaps) + sum(len(asset['holds']) for asset in review['assets'].values()),
+            'gaps': len(gaps),
+            'coverage_gaps': [{k: g[k] for k in ('reason', 'document_id', 'folder_id', 'documents', 'detail', 'error_type')
+                               if k in g} for g in gaps],
+            'questions': [{k: q[k] for k in ('group', 'documents', 'question') if k in q}
+                          for q in audit.get('questions', [])],
+            'pilot_only': True, 'authorization_granted': False, 'production_ready': False,
+            'changed_files': len(review['model']['changes']),
+            'assets': {k: {'sequence': a['sequence'], 'holds': a['holds']}
+                       for k, a in review['assets'].items()}}
+
+
 def main():
-    from omni_native import _read, _private_file
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--audit', type=Path, required=True)
     parser.add_argument('--baseline', type=Path, required=True)
     parser.add_argument('--output', type=Path, help='Optional new private plan file')
     args = parser.parse_args()
     try:
-        inputs = [wave.strict_json(_read(p).decode('utf-8-sig')) for p in (args.audit, args.baseline)]
-        result = plan(*inputs)
+        audit = _read_input(args.audit, '--audit')
+        result = plan(audit, _read_input(args.baseline, '--baseline'))
+        summary = _summary(audit, result)
         if args.output:
-            _private_file(args.output, result)
-        print(json.dumps({'pilot_only': True, 'authorization_granted': False, 'gaps': len(result['gaps']),
-                          'changed_files': len(result['model']['changes']),
-                          'assets': {k: {'sequence': a['sequence'], 'holds': a['holds']}
-                                     for k, a in result['assets'].items()}}))
+            _write_review(args.output, result)
+        print(json.dumps(summary))
+    except _PilotError as exc:
+        parser.error(str(exc))
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
         parser.error('Invalid or unavailable Looker pilot input (' + type(exc).__name__ + ')')
 

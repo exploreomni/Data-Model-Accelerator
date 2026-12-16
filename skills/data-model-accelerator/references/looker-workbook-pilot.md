@@ -5,12 +5,27 @@ Use this read-only pilot only for the Looker-to-Omni dashboard portion of an exi
 ## Review an OAA audit
 
 1. Ask the artifact coordinator for the private `looker-workbook-pilot.v1` report, its exact main snapshot and the independent evidence for the scoped field definitions. Use the existing engagement. Match the tenant, model, saved project and Looker revisions. Resolve any incomplete register, unknown audience or conflicting workbook before delivery.
-2. Run the command from this checkout with the selected isolated Python launcher. Omit `--output` to see just the sequence and outstanding checks. The optional output is a new private file. It may contain sensitive definitions.
+2. Run the command from the DMA checkout with the selected isolated Python launcher. Set the project variable to the existing private OAA engagement. The examples assume its files are under `evidence`. Omit `--output` for a summary. The private review can contain sensitive definitions, so choose a new filename each time.
 3. Give the review back to OAA. Have OAA reconcile it against current captures with `looker_workbook_audit.py --review`. Show the user one list of reusable fields, proposed moves, affected dashboards and holds. Clear pending reviews using fresh evidence.
 
+On macOS or Linux use the shell from the DMA checkout.
+
 ```sh
-python3 -I -S -B skills/data-model-accelerator/scripts/looker_workbook_plan.py --audit ../pilot/evidence/audit.json --baseline ../pilot/evidence/baseline.json --output ../pilot/evidence/review.json
+project="$HOME/Omni/pilot"
+python3 -I -S -B "$PWD/skills/data-model-accelerator/scripts/looker_workbook_plan.py" --audit "$project/evidence/audit.json" --baseline "$project/evidence/baseline.json" --output "$project/evidence/review.json"
 ```
+
+On Windows use PowerShell from the DMA checkout on a fixed local NTFS drive.
+
+```powershell
+$project = Join-Path -Path $HOME -ChildPath 'Omni\pilot'
+$planner = Join-Path -Path $PWD -ChildPath 'skills\data-model-accelerator\scripts\looker_workbook_plan.py'
+py -3 -I -S -B "$planner" --audit "$project\evidence\audit.json" --baseline "$project\evidence\baseline.json" --output "$project\evidence\review.json"
+```
+
+Use the full local paths shown above when crossing between checkouts. DMA also accepts plain child paths from the current working directory. Parent traversal, symlinks and Windows junctions are rejected. Each pilot file has an **8 MiB** limit including its encoding, escapes and final newline. If a file is too large, prepare a smaller complete group of dependent dashboards with a fresh audit and matching baseline. Preserve every required dependency and evidence record.
+
+Read `status`, `expected_documents`, `inspected_documents`, `coverage_gaps` and `questions` before the individual asset holds. The total `holds` counts every coverage gap plus the holds on inspected assets. An incomplete audit can still produce a private review, but it cannot prepare a branch. A complete inventory can still have unresolved audience questions. An unknown audience requires confirmation. Conflicting audience evidence keeps the stricter Viewer rules and adds `reconcile_audience` until the owner resolves the conflict and OAA refreshes the audit.
 
 The baseline follows [the existing wave shape](../scripts/omni_migration_wave.py). Preserve the instance_url, model_id, null branch_id, revision, authored, resolved and schema file maps. Maintain exact text alongside the parsed extensions. The isolated CLI accepts the JSON subset of YAML. For native YAML the operator can supply an independently approved duplicate-rejecting parser to `looker_workbook_plan.plan(audit, main, yaml_parser=...)`. Unknown formatting or ambiguous insertions remain held. Do not reserialize the original files to defeat that check.
 
