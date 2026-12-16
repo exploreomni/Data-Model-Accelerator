@@ -8,6 +8,7 @@ evidence, not authentication or proof of native/business correctness.
 import argparse
 import copy
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -20,6 +21,10 @@ import subprocess
 import sys
 import tempfile
 import time
+
+if __name__ == '__main__' and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 import workflow_files
 
 from ae_common import require, load_json, _json_bytes, hash_json
@@ -200,9 +205,46 @@ def _inventory(root, limits):
     return {'relevant_paths': sorted(relevant), 'ignored_configuration': ambient, 'visited_entries': visited}
 
 
+@contextmanager
+def _scratch(prefix):
+    """Keep lint inputs under a pinned, current-account-only directory on NTFS."""
+    win = workflow_files.windows
+    if win is None:
+        with tempfile.TemporaryDirectory(prefix=prefix) as folder:
+            yield Path(folder).resolve()
+        return
+    with win.pinned_directory(Path(tempfile.gettempdir())) as parent:
+        with tempfile.TemporaryDirectory(prefix=prefix, dir=parent.path) as folder:
+            work = Path(folder) / 'private'
+            win.mkdir_private(work)
+            with win.pinned_directory(work, private_root=True):
+                yield work
+
+
+def _write_new(path, data):
+    if workflow_files.windows is not None:
+        workflow_files.windows.private_write(path, data)
+    else:
+        with path.open('xb') as stream:
+            stream.write(data)
+
+
+def _windows_python_pin():
+    pin = os.environ.get('DMA_LINT_PYTHON_SHA256', '')
+    require(re.fullmatch('[a-f0-9]{64}', pin), 'Runner must provision DMA_LINT_PYTHON_SHA256 for Windows lint.')
+    return pin
+
+
 def _run(executable, arguments, cwd, timeout, maximum):
     """Trusted interpreter only; bounded output/time, no inherited credentials."""
-    require(os.name != 'nt', 'Run external lint subprocesses on a qualified process-group runner; local Windows file intake is supported.')
+    if workflow_files.windows is not None:
+        import windows_process
+        env = {key: str(cwd) for key in ('HOME', 'USERPROFILE', 'TEMP', 'TMP', 'XDG_CONFIG_HOME')}
+        env['NO_COLOR'] = '1'
+        proc = windows_process.run([str(executable), '-I', '-X', 'utf8', *arguments],
+            cwd=cwd, env=env, timeout=timeout, max_stdout=maximum, max_stderr=maximum,
+            expected_sha256=_windows_python_pin())
+        return proc.returncode, proc.stdout, proc.stderr
     env = {'PATH': '/usr/bin:/bin', 'HOME': str(cwd), 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8',
            'XDG_CONFIG_HOME': str(cwd), 'TMPDIR': str(cwd), 'NO_COLOR': '1'}
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
@@ -255,8 +297,8 @@ def inspect_runtime(python_executable, *, timeout_seconds=30):
     executable = Path(python_executable).expanduser().absolute()
     require('..' not in executable.parts and executable.is_file(), 'Trusted Python executable is unavailable')
     require(type(timeout_seconds) is int and 1 <= timeout_seconds <= 60, 'Invalid runtime probe timeout')
-    with tempfile.TemporaryDirectory(prefix='dma-lint-runtime-') as folder:
-        code, out, _ = _run(executable, ['-c', RUNTIME_PROBE], Path(folder).resolve(), timeout_seconds, DEFAULT_LIMITS['max_output_bytes'])
+    with _scratch('dma-lint-runtime-') as folder:
+        code, out, _ = _run(executable, ['-c', RUNTIME_PROBE], folder, timeout_seconds, DEFAULT_LIMITS['max_output_bytes'])
     require(code == 0, 'Pinned SQLFluff runtime is unavailable')
     runtime = json.loads(out)
     require(runtime.get('sqlfluff_version') == SQLFLUFF_VERSION, f'SQLFluff runtime version differs from pinned {SQLFLUFF_VERSION}')
@@ -264,9 +306,16 @@ def inspect_runtime(python_executable, *, timeout_seconds=30):
     require(all(p[0].lower().replace('_', '-') == 'sqlfluff' for p in runtime['plugins']), 'Third-party SQLFluff plugins are not allowed in the static lane')
     runtime['python_executable'] = str(executable)
     runtime['resolved_executable'] = str(executable.resolve())
-    runtime['executable_sha256'] = _sha(executable.read_bytes())
+    if workflow_files.windows is not None:
+        runtime['executable_sha256'] = _sha(_read(executable, 256 * 1024**2))
+        require(runtime['executable_sha256'] == _windows_python_pin(), 'Lint runtime changed during probe')
+    else:
+        runtime['executable_sha256'] = _sha(executable.read_bytes())
     venv = executable.parent.parent / 'pyvenv.cfg'
-    runtime['venv_configuration_sha256'] = _sha(venv.read_bytes()) if venv.is_file() else None
+    if workflow_files.windows is not None:
+        runtime['venv_configuration_sha256'] = _sha(_read(venv, 1024**2)) if venv.is_file() else None
+    else:
+        runtime['venv_configuration_sha256'] = _sha(venv.read_bytes()) if venv.is_file() else None
     return runtime
 
 
@@ -339,7 +388,7 @@ def _omni_check(runtime, work, manifest, target, source_data, results, limits):
         require(not anchors or anchors == {root}, 'Omni model root differs from captured model')
         inputs = {path.relative_to(root).as_posix(): source_data[path.as_posix()].decode('utf-8') for path in paths}
         request = {'files': inputs, 'context': context}
-        (work / 'omni-input.json').write_bytes(_json_bytes(request))
+        _write_new(work / 'omni-input.json', _json_bytes(request))
         trusted_scripts = str(script.parent)
         code = ('import sys,json; from pathlib import Path; sys.path.insert(0,' + repr(trusted_scripts)
                 + '); from omni_contract import check_model; p=json.loads(Path("omni-input.json").read_text()); '
@@ -511,9 +560,8 @@ def lint_delivery(root, manifest, target, *, python_executable, limits=None):
     runtime = inspect_runtime(python_executable, timeout_seconds=min(limits['timeout_seconds'], 30))
     config = configuration(target, limits)
     files, source_data, total = [], {}, 0
-    with tempfile.TemporaryDirectory(prefix='dma-static-lint-') as folder:
-        work = Path(folder).resolve()
-        (work / 'lint.cfg').write_text(config, encoding='utf-8')
+    with _scratch('dma-static-lint-') as work:
+        _write_new(work / 'lint.cfg', config.encode('utf-8'))
         sql_names, yaml_names = {}, {}
         for index, item in enumerate(manifest['files']):
             result = dict(item, status='checked', check_type='source_mapping', findings=[], inline_noqa_count=0)
@@ -544,13 +592,13 @@ def lint_delivery(root, manifest, target, *, python_executable, limits=None):
                     result.update(status='failed', reason='Empty SQL cannot satisfy an execution unit.')
                 else:
                     name = 'sql-%04d.sql' % index
-                    (work / name).write_bytes(data)
+                    _write_new(work / name, data)
                     sql_names[name] = result
             elif item['format'] == 'json':
                 result['check_type'] = 'json_structure'
                 try:
                     captured = work / ('config-%04d.json' % index)
-                    captured.write_bytes(data)
+                    _write_new(captured, data)
                     value = load_json(captured, max_bytes=limits['max_file_bytes'])
                     require(type(value) in (dict, list), 'Structured JSON object/array required')
                 except (ValueError, UnicodeError):
@@ -558,7 +606,7 @@ def lint_delivery(root, manifest, target, *, python_executable, limits=None):
             elif item['format'] == 'yaml':
                 result['check_type'] = 'yaml_structure'
                 name = 'config-%04d.yaml' % index
-                (work / name).write_bytes(data)
+                _write_new(work / name, data)
                 yaml_names[name] = result
         if sql_names:
             args = ['-m', 'sqlfluff', 'lint', '--format', 'json', '--nocolor', '--disable-progress-bar',
@@ -754,15 +802,13 @@ def main(argv=None):
         require(root != output and root not in output.parents and not output.exists(), 'Report must be a new file outside source scope')
         if args.scaffold:
             proposed = scaffold_manifest(root)
-            with output.open('xb') as stream:
-                stream.write(_json_bytes(proposed['manifest']) + b'\n')
+            _write_new(output, _json_bytes(proposed['manifest']) + b'\n')
             print(json.dumps({'status': 'manifest_requires_review', 'unresolved_sources': proposed['unresolved_sources'],
                               'files': len(proposed['manifest']['files'])}))
             return 0
         require(args.manifest and args.target and args.python_executable, 'Lint needs --manifest, --target and --python')
         report = lint_delivery(root, load_json(args.manifest), load_json(args.target), python_executable=args.python_executable)
-        with output.open('xb') as stream:
-            stream.write(_json_bytes(report) + b'\n')
+        _write_new(output, _json_bytes(report) + b'\n')
         print(json.dumps({'status': report['status'], 'coverage': report['coverage'], 'report_sha256': report['report_sha256']}))
         return 0 if report['status'] == 'passed' else 1
     except (ValueError, OSError, KeyError, TypeError, OverflowError) as error:

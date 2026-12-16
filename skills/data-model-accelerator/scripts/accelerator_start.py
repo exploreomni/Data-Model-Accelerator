@@ -50,7 +50,7 @@ class SetupSelectionError(ValueError):
     """A recovery instruction with no untrusted file content or path values."""
 
 
-def _setup(options, workspace, inspect_root, work_parent, need, observed, route):
+def _setup(options, workspace, inspect_root, work_parent, need, observed, route, manifest):
     # Load only the first-party verifier next to this entry, never a script
     # discovered in a companion, reference, customer project or current directory.
     here = Path(__file__).absolute()
@@ -81,6 +81,8 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     result = module.inspect_setup(inspect_root if inspect_root is not None else here.parents[2], **options)
+    if manifest is not None:
+        result['release'] = module.check_manifest(result, manifest)
     if inspect_root is None:
         result['task'] = module.check_task(result, work_parent if work_parent is not None else workspace,
                                            need, observed, route)
@@ -88,7 +90,7 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route)
 
 
 def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
-          work_parent=None, need=(), observed=(), route='auto', **options):
+          work_parent=None, need=(), observed=(), route='auto', release_manifest=None, project_manifest=None, **options):
     """Return the next host instruction without opening a project or contacting a service."""
     if intent not in (*CHOICES, 'welcome', 'repair') or focus not in (None, 'models', 'artifacts'):
         raise ValueError('Unknown work choice.')
@@ -102,12 +104,21 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                 'created_project': False,
                 'message': 'Try a sample migration or refactor. Which would you like to see?',
                 'choices': {'migration': 'Move a sales analysis', 'refactor': 'Simplify two sales calculations'}}
-    setup = _setup(options, workspace, inspect_root, work_parent, need, observed, route)
+    if project_manifest is not None and intent != 'resume':
+        raise SetupSelectionError('Use the saved pair only to resume its project.')
+    # Rollback affects new starts only. Never redirect an old journal to the new default.
+    manifest = project_manifest if intent == 'resume' else release_manifest
+    if intent == 'resume' and release_manifest is not None and project_manifest is None:
+        raise SetupSelectionError('Resume with the original project pair. Keep the current default for new starts.')
+    setup = _setup(options, workspace, inspect_root, work_parent, need, observed, route, manifest)
     ready = [key for key in NAMES if setup[key]['status'] == 'ready']
     paired = intent in ('migration', 'refactor')
     result = {'protocol': START_PROTOCOL, 'intent': intent, 'setup': setup,
               'ready_skills': ready, 'paired_assessment': paired, 'authorizes_write': False,
               'agents_dispatched': False, 'created_project': False}
+    if manifest is not None and (setup['release']['status'] != 'match' or setup['pair'] != 'compatible_entry'):
+        return dict(result, next_action='recover', pending_setup=setup['release']['mismatch'] or list(NAMES),
+                    message='Use the original reviewed pair for this project. Preserve local edits and saved decisions.')
     if inspect_root is not None:
         return dict(result, next_action='review_installation',
                     message='Review missing or changed files. Select a trusted copy before starting work.')
@@ -146,6 +157,22 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                          'What should we simplify, and which results or behaviors need to stay the same?'))
 
 
+def diagnostic(result):
+    """Allowlisted support export. Exclude paths, business context, values and arbitrary exception text."""
+    setup = result.get('setup', {})
+    task = setup.get('task', {})
+    hold = task.get('first_hold') or {}
+    return dict(schema='omni-setup-diagnostic.v1', next_action=result['next_action'],
+                host=setup.get('host'), python=task.get('python'), platform=task.get('platform'),
+                pair=setup.get('pair'), release=setup.get('release', {}).get('status'),
+                packages={key: {field: setup[key][field] for field in ('status', 'identity_sha256','revision')}
+                          for key in NAMES if key in setup},
+                operations=task.get('operations', {}), first_hold=hold.get('step'),
+                recovery=hold.get('recovery') or ('Restore the original reviewed copies before retrying.'
+                                                 if result['next_action'] == 'recover' else None),
+                authorizes_write=False)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--intent', choices=(*CHOICES, 'welcome', 'repair'), default='welcome')
@@ -160,7 +187,14 @@ def main(argv=None):
     for option in ('companion-root', 'reference-root', 'companion-reference-root'):
         parser.add_argument('--' + option, type=Path, help='Approved skills directory for read-only inspection')
     try:
-        result = start(**vars(parser.parse_args(argv)))
+        parser.add_argument('--release-manifest', type=Path, help='Host-selected reviewed pair for a new start')
+        parser.add_argument('--project-manifest', type=Path, help='Original reviewed pair on resume')
+        parser.add_argument('--diagnostic', action='store_true', help='Print only redacted setup state')
+        args = vars(parser.parse_args(argv))
+        redacted = args.pop('diagnostic')
+        result = start(**args)
+        if redacted:
+            result = diagnostic(result)
     except (OSError, ValueError, ImportError, SyntaxError) as error:
         print(json.dumps({'protocol': START_PROTOCOL, 'next_action': 'recover', 'authorizes_write': False,
                           'message': str(error) if isinstance(error, SetupSelectionError) else

@@ -4,6 +4,8 @@ Use `scripts/platform_matrix.py` for the selected framework/warehouse, including
 
 ## Static runner
 
+On an approved Windows runner, set `DMA_LINT_PYTHON_SHA256` from the trusted runtime inventory. Supply the matching absolute x64 Python executable with `--python`. A missing or changed executable pin stops the probe. The Windows executor runs isolated Python in a protected local NTFS folder with bounded output, a timeout and child-process cleanup. It never installs a runtime or forwards warehouse credentials. A passing static report still needs independent target validation.
+
 The optional `scripts/requirements-lint.txt` pins SQLFluff 4.5.0. Run it in an isolated environment through `scripts/lint_delivery.py`; the core assessment helpers remain standard-library only. The runner strips inherited credentials, disables ambient configuration, inline overrides and `noqa`, uses the raw templater, rejects unrendered templates, and reconciles native file receipts to the declared inventory. It never imports project code or renders dbt macros. Third-party linter plugins are refused.
 
 After upgrading the linter, rerun the reviewed manifest to produce a report with the current runtime fingerprint.

@@ -23,7 +23,7 @@ def event_design():
             'relationships': [], 'assets': [], 'decisions': [], 'existing_models': []}
 
 
-def start_design(workspace):
+def start_design(workspace, semantic_target='omni'):
     import guided_workflow as guided
     source = workspace / 'input'
     source.mkdir()
@@ -33,7 +33,7 @@ def start_design(workspace):
     design = event_design()
     catalogue.write_text(json.dumps({'objects': {'events': {'columns': design['entities'][0]['columns']}}}))
     answers = {'engagement_type': 'new_model', 'priority_domain': 'activity',
-               'framework': 'native_sql', 'warehouse': 'snowflake', 'semantic_target': 'omni',
+               'framework': 'native_sql', 'warehouse': 'snowflake', 'semantic_target': semantic_target,
                'deliverables': ['documentation'], 'migration_scope': 'model_semantic',
                'input_handling': 'metadata_only'}
     guided.start_engagement(source, run, answers, catalogue)
@@ -69,6 +69,7 @@ def qualify(workspace):
     windows.mkdir_private(private)
     policy_path = private / 'policy.json'
     policy = {'schema_version': 1, 'kind': 'deployment_runner_policy', 'mode': 'live', 'runner_id': 'smoke',
+              'windows_operations': ['omni_model_update', 'omni_query_execute', 'design_review'],
               'allowed_actions': ['deploy_development'], 'destinations': {'dev': target},
               'state_root': str(workspace / 'journals'), 'issuers': {'synthetic': {'actors': ['reviewer'],
               'purposes': ['model_signoff', 'deployment_approval'],
@@ -148,6 +149,31 @@ def qualify(workspace):
     finally:
         journal.close()
     check.assertEqual(guided.resume_engagement(engagement)['workflow']['approvals'], state['workflow']['approvals'])
+    # An independently signed query of the reviewed branch exercises the row
+    # collector. A model approval cannot authorize a query, even for this branch.
+    import migration_collectors
+    query = dict(request, run_id='readback-query', operation='query', query_mode='execute', timezone='UTC',
+                 query={'modelId': target['model_id'], 'table': 'activity', 'fields': ['events.total'], 'limit': 10},
+                 expected_remote=remote.expected())
+    proof = sign('deployment_approval', native.request_bindings(query, policy_hash),
+                 {'preflight': dict(preflight, effective_timezone='UTC')})
+    before_query = len(remote.calls)
+    check.assertEqual(migration_collectors.collect_omni(query, approval=approval, **options)['status'], 'blocked')
+    check.assertEqual(len(remote.calls), before_query)
+    remote.query_reply = native.Response(200, b'[{"events.total":1}]', 'application/json')
+    result = migration_collectors.collect_omni(query, approval=proof, **options)
+    check.assertEqual(result['status'], 'collected', result)
+    check.assertEqual(result['payload'], [{'events.total': 1}])
+    check.assertEqual(result['remote_before'], result['remote_after'])
+    check.assertFalse(result['native_verified'] or result['acceptance_ready'] or result['execution_observed'])
+    check.assertEqual(migration_collectors.collect_omni(query, approval=proof, **options)['status'], 'blocked')
+    check.assertEqual(sum(call['path'] == '/api/v1/query/run' for call in remote.calls), 1)
+    engineering = workspace / 'engineering'
+    windows.mkdir_private(engineering)
+    run, design = start_design(engineering, semantic_target='retain_existing')
+    review = sign('model_signoff', stages.review_bindings(design, ['events']))
+    guided.stage_action(run, 'approve-design', entities=['events'], policy=policy_path, attestation=review)
+    check.assertEqual(stages.approved_entities(guided.resume_engagement(run)), {'events'})
 
 
 def main():

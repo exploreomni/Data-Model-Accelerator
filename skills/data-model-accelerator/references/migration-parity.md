@@ -12,6 +12,8 @@ Periscope/Sisense CDT result CSVs work without an API. Repository SQL, Python an
 
 ## Callable contracts
 
+For Windows collection use a [provisioned runner](deployment.md) with `omni_query_execute` or `bigquery_execute` in its protected policy's `windows_operations`. The Omni collector checks the reviewed branch before and after execution. Its private response records the approval ID and policy, target, audience, access and response hashes. BigQuery retains the existing bounded SELECT-only review, credential pin, cost limit and exclusive submission claim. Preserve the exact private evidence for independent validation. A timeout or an unknown outcome requires reconciliation, and a truncated result cannot qualify parity.
+
 `prepare(request)` accepts:
 
 ```json

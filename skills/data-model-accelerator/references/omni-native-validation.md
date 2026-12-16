@@ -26,7 +26,11 @@ The initial release permits approved **synthetic development data only**. A clas
 
 4. If an update is interrupted, use the same run ID, request and runner state, a current matching approval, and a fresh receipt path. The helper checks the saved journal against the branch before issuing another write. A busy lock means the first writer still owns that run. A successful response records model readback and validation.
 
-DMA supports model inspection, validation and reviewed YAML updates on native Windows 11 x64. Query execution and other deployment routes retain their own qualification requirements. For an offline verification on a Windows 11 x64 machine with the approved runtime, run `& $approvedPython -I -B tests/native_windows_model_smoke.py --approved-model-runtime` from the checkout. The smoke uses local NTFS and a simulated Omni transport.
+5. For an approved branch query, the runner's policy must include the exact capability in `windows_operations`. Use `omni_query_plan` for plan-only compilation and `omni_query_execute` for row execution. Each request needs a separate signed approval with its actual fields, filters, joins, principal, branch, access policy, audience and effective time zone. UTC works without a zone database. Other named zones need the approved runtime's time-zone data. Keep unknown or interrupted submissions in their original journal for reconciliation.
+
+6. Existing policies without this list retain their previous model-only behavior. When adding any capabilities, include `omni_model_update` only if the runner also needs reviewed YAML updates. Review the new policy hash before use. The operation list cannot substitute for an exact destination or signature.
+
+For offline verification run `& $approvedPython -I -B tests/native_windows_model_smoke.py --approved-model-runtime` from the checkout. The smoke uses local NTFS, signed design review and a simulated Omni transport for a model change and an independently signed query. A live qualification additionally needs an approved isolated development branch and restricted test principal. Compare the complete returned rows, totals and active access predicates with the reviewed reference. Simulations and local collection alone cannot qualify live parity.
 
 ## Request and execution
 
