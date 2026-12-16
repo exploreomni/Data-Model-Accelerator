@@ -471,13 +471,54 @@ def write_pair(root, first_relative, first_bytes, second_relative, second_bytes)
             raise
 
 
-def publish_directory(staged, destination):
+def _directory_identity(handle):
+    info = _info(handle, directory=True)
+    return info.volume, info.index_high, info.index_low
+
+
+def directory_identity(root):
+    """Identity of an already pinned directory, including its volume."""
+    return _directory_identity(root.handle)
+
+
+@contextmanager
+def pinned_private_file(root, name):
+    """Allow path-based readers such as ZipFile while excluding edits and replacement."""
+    with _child(root.handle, name, READ_DATA | READ_ATTR, directory=False, private=True, share=SHARE_READ):
+        yield
+
+
+def remove_private_tree(path, identity):
+    """Clean up an unpublished private stage only while holding the original directory."""
+    path = canonical_path(path)
+    if identity is None or not re.fullmatch(r'\.dma-(handoff|transfer)-[0-9a-f]{32}', path.name):
+        raise ValueError('private_delivery_stage_required')
+
+    def remove(parent, child, directory, expected=None):
+        access = DELETE | (READ_DIR if directory else READ_ATTR)
+        with _child(parent, child.name, access, directory=directory, private=True) as handle:
+            if expected is not None and _directory_identity(handle) != expected:
+                raise ValueError('windows_staging_directory_changed')
+            if directory:
+                with os.scandir(child) as entries:
+                    children = [(child / entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
+                for item, is_dir in children:
+                    remove(handle, item, is_dir)
+            _remove(handle)
+
+    with pinned_directory(path.parent) as parent:
+        remove(parent.handle, path, True, identity)
+
+
+def publish_directory(staged, destination, *, expected_identity=None):
     staged, destination = canonical_path(staged), canonical_path(destination)
     if staged.parent != destination.parent or staged == destination:
         raise ValueError('same_parent_distinct_private_windows_directories_required')
     with pinned_directory(staged.parent) as parent:
         with _child(parent.handle, staged.name, DELETE | READ_ATTR | READ_CONTROL, directory=True, share=0) as handle:
             _private(handle, True)
+            if expected_identity is not None and _directory_identity(handle) != expected_identity:
+                raise ValueError('windows_publication_directory_changed')
             _rename(handle, destination.name, False)
 
 

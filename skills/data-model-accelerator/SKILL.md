@@ -1,9 +1,11 @@
 ---
 name: data-model-accelerator
-description: Guide data-model design, refactoring and migrations through reviewed entity design, warehouse implementation, semantic modeling, validation and delivery; retain decisions, existing-model reuse and evidence across independently invoked stages.
+description: Start Omni, guide a first visit, and coordinate migration and refactor reviews across both accelerators. Guide data-model design, refactoring and migrations through reviewed entity design, warehouse implementation, semantic modeling, validation and delivery; retain decisions, existing-model reuse and evidence across independently invoked stages.
 ---
 
 # Data Model Accelerator
+
+Use [Start Omni](references/start-omni.md) for first contact, setup and routing. Preserve existing runs, scoped requests and focused fixes. For migrations and refactors check model reuse and downstream effects together. Use `guided_workflow.py joint-assessment --run RUN` for the saved review context. Return artifact-led work to its owner. Never initialize a modeling run for a tour or verified reuse.
 
 Recover the business model behind report-specific transformations. Produce reusable source-to-gold models with evidence and tests that a human can review before promotion. Matching a SaaS report establishes observed agreement, not business authority.
 

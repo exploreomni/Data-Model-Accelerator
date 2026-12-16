@@ -1,4 +1,4 @@
 interface:
   display_name: "Data Model Accelerator"
   short_description: "Refactor legacy BI logic into tested warehouse models"
-  default_prompt: "Use $data-model-accelerator to assess this repository and produce an evidence-backed model, ERD, candidate code, and validation package."
+  default_prompt: "Start Omni with $data-model-accelerator. Guide me through setup, use both reviews for migrations and refactors, and resume saved work in place."

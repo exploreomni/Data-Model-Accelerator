@@ -1,5 +1,7 @@
 # How to run a modeling engagement
 
+Begin with [Start Omni](../skills/data-model-accelerator/references/start-omni.md) for a tour, a migration, a refactor, a new build or a saved project.
+
 Use the accelerator with your coding agent to turn source data and reporting logic into a model that an analytics engineer can run and subject-matter experts can review. Start with one business domain, agree on its meaning, build a candidate, and prove the relevant behavior before expanding.
 
 See the [project overview](../README.md) and [capabilities and limits](CAPABILITIES.md) for the current release scope.

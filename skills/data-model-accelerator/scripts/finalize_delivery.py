@@ -5,16 +5,16 @@ No model generation, source execution, native validation or approval is implied.
 Existing partial exports remain available through delivery_portal.py package.
 """
 import argparse
+from contextlib import ExitStack
 import copy
 import json
-from pathlib import Path
 import sys
-import tempfile
 import zipfile
 
 from ae_common import load_json, require
 import delivery_portal as portal
 import delivery_transfer as transfer
+import workflow_files
 
 _directory_identity = transfer.directory_identity
 _remove_owned_directory = transfer.remove_owned_directory
@@ -102,9 +102,10 @@ def finalize_delivery(state, review, artifact_root, output=None, audience=None, 
         state = copy.deepcopy(state)
         state['workflow']['last_plan'] = plan_tasks(state, artifact_root)
     work = transfer.local_work_directory(working_dir, protected, output)
-    work_identity = _directory_identity(work)
-    staging = Path(tempfile.mkdtemp(prefix='.dma-handoff-', dir=work))
-    staging_identity = _directory_identity(staging)
+    with transfer.private_directory(work):
+        work_identity = _directory_identity(work)
+        staging = transfer.staging_directory(work, '.dma-handoff-')
+        staging_identity = _directory_identity(staging)
     local_verified = False
 
     def check_local():
@@ -112,28 +113,36 @@ def finalize_delivery(state, review, artifact_root, output=None, audience=None, 
                 and _directory_identity(staging) == staging_identity,
                 'Delivery staging directory changed during generation.')
 
+    pins = ExitStack()
     try:
+        pins.enter_context(transfer.private_directory(work))
+        pins.enter_context(transfer.private_directory(staging))
+        check_local()
         archive_path = staging / 'handoff.zip'
         if checkpoint:
             manifest = portal.package_delivery(state, review, artifact_root, archive_path, audience, include, checkpoint=True)
         else:
             manifest = portal.package_delivery(state, review, artifact_root, archive_path, audience, include)
+        pins.enter_context(transfer.private_file(archive_path))
         integrity = portal.verify_delivery(archive_path)
         counts = ({category: sum(row.get('category') == category and row.get('bytes', 0) > 0 for row in manifest['files'])
                    for category in include} if checkpoint else check_selected_delivery(state, review, audience, include, manifest))
         page_check = portal.check_page(archive_path, javascript=javascript)
         check_local()
         handoff = staging / 'handoff'
-        handoff.mkdir()
+        if workflow_files.windows is not None:
+            workflow_files.windows.mkdir_private(handoff)
+            pins.enter_context(transfer.private_directory(handoff))
+        else:
+            handoff.mkdir()
         # Only extract the archive just generated and verified above. Never use
         # extractall on an unverified customer archive or overwrite prior files.
         with zipfile.ZipFile(archive_path) as archive:
             for name in archive.namelist():
                 check_local()
                 destination = portal._path(handoff / portal._relative(name))
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with destination.open('xb') as stream:
-                    stream.write(archive.read(name))
+                workflow_files.run_directory(destination.parent, parents=True)
+                transfer.write_new(destination, archive.read(name))
         check_local()
         design_folder = '03_Design_Documents' if manifest.get('package_layout_version') == 2 else '01_Model'
         from migration_intent import summary as migration_summary
@@ -156,6 +165,7 @@ def finalize_delivery(state, review, artifact_root, output=None, audience=None, 
         local_verified = True
         return transfer.transfer_delivery(staging, output)
     finally:
+        pins.close()
         if not local_verified:
             _remove_owned_directory(staging, staging_identity)
 
@@ -166,7 +176,7 @@ def main(argv=None):
     parser.add_argument('--review')
     parser.add_argument('--artifacts')
     parser.add_argument('--output', help='Exact new version directory; omission uses saved delivery_destination.')
-    parser.add_argument('--working-dir', help='Private local build cache (0700), separate from source/candidate/destination.')
+    parser.add_argument('--working-dir', help='Separate private build cache (0700 on POSIX, current-user-only ACL on Windows).')
     parser.add_argument('--transfer-from', help='Retry a verified local build directory; no state, review or source access needed.')
     parser.add_argument('--audience', choices=sorted(portal.AUDIENCES))
     parser.add_argument('--include', help='Explicit comma-separated subset; omission uses saved selections.')

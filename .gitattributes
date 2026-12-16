@@ -1,3 +1,8 @@
 # Preserve pinned fixture and vendor-license bytes exactly.
 skills/data-model-accelerator/examples/tableau-omni-e2e/input/repo/billing.tds -whitespace
 skills/data-model-accelerator/scripts/schemas/tableau/LICENSE.txt -whitespace
+# Check out reviewed skill and test bytes exactly, even with core.autocrlf enabled.
+skills/** -text
+scripts/** -text
+tests/** -text
+package.json -text

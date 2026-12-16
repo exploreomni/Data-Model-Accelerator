@@ -294,6 +294,74 @@ def _missing(answers):
     return missing
 
 
+def joint_assessment(state):
+    """Read-only guidance over a saved snapshot. Keep advisories out of the revision and approval pins."""
+    answers = state.get('answers', {})
+    intent = answers.get('engagement_type')
+    if intent not in ('migration', 'refactor'):
+        return None
+    from accelerator_start import assessment
+    route = state.get('migration_route', {}) if intent == 'migration' else {}
+    scope = answers.get('migration_scope')
+    if scope not in ENUMS['migration_scope']:
+        scope = None
+    result = assessment(intent, route.get('coordinator', 'dma'), scope=scope)
+    actions = dict(result['actions'])
+    workflow = state.get('workflow', {})
+    design = workflow.get('design') or {}
+    coverage = state.get('readiness', {}).get('platform', {}).get('coverage', {})
+    complete = coverage.get('complete') is True and state.get('source_fingerprint', {}).get('complete') is True
+    contracts = (workflow.get('consumer_contracts') or {}).get('contracts', [])
+    choices = sorted({row['request']['choice'] for row in (workflow.get('frontend_continuations') or {}).get('items', [])})
+    observations = {
+        'source_scan': 'complete' if complete else 'unresolved',
+        'existing_models_in_design': len(design.get('existing_models', [])),
+        'assets_in_design': len(design.get('assets', [])),
+        'recorded_consumers': len({key for row in contracts for key in row['consumer_ids']}),
+        'trusted_output_references': sum(_known(value) for value in answers.get('trusted_outputs') or []),
+        'unresolved_inputs': [key for key in _missing(answers)
+                              if key in ('trusted_outputs', 'retained_behavior', 'corrected_behavior')],
+        'frontend_choices': choices,
+    }
+    if not complete:
+        actions['dma'] += ' Resolve gaps in source coverage before concluding that a binding can be reused.'
+    if observations['existing_models_in_design']:
+        actions['dma'] += ' Check the inventoried models first. Confirm any proposed reuse against the approved evidence.'
+    if answers.get('modeling_scope') == 'omni_native_only':
+        actions['dma'] += ' Preserve the Omni-only scope. Exclude warehouse changes.'
+    if intent == 'refactor':
+        actions['dma'] += ' Distinguish intended corrections from regressions in public fields.'
+    if not observations['trusted_output_references']:
+        actions['oaa'] += ' No trusted output is listed. Check retained evidence before requesting an example.'
+    if observations['recorded_consumers']:
+        actions['oaa'] += ' Reuse the recorded consumer contracts and review affected behavior.'
+    if scope != 'full_dashboard' and result['coordinator'] == 'dma':
+        actions['oaa'] += ' Assess downstream impact only. Leave artifact creation outside this step.'
+    if choices:
+        actions['oaa'] += ' Preserve each existing handoff choice, including deferred work. Do not start another engagement.'
+    if intent == 'migration' and state.get('migration_workbook'):
+        tracker = state['migration_workbook']
+        observations['saved_tracker_status'] = tracker['status']
+        if tracker.get('choice') in ('create', 'use_existing'):
+            actions['oaa'] += ' Use only confirmed Migrate rows from the current first batch. Keep unconfirmed rows on hold.'
+    if route:
+        from migration_routing import current
+        observations.update(method=route['method'], destination=route['destination'],
+                            selected_assets=len(route['assets']), model_gaps=len(route['gap_ids']))
+        try:
+            current(state)
+        except (ValueError, OSError):
+            observations['route'] = 'unresolved'
+            actions = {role: 'Reconcile the saved source and confirmed scope with the coordinator before continuing this work.'
+                       for role in actions}
+        else:
+            observations['route'] = 'retained'
+            if route['coordinator'] == 'oaa':
+                actions['dma'] += ' Return only the named model gaps to the existing OAA project.'
+                actions['oaa'] += ' Keep the selected destination and recheck returned bindings before using them.'
+    return {**result, 'actions': actions, 'observations': observations}
+
+
 def _selection(answers):
     # delivery_destination is private transfer logistics. It must not invalidate
     # source/design/approval or artifact-content bindings when it alone changes.
@@ -1263,6 +1331,8 @@ def main(argv=None):
     route_check = sub.add_parser('assess-migration', help='Check a scoped migration request before modeling intake.')
     route_check.add_argument('--document', type=Path, required=True)
     route_check.add_argument('--comparison', type=Path, help='Paired hashes of source and target binding evidence.')
+    joint_check = sub.add_parser('joint-assessment', help='Show saved migration or refactor assessment guidance without changing the engagement.')
+    joint_check.add_argument('--run', type=Path, required=True)
     preflight.add_argument('--workspace', type=Path, required=True)
     preflight.add_argument('--run', type=Path, help='Also check an existing engagement directory.')
     stage_commands = ('register-domain-classification', 'domain-classification-packet', 'configure-standards', 'preview-standards', 'standards-packet', 'configure-frontend', 'record-frontend-progress', 'record-migration-inventory', 'record-consumer-contracts', 'consumer-review-bindings', 'review-consumer-changes', 'configure-naming', 'record-model-identities', 'check-naming', 'naming-packet', 'configure-migration-intent', 'migration-assessment-bindings', 'record-migration-assessment', 'migration-intent-packet', 'migrate-stages', 'import-design', 'assemble-design', 'record-design-coverage', 'record-design-evidence',
@@ -1341,6 +1411,9 @@ def main(argv=None):
     try:
         if args.command == 'workspace-check':
             print(json.dumps(workflow_files.workspace_check(args.workspace, args.run), indent=2))
+            return 0
+        if args.command == 'joint-assessment':
+            print(json.dumps(joint_assessment(load_engagement(args.run)), indent=2))
             return 0
         if args.command == 'assess-migration':
             from migration_routing import assess
@@ -1430,6 +1503,12 @@ def main(argv=None):
                     print('Confirmed first batch: ' + book['confirmation']['path'])
             for action in state['next_actions']:
                 print('- ' + action['action'])
+            if args.command in ('init', 'start', 'answer', 'assess', 'status', 'resume'):
+                joint = joint_assessment(state)
+                if joint:
+                    print('Assessment guidance only. ' + joint['coordinator'].upper() + ' coordinates. This assessment dispatches no agents.')
+                    for role in ('dma', 'oaa'):
+                        print('- ' + role.upper() + ' | ' + joint['actions'][role])
             print('Assessment is read-only. No execution or business approval is implied.')
         return 2 if render_failed else 0
     except (ValueError, OSError, ImportError, KeyError, TypeError) as error:

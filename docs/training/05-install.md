@@ -10,7 +10,7 @@
 
 Use your organization’s approved assistant. Ask your support contact if one is not available.
 
-If you already have a checkout, point your assistant at its main skill. On Windows 11 x64, use the [no-install setup](../../skills/data-model-accelerator/references/local-setup.md) for intake, review and Omni development-branch changes. For macOS and Linux, use the Python 3.12 setup. Optional host-specific installation is described below.
+For Claude Code, Codex or Cursor, try the [three-step quick start](../../README.md#start-here) first. Say **Start Omni**. For two checkouts, open their parent folder and point the assistant at either AGENTS.md. A guided tour needs no installation. On Windows 11 x64, use the [no-install setup](../../skills/data-model-accelerator/references/local-setup.md) for intake, review and Omni development-branch changes. For macOS and Linux, use the Python 3.12 setup. Optional host-specific installation is described below.
 
 Cloud skill discovery does not prove helper execution or file access. Keep those checks separate.
 
@@ -22,7 +22,7 @@ The required folder is `skills/data-model-accelerator` from the reviewed copy. K
 
 Paths below are relative to your learning folder, except Databricks workspace paths. Compare existing installations before replacing anything.
 
-## 3. Follow one host path
+## 3. Optional host installation for model work
 
 ### Codex
 
@@ -58,7 +58,7 @@ Have your technical partner place the complete reviewed folders in a personal wo
 
 Send this request after selecting the skill:
 
-> Use data-model-accelerator. Identify the exact SKILL.md path you loaded. Report the reviewed source revision, or say if it is unavailable. Read its installation reference and identify a referenced helper file you can access. Compare this installed copy with the reviewed copy using check_installation.py. Report file identity and runtime availability separately. Do not change global settings or overwrite another installation.
+> Start Omni. Check both selected packages for a migration or refactor. For the model package, identify the exact SKILL.md path you loaded. Report the reviewed source revision, or say if it is unavailable. Read its installation reference and identify a referenced helper file you can access. Compare this installed copy with the reviewed copy using check_installation.py. Report file identity and runtime availability separately. Do not change global settings or overwrite another installation.
 
 The preflight compares file identity; it **does not prove the host loaded the skill**. Check the host's invocation indication and the assistant's specific path/reference response too. A copied folder may need the source revision recorded separately.
 

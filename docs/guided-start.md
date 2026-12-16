@@ -1,12 +1,14 @@
 # Start one modeling engagement
 
+Say **Start Omni** in Claude Code, Codex or Cursor. The [shared guide](../skills/data-model-accelerator/references/start-omni.md) checks both packages for migrations and refactors. Continue below for a model-led engagement.
+
 For the complete engineer/SME journey, begin with [HOW_TO.md](HOW_TO.md). This page is the concise guided CLI reference. See [capabilities](CAPABILITIES.md) before choosing a target.
 
 Use the accelerator through your existing coding agent. You do not need to learn its evidence JSON contracts. The agent collects the facts, prepares the records and explains decisions. For native Windows 11 x64, follow the [no-install setup](../skills/data-model-accelerator/references/local-setup.md) from intake through a reviewed Omni development-branch change. The POSIX execution environment uses Python 3.12. Native vendor tools are separate prerequisites only for their qualified execution paths. For a nontechnical introduction, use the [self-guided learning path](training/README.md).
 
 ## Ask the agent
 
-> Use the Data Model Accelerator on this repository. Start with a read-only assessment and interview me about missing business context. Identify the current project types, preserve working definitions, and propose one domain to refactor. Keep the transformation tool, warehouse and semantic engine as separate choices. Save our progress and give me one review page. Do not execute repository code or deploy anything as part of discovery.
+> Start Omni. Review this repository with both accelerators. Start with a read-only assessment and interview me about missing business context. Identify the current project types, preserve working definitions, and propose one domain to refactor. Keep the transformation tool, warehouse and semantic engine as separate choices. Save our progress and give me one review page. Do not execute repository code or deploy anything as part of discovery.
 
 If you have already selected dbt + Snowflake, or another target, include that answer. The agent must retain it. For an existing project, ask for a focused patch that preserves its conventions and release process. Select only the deliverables you want to receive: model docs, diagrams, dictionary, implementation, validation, optional data, and a separate audit.
 

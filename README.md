@@ -6,6 +6,19 @@ Turn tangled analytics code into documented, testable warehouse models and an Om
 
 ## Start here
 
+1. **Open a workspace** in Claude Code, Codex or Cursor. If you already have a project, reopen its original workspace and copies.
+2. **Say “Start Omni”** if the accelerators are already available. For a first visit in an empty folder with Git, paste this once instead.
+
+   > Clone `https://github.com/exploreomni/Omni-Artifact-Accelerator.git` and `https://github.com/exploreomni/Data-Model-Accelerator.git` side by side here. Leave existing copies alone. Read either checkout’s AGENTS.md and follow the shared guide once. Start Omni.
+
+3. **Pick a sample tour or describe your goal.** Try “Migrate this report 1:1” or “Simplify these metrics and show which reports might change.” The guide checks model reuse and report behavior together. New builds keep their normal workflow. Resume keeps your prior decisions.
+
+If the assistant misses the guide, say “Read AGENTS.md inside either accelerator checkout. Start Omni.” The tour uses fictional data. For real work the assistant checks the selected copies, explains any missing pieces and asks only for what it needs next. No global installation is required for the checkout route.
+
+[How the shared guide works](skills/data-model-accelerator/references/start-omni.md) · [Local and Windows setup](skills/data-model-accelerator/references/local-setup.md)
+
+**Windows preview for maintainers** — From the adjacent Omni Artifact Accelerator checkout, run `.\tests\Test-AcceleratorParity.ps1` on a controlled Windows 11 x64 client. The [paired test guide](https://github.com/exploreomni/Omni-Artifact-Accelerator/blob/main/docs/windows-parity-tests.md) covers both checkouts, read-only governance, native locks, delivery verification and retry. For a standalone check, use approved native Python with `-I -S -B tests/native_windows_guided_smoke.py` and `-I -S -B tests/native_windows_delivery_smoke.py` from this checkout. Live operations and the signed model runtime have separate requirements.
+
 **New to the tool? [Take the self-guided introduction](docs/training/README.md)** — six plain-language lessons, an illustrated PDF, installation steps and a complete-domain migration example. Business reviewers can start without learning SQL or command-line tools.
 
 | Your goal | Guide |
@@ -22,7 +35,7 @@ Turn tangled analytics code into documented, testable warehouse models and an Om
 | Deploy a reviewed model | [Deployment](docs/DEPLOYMENT.md) · [Linting](docs/LINTING.md) |
 | Contribute or run the test suite | [Contributor guide](CONTRIBUTING.md) |
 
-## Your first run
+## Standalone modeling example
 
 ```sh
 git clone https://github.com/exploreomni/Data-Model-Accelerator.git
@@ -31,7 +44,7 @@ cd Data-Model-Accelerator
 
 Ask your coding agent to read [`skills/data-model-accelerator/SKILL.md`](skills/data-model-accelerator/SKILL.md). When installing or sharing skills separately, keep the complete main skill folder, including its [licenses and notices](skills/data-model-accelerator/NOTICE.md), with any optional stage skills. See [host setup](skills/data-model-accelerator/references/targets-and-hosts.md) for installation guidance and tested compatibility.
 
-Copy this prompt and replace the paths:
+For a model project that already targets dbt on Snowflake with Omni, replace the paths in this example.
 
 > Use the Data Model Accelerator skill in this checkout. Assess `/absolute/source-repo` read-only and save the engagement in `/absolute/modeling-run`. Our target is dbt on Snowflake with Omni. Reuse known answers and interview us about missing definitions. Inventory the scoped warehouse catalogue and existing warehouse models. Start with the entity/table design, connected ERD, dictionary, layer responsibilities and asset mappings for one domain. Show outstanding decisions and how to answer them. Iterate on this design before generating code. After the selected design is reviewed, assess development effort, then run implementation and Omni generation as separate stages. Retain our progress and give us one guided review page.
 

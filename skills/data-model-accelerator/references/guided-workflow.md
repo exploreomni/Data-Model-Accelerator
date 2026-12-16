@@ -6,6 +6,8 @@ This helper supports the POSIX workflow and [native Windows intake, review and h
 
 ## One local start path
 
+Use [Start Omni](start-omni.md) first. Once a modeling run exists, `guided_workflow.py joint-assessment --run RUN` shows both reviews for migration or refactoring without changing state. Review existing consumers even for model-only scope. Artifact production still requires the existing continuation decision.
+
 From the accelerator checkout, run:
 
 ```sh

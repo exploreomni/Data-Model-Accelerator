@@ -1,5 +1,9 @@
 # Use an existing checkout with no installation
 
+For a first visit, open the approved workspace and say **Start Omni**. Follow the [shared guide](start-omni.md) once. The assistant checks the requested operations, uses a permitted local parent outside both checkouts and preserves prior decisions. The commands below are assistant diagnostics.
+
+## Recover existing work
+
 Open the folder that contains the approved accelerator checkout in your coding assistant. A complete skill folder also works. The same prompt applies on Windows, macOS and Linux:
 
 > Use the Data Model Accelerator and Omni Artifact Accelerator from my local copies. Nothing can be installed. Continue from my saved answers, model decisions and existing source captures. Check which operations work in this workspace, use the normal review gates and tell me the exact next step if something is blocked.
