@@ -40,6 +40,8 @@ For each proposed field, supply the effective definition through the authored wo
 
 ## Check the dependency order
 
+For a new Looker dashboard migration, use OAA's `omni_wave_parity.migration_portfolio(groups)` as the complete portfolio. Preserve its `looker_regression` registration. Review the [scoped regression checks](omni-migration-waves.md#scope-existing-looker-dashboard-regression) before merge. If the current host cannot verify the registration, hold the operation. Keep previously saved untyped waves on their original workflow.
+
 `plan` returns exact proposed model additions and a separate sequence for each document. Reuse does not require an empty wave. Keep all changes private until separately approved. For reviewed new merge and prior-period helper definitions, use the OAA population proof. Require at least 100,000 rows or 110% of the full count rounded up, whichever is greater. An increased limit still needs a fresh run against the proposed query. Do not raise the existing validation probe cap. Review changed figures with the business owner.
 
 `prepare_branch(audit, main, branch_id, wave_id, portfolio)` checks a build proposal with the existing wave validator. Supply an independently inventoried portfolio and the ID of a verified new development branch. The pilot does not create the branch or execute the proposal. Preserve the baseline, authored and resolved changes, review hash, intended file order and approvals. A subsequent authorized host must verify freshness, branch ownership, add-only changes, model validation, affected and neighboring tiles, access and approval before any merge. Reconcile uncertain writes through the existing wave mechanism.
