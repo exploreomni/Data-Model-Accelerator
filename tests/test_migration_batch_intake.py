@@ -3,6 +3,7 @@ import copy
 from contextlib import contextmanager
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -128,6 +129,49 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(p.returncode,0,p.stderr)
             self.assertNotIn('never_emit_this_value',p.stdout+p.stderr)
             self.assertTrue(json.loads(p.stdout)['parity_ready'])
+
+    def test_preflight_profiles_are_explicit_and_bound_to_each_observed_origin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            if sys.platform == 'darwin':
+                (folder / 'Library/Application Support').mkdir(mode=0o700, parents=True)
+            env = {k: v for k, v in os.environ.items() if k.upper() in ('WINDIR', 'SYSTEMROOT', 'PATH')}
+            env.update(HOME=str(folder), LOCALAPPDATA=str(folder), USERPROFILE=str(folder),
+                       SIGMA_CLIENT_SECRET='ambient', OMNI_API_TOKEN='ambient')
+            req = folder / 'request.json'
+            selected = dict(CONFIG, credential_names=['SIGMA_CLIENT_ID', 'SIGMA_CLIENT_SECRET', 'OMNI_API_TOKEN'])
+            for provider, role in [('sigma', 'source'), ('omni', 'target')]:
+                origin = 'https://' + role + '.example.invalid'
+                selected[role + '_origin'] = origin
+                selected[role] = dict(CONFIG[role], origin=origin)
+                subprocess.run([sys.executable, '-I', '-S', '-B', str(SCRIPT.with_name('api_setup.py')),
+                                'prepare', '--provider', provider, '--profile', 'shop', '--origin', origin],
+                               capture_output=True, check=True, env=env)
+            root = folder / 'Library/Application Support' if sys.platform == 'darwin' else folder
+            root = root / '.omni-accelerator-credentials'
+            command = [sys.executable, '-I', '-S', '-B', str(SCRIPT.with_name('migration_preflight.py')),
+                       '--request', str(req), '--source-api-profile', 'sigma=shop', '--omni-api-profile', 'shop']
+
+            def run(expected):
+                req.write_text(json.dumps(selected))
+                result = subprocess.run(command, env=env, capture_output=True)
+                self.assertNotIn(b'private-example', result.stdout + result.stderr)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                return result.stdout
+
+            run(2)
+            for path in root.glob('*-shop.env'):
+                raw = path.read_bytes()
+                for name in selected['credential_names']:
+                    field = name.encode() + b'='
+                    raw = raw.replace(field, field + b'private-example')
+                path.write_bytes(raw)
+            result = json.loads(run(0))
+            self.assertFalse(result['missing_credentials'] or result['write_authorized'])
+            selected['source_origin'] = 'https://another.example.invalid'
+            run(2)
+            selected['source']['origin'] = selected['source_origin']
+            run(2)
 
     def test_scoped_looker_account_gets_only_configured_attributes(self):
         from unittest.mock import MagicMock

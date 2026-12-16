@@ -201,7 +201,7 @@ def _private_sd(directory):
             api.LocalFree(sid_text)
 
 
-def _private(handle, directory):
+def _private(handle, directory, *, editor_save=False):
     api, owner, acl, sd = _api(), PTR(), PTR(), PTR()
     status = api.GetSecurityInfo(handle, 1, 5, C.byref(owner), None, C.byref(acl), None, C.byref(sd))
     if status:
@@ -209,7 +209,10 @@ def _private(handle, directory):
     try:
         control, revision, info = U16(), U32(), AclInfo()
         _ok(api.GetSecurityDescriptorControl(sd, C.byref(control), C.byref(revision)))
-        if not acl or not (control.value & 0x1000):  # protected DACL
+        # An editor may replace a file with one inheriting the protected
+        # parent's only ACE. Only read_private pins and rechecks that parent.
+        inherited_ok = editor_save and not directory
+        if not owner or not acl or not control.value & 4 or not (control.value & 0x1000 or inherited_ok):
             raise ValueError('private_windows_dacl_required')
         _ok(api.GetAclInformation(acl, C.byref(info), C.sizeof(info), 2))
         if info.count != 1:
@@ -217,9 +220,12 @@ def _private(handle, directory):
         address = PTR()
         _ok(api.GetAce(acl, 0, C.byref(address)))
         ace = AllowedAce.from_address(address.value)
+        allowed_flags = (3,) if directory else (0,)
+        if inherited_ok:
+            allowed_flags += (0x10,)  # INHERITED_ACE
         with _current_sid() as sid:
             if (not api.EqualSid(owner, sid) or ace.type != 0 or ace.rights != FULL_ACCESS
-                    or ace.flags != (3 if directory else 0)
+                    or ace.flags not in allowed_flags
                     or not api.EqualSid(address.value + AllowedAce.sid_start.offset, sid)):
                 raise ValueError('current_user_only_windows_acl_required')
     finally:
@@ -368,25 +374,43 @@ def read(root, relative, maximum, *, private=False):
         # old object. In-place writes still conflict with this sharing mode.
         with _child(parent, name, READ_DATA | READ_ATTR, directory=False,
                     private=private, share=SHARE_READ | SHARE_DELETE) as handle:
-            before = _info(handle, directory=False)
-            size = (before.size_high << 32) | before.size_low
-            if size > maximum:
-                raise ValueError('windows_bounded_regular_file_required')
-            result = bytearray()
-            buffer = C.create_string_buffer(min(65536, maximum + 1))
-            while True:
-                count = U32()
-                _ok(_api().ReadFile(handle, buffer, min(len(buffer), maximum + 1 - len(result)), C.byref(count), None))
-                if not count.value:
-                    break
-                result.extend(buffer.raw[:count.value])
-                if len(result) > maximum:
-                    raise ValueError('windows_file_too_large')
-            after = _info(handle, directory=False, after_read=True)
-            if (len(result) != size or before.size_low != after.size_low or before.size_high != after.size_high
-                    or tuple(before.modified) != tuple(after.modified)):
-                raise ReadChanged('windows_input_changed_during_read')
-            return bytes(result)
+            return _read_handle(handle, maximum)
+
+
+def _read_handle(handle, maximum):
+    before = _info(handle, directory=False)
+    size = (before.size_high << 32) | before.size_low
+    if size > maximum:
+        raise ValueError('windows_bounded_regular_file_required')
+    result = bytearray()
+    buffer = C.create_string_buffer(min(65536, maximum + 1))
+    while True:
+        count = U32()
+        _ok(_api().ReadFile(handle, buffer, min(len(buffer), maximum + 1 - len(result)), C.byref(count), None))
+        if not count.value:
+            break
+        result.extend(buffer.raw[:count.value])
+        if len(result) > maximum:
+            raise ValueError('windows_file_too_large')
+    after = _info(handle, directory=False, after_read=True)
+    if (len(result) != size or before.size_low != after.size_low or before.size_high != after.size_high
+            or tuple(before.modified) != tuple(after.modified)):
+        raise ReadChanged('windows_input_changed_during_read')
+    return bytes(result)
+
+
+def read_private(path, maximum):
+    """Read an owner-only file, including an editor save in a private folder."""
+    path = canonical_path(path)
+    with pinned_directory(path.parent, private_root=True) as parent:
+        # Deny write and delete sharing while verifying and reading one handle.
+        with _child(parent.handle, path.name, READ_DATA | READ_ATTR | READ_CONTROL,
+                    directory=False, share=SHARE_READ) as handle:
+            _private(handle, False, editor_save=True)
+            data = _read_handle(handle, maximum)
+            _private(handle, False, editor_save=True)
+            _private(parent.handle, True)
+            return data
 
 
 def read_path(path, maximum):

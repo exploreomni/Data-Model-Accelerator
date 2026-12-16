@@ -50,7 +50,9 @@ class StartTests(unittest.TestCase):
         result = START.start()
         name = SCRIPTS.parent.name
         self.assertIn(name, [START.NAMES[key] for key in result['ready_skills']])
-        self.assertEqual(list(result['choices']), ['tour', 'migration', 'refactor', 'net-new', 'resume'])
+        self.assertEqual(list(result['choices']), ['tour', 'migration', 'pre-migration-refactor', 'net-new'])
+        saved = self.cli('oaa', '--saved-work')
+        self.assertEqual(list(saved['choices']), [*result['choices'], 'resume'])
         root = SCRIPTS.parents[2]
         for path in (root / 'README.md', root / 'AGENTS.md', root / 'CLAUDE.md',
                      SCRIPTS.parent / 'agents/openai.yaml', SCRIPTS.parent / 'SKILL.md'):

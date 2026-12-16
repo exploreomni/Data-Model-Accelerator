@@ -13,11 +13,12 @@ import sys
 START_PROTOCOL = 'omni-start-v1'
 CHOICES = {
     'tour': 'Take a guided tour with sample data',
-    'migration': 'Migrate from another BI platform',
-    'refactor': 'Refactor an existing environment',
-    'net-new': 'Build something new',
-    'resume': 'Resume saved work',
+    'migration': 'Lift and shift an existing BI environment to Omni',
+    'pre-migration-refactor': 'Refactor your environment before migrating',
+    'net-new': 'Create a new Omni artifact',
 }
+INTENTS = (*CHOICES, 'welcome', 'refactor', 'resume', 'repair')
+MIGRATIONS = ('migration', 'pre-migration-refactor')
 NAMES = {'oaa': 'omni-artifact-accelerator', 'dma': 'data-model-accelerator'}
 CHECKOUTS = {'oaa': 'Omni-Artifact-Accelerator', 'dma': 'Data-Model-Accelerator'}
 REVIEWS = {
@@ -28,7 +29,7 @@ REVIEWS = {
 
 def assessment(intent, coordinator, *, scope=None):
     """One owner for the run, two independent reviews of the selected scope."""
-    if coordinator not in NAMES or intent not in ('migration', 'refactor'):
+    if coordinator not in NAMES or intent not in (*MIGRATIONS, 'refactor'):
         raise ValueError('Select an existing migration or refactor coordinator.')
     if intent == 'migration':
         model = ('Compare the selected source logic, grain, joins, filters and access with existing '
@@ -40,6 +41,9 @@ def assessment(intent, coordinator, *, scope=None):
                  'Identify changed fields and preserve public contracts.')
         artifact = ('Map each affected field to dependent queries, workbooks, dashboards, reports and Apps. '
                     'Compare results, controls and access before and after, including unchanged totals at different grains.')
+        if intent == 'pre-migration-refactor':
+            model += ' Start with read-only comparison. Carry approved findings into the same migration.'
+            artifact += ' Retain the original behavior as the baseline for migration.'
     return {'intent': intent, 'coordinator': coordinator, 'scope': scope,
             'actions': {'dma': model, 'oaa': artifact},
             'review_only': True, 'agents_dispatched': False, 'authorizes_write': False,
@@ -50,7 +54,8 @@ class SetupSelectionError(ValueError):
     """A recovery instruction with no untrusted file content or path values."""
 
 
-def _setup(options, workspace, inspect_root, work_parent, need, observed, route, manifest):
+def _setup(options, workspace, inspect_root, work_parent, need, observed, route, manifest,
+           source_route, omni_route, operation_route, interview):
     # Load only the first-party verifier next to this entry, never a script
     # discovered in a companion, reference, customer project or current directory.
     here = Path(__file__).absolute()
@@ -83,16 +88,26 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
     result = module.inspect_setup(inspect_root if inspect_root is not None else here.parents[2], **options)
     if manifest is not None:
         result['release'] = module.check_manifest(result, manifest)
+    guidance = None
     if inspect_root is None:
+        overrides = module.operation_routes(route, source_route, omni_route, operation_route)
+        if interview is not None and result['pair'] != 'entry_mismatch':
+            guidance, observed = module.migration_interview(*interview, need, observed, route, overrides)
+            # Keep platform safeguards for every proposed read, even on a first
+            # prompt where the host has yet to request an explicit operation.
+            accounts = [key for key, step in guidance.get('operations', {}).items() if 'account' in step]
+            need = tuple(dict.fromkeys([*need, *accounts]))
         result['task'] = module.check_task(result, work_parent if work_parent is not None else workspace,
-                                           need, observed, route)
-    return result
+                                           need, observed, route, overrides=overrides)
+    return result, guidance
 
 
 def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
-          work_parent=None, need=(), observed=(), route='auto', release_manifest=None, project_manifest=None, **options):
+          work_parent=None, need=(), observed=(), route='auto', release_manifest=None, project_manifest=None,
+          saved_work=False, source=None, source_route=None, omni_route=None, operation_route=(),
+          connections=None, **options):
     """Return the next host instruction without opening a project or contacting a service."""
-    if intent not in (*CHOICES, 'welcome', 'repair') or focus not in (None, 'models', 'artifacts'):
+    if intent not in INTENTS or focus not in (None, 'models', 'artifacts'):
         raise ValueError('Unknown work choice.')
     if focus and intent in ('resume', 'welcome', 'tour'):
         raise SetupSelectionError('Use the saved scope on resume. Select a focus only for a work request.')
@@ -110,9 +125,12 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     manifest = project_manifest if intent == 'resume' else release_manifest
     if intent == 'resume' and release_manifest is not None and project_manifest is None:
         raise SetupSelectionError('Resume with the original project pair. Keep the current default for new starts.')
-    setup = _setup(options, workspace, inspect_root, work_parent, need, observed, route, manifest)
+    interview = (source, connections) if intent in MIGRATIONS else None
+    setup, guidance = _setup(options, workspace, inspect_root, work_parent, need, observed, route,
+                             manifest=manifest, source_route=source_route, omni_route=omni_route,
+                             operation_route=operation_route, interview=interview)
     ready = [key for key in NAMES if setup[key]['status'] == 'ready']
-    paired = intent in ('migration', 'refactor')
+    paired = intent in (*MIGRATIONS, 'refactor')
     result = {'protocol': START_PROTOCOL, 'intent': intent, 'setup': setup,
               'ready_skills': ready, 'paired_assessment': paired, 'authorizes_write': False,
               'agents_dispatched': False, 'created_project': False}
@@ -123,7 +141,10 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         return dict(result, next_action='review_installation',
                     message='Review missing or changed files. Select a trusted copy before starting work.')
     if intent == 'welcome':
-        return dict(result, next_action='choose', choices=CHOICES,
+        choices = dict(CHOICES)
+        if saved_work is True:
+            choices['resume'] = 'Resume saved work'
+        return dict(result, next_action='choose', choices=choices,
                     message='Welcome to Omni Accelerators. What would you like to do? You can also describe your goal.')
     if intent == 'resume':
         return dict(result, next_action='resume_existing',
@@ -141,7 +162,8 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     review = assessment(intent, owner, scope=focus)
     unavailable = [key for key in review['actions'] if key not in ready]
     review['instructions'] = {
-        key: str(Path(setup[key]['root']) / NAMES[key] / 'references' / REVIEWS[intent][key])
+        key: str(Path(setup[key]['root']) / NAMES[key] / 'references' /
+                 REVIEWS['refactor' if intent == 'pre-migration-refactor' else intent][key])
         for key in ready
     }
     review['pending_evidence'] = list(review['actions'])
@@ -150,11 +172,16 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     elif focus == 'artifacts':
         review['actions']['dma'] += ' Check reuse only. Return any gap to the artifact owner.'
     next_action = 'recover' if owner not in ready else 'partial_assessment' if unavailable else 'assess_together'
+    message = 'What should we simplify, and which results or behaviors need to stay the same?'
+    if next_action == 'recover':
+        message = 'Recover the selected coordinator before starting this review. Preserve the original scope.'
+    elif guidance is not None:
+        result['interview'] = guidance
+        message = guidance['message']
+        if intent == 'pre-migration-refactor':
+            review['follow_up'] = 'Carry approved findings into migration in this project with the same coordinator.'
     return dict(result, coordinator=owner, joint_assessment=review, next_action=next_action,
-                pending_setup=unavailable,
-                message=('Which existing analysis should we migrate, and what needs to stay the same?'
-                         if intent == 'migration' else
-                         'What should we simplify, and which results or behaviors need to stay the same?'))
+                pending_setup=unavailable, message=message)
 
 
 def diagnostic(result):
@@ -175,12 +202,19 @@ def diagnostic(result):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--intent', choices=(*CHOICES, 'welcome', 'repair'), default='welcome')
+    parser.add_argument('--intent', choices=INTENTS, default='welcome')
+    parser.add_argument('--saved-work', action='store_true', help='Show Resume only for known prior work')
+    parser.add_argument('--source', '--source-platform', help='Already named source platform. Never supply a URL or credential.')
+    parser.add_argument('--connections-stdin', action='store_true',
+                        help='Read nonsecret connector labels and observations as JSON from the host')
     parser.add_argument('--focus', choices=('models', 'artifacts'), help='Explicit limited scope only')
     parser.add_argument('--host', choices=('claude_code', 'codex', 'cursor', 'unknown'), default='unknown')
     parser.add_argument('--workspace', type=Path, help='Approved parent of the two conventionally named checkouts')
     parser.add_argument('--work-parent', type=Path, help='Existing approved project parent outside the selected checkouts')
     parser.add_argument('--route', default='auto', choices=('auto', 'mcp', 'cli', 'api', 'offline'))
+    for side in ('source', 'omni'):
+        parser.add_argument('--' + side + '-route', choices=('auto', 'mcp', 'cli', 'api', 'offline'))
+    parser.add_argument('--operation-route', action='append', default=[], help='Override one OPERATION=ROUTE')
     parser.add_argument('--need', action='append', default=[], help='One requested operation per flag, in order')
     parser.add_argument('--observed', action='append', default=[], help='One host-observed route:operation. Advisory only.')
     parser.add_argument('--inspect-root', type=Path, help='Inspect an existing skills directory as data only')
@@ -192,10 +226,15 @@ def main(argv=None):
         parser.add_argument('--diagnostic', action='store_true', help='Print only redacted setup state')
         args = vars(parser.parse_args(argv))
         redacted = args.pop('diagnostic')
+        if args.pop('connections_stdin') and args['intent'] in MIGRATIONS and args['source']:
+            raw = sys.stdin.buffer.read(65537)
+            if len(raw) > 65536:
+                raise SetupSelectionError('Use a smaller nonsecret account summary.')
+            args['connections'] = json.loads(raw.decode('utf-8-sig'))
         result = start(**args)
         if redacted:
             result = diagnostic(result)
-    except (OSError, ValueError, ImportError, SyntaxError) as error:
+    except (OSError, ValueError, ImportError, SyntaxError, RecursionError) as error:
         print(json.dumps({'protocol': START_PROTOCOL, 'next_action': 'recover', 'authorizes_write': False,
                           'message': str(error) if isinstance(error, SetupSelectionError) else
                           'Check the selected copy, readable setup files and supported Python. Keep saved work intact.'}))

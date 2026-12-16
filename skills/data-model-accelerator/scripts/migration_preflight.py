@@ -379,10 +379,43 @@ def contribution_check(repository):
             'observed_repository': observed['nameWithOwner'].casefold(), 'viewer_permission': observed['viewerPermission']}
 
 
+def _credential_presence(spec, args):
+    """Check locally selected profiles without copying values into the assessment."""
+    names = credential_names(spec.get('credential_names', []))
+    present = {name: bool(os.environ.get(name)) for name in names}
+    selections = []
+    if args.source_api_profile is not None:
+        provider, separator, label = args.source_api_profile.partition('=')
+        require(separator and provider != 'omni', 'invalid_source_profile')
+        selections.append(('source', provider, label))
+    if args.omni_api_profile is not None:
+        selections.append(('target', 'omni', args.omni_api_profile))
+    if args.env_file:
+        require(not selections, 'choose_env_or_profiles')
+        values = load_env(read_bytes(args.env_file, 1024 * 1024), names)
+        present.update({key: bool(value) for key, value in values.items()})
+    if selections:
+        path = Path(__file__).resolve().with_name('api_setup.py')
+        module = importlib.util.spec_from_file_location('preflight_api_setup', path)
+        helper = importlib.util.module_from_spec(module)
+        module.loader.exec_module(helper)
+        for role, provider, label in selections:
+            origin = spec.get(role + '_origin')
+            needed = set(names).intersection(helper.KEYS.get(provider, ()))
+            require(needed and origin and spec[role].get('origin') == origin, 'unbound_profile')
+            # Replace even missing optional keys. Never combine credentials for
+            # one account with values inherited from another host session.
+            available = set(helper.credentials(provider, label, origin))
+            present.update({name: name in available for name in needed})
+    return present
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--request', required=True)
     parser.add_argument('--env-file')
+    parser.add_argument('--source-api-profile', help='Explicit provider=profile for the observed source origin')
+    parser.add_argument('--omni-api-profile', help='Explicit profile for the observed Omni target origin')
     parser.add_argument('--clone')
     parser.add_argument('--model-parsers', action='store_true')
     parser.add_argument('--model-git-remote', help='Optional approved HTTPS model Git remote to inspect read-only')
@@ -391,15 +424,12 @@ def main():
     args = parser.parse_args()
     try:
         spec = load_json(args.request)
+        credentials = _credential_presence(spec, args)
         if args.model_git_remote or args.model_git_branch:
             require(args.model_git_remote and args.model_git_branch, 'model_remote_and_branch_required')
             spec['model_git'] = model_git_probe(args.model_git_remote, args.model_git_branch)
         if args.contribution_repository:
             spec['contribution'] = contribution_check(args.contribution_repository)
-        names = credential_names(spec.get('credential_names', []))
-        credentials = {name: os.environ.get(name) for name in names}
-        if args.env_file:
-            credentials.update(load_env(read_bytes(args.env_file, 1024 * 1024), names))
         result = assess(spec, credentials, clone=args.clone, full=args.model_parsers)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
         parser.exit(2, 'Migration preflight could not verify the supplied inputs. Check the request schema and local paths.\n')

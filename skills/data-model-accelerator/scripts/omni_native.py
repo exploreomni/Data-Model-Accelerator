@@ -227,11 +227,16 @@ class _NoRedirect(HTTPRedirectHandler):
 
 class HTTPSOmniTransport:
     """TLS verification on; redirects and environment proxies off; no raw errors."""
-    def __init__(self, instance_url, token_env='OMNI_API_TOKEN', timeout=20):
+    def __init__(self, instance_url, token_env='OMNI_API_TOKEN', timeout=20, *, api_profile=None):
         self.instance_url = _instance(instance_url)
         _need(type(token_env) is str and re.fullmatch(r'[A-Z][A-Z0-9_]{0,80}', token_env), 'transport.token_env')
         _need(type(timeout) is int and 1 <= timeout <= 30, 'transport.timeout_bounds')
-        self._token = os.environ.get(token_env)
+        # Bind once per operation. A new operation rechecks a saved correction.
+        if api_profile is not None:
+            from api_setup import credentials
+            self._token = credentials('omni', api_profile, self.instance_url)['OMNI_API_TOKEN']
+        else:
+            self._token = os.environ.get(token_env)
         _need(self._token is None or ('\r' not in self._token and '\n' not in self._token), 'transport.token_invalid')
         self.timeout = timeout
         self._opener = build_opener(ProxyHandler({}), HTTPSHandler(context=ssl.create_default_context()), _NoRedirect())
@@ -387,11 +392,11 @@ def _policy(policy_path, candidate_root, destination_id, target, *, model_operat
     return policy, digest
 
 
-def _transport(policy, target, supplied):
+def _transport(policy, target, supplied, *, api_profile=None):
     if supplied is not None:
         return supplied, 'simulation'
     _need(policy['mode'] == 'live', 'runner.simulation_requires_injected_transport')
-    return HTTPSOmniTransport(target['instance_url']), 'live'
+    return HTTPSOmniTransport(target['instance_url'], api_profile=api_profile), 'live'
 
 
 def _approval(request, policy, digest, envelope):
@@ -847,7 +852,7 @@ def _query(transport, request, journal, authorize):
     return dict(evidence, pending=True)
 
 
-def run(request, *, policy_path, candidate_root, approval=None, transport=None):
+def run(request, *, policy_path, candidate_root, approval=None, transport=None, api_profile=None):
     """Run exact reviewed work. Supplying any transport forces simulation labels."""
     report = {'schema_version': 1, 'kind': 'omni_native_receipt', 'contract_version': CONTRACT,
               'status': 'blocked', 'execution_mode': 'simulation' if transport is not None else 'live',
@@ -870,7 +875,7 @@ def run(request, *, policy_path, candidate_root, approval=None, transport=None):
             report.update(query_mode=request['query_mode'],
                           query_lane='native_compilation' if request['query_mode'] == 'plan' else 'modeled_query_execution',
                           timezone=request['timezone'])
-        client, mode = _transport(policy, request['target'], transport); report['execution_mode'] = mode
+        client, mode = _transport(policy, request['target'], transport, api_profile=api_profile); report['execution_mode'] = mode
         if mode == 'live' and not client.available:
             report.update(status='pending', code='credentials.unavailable'); return report
         def authorize():
@@ -1004,11 +1009,11 @@ def verify_receipt(request, receipt, policy_sha256):
     return result
 
 
-def inspect_remote(target, *, policy_path, candidate_root, destination_id, transport=None):
+def inspect_remote(target, *, policy_path, candidate_root, destination_id, transport=None, api_profile=None):
     """Read-only bootstrap snapshot; raw remote YAML must stay private."""
     target = validate_target(target)
     policy, _ = _policy(policy_path, candidate_root, destination_id, target, model_operation='inspect')
-    client, mode = _transport(policy, target, transport)
+    client, mode = _transport(policy, target, transport, api_profile=api_profile)
     if mode == 'live' and not client.available:
         return {'schema_version': 1, 'kind': 'omni_remote_snapshot', 'status': 'pending', 'code': 'credentials.unavailable'}
     state = _state(client, target)
@@ -1042,12 +1047,12 @@ def _reconstructs_effective(schema, authored, effective):
     return True
 
 
-def inspect_destination(request, *, policy_path, candidate_root, transport=None):
+def inspect_destination(request, *, policy_path, candidate_root, transport=None, api_profile=None):
     """Collect a branch-effective baseline and verify a separately exported authored inventory."""
     from omni_destination import capture, review_destination
     target = validate_target(request['target'])
     policy, _ = _policy(policy_path, candidate_root, request['destination_id'], target, model_operation='inspect')
-    client, mode = _transport(policy, target, transport)
+    client, mode = _transport(policy, target, transport, api_profile=api_profile)
     if mode == 'live' and not client.available:
         return {'status': 'pending', 'code': 'credentials.unavailable'}
     first = _state(client, target)
@@ -1084,7 +1089,7 @@ def inspect_destination(request, *, policy_path, candidate_root, transport=None)
     return capture(target, reconciled, effective)
 
 
-def run_reviewed_variants(requests, *, policy_path, candidate_root, approvals, transport=None):
+def run_reviewed_variants(requests, *, policy_path, candidate_root, approvals, transport=None, api_profile=None):
     """At most two independently signed variants; never generate/apply autofix."""
     _need(type(requests) is list and 1 <= len(requests) <= 2 and type(approvals) is list
           and len(requests) == len(approvals), 'repair.bounded_reviewed_variants_required')
@@ -1100,7 +1105,7 @@ def run_reviewed_variants(requests, *, policy_path, candidate_root, approvals, t
                     or request['target'] != requests[0]['target']):
                 return {'status': 'requires_review', 'attempts': results, 'automatic_fixes_applied': False}
         result = run(request, policy_path=policy_path, candidate_root=candidate_root,
-                     approval=approvals[index], transport=transport)
+                     approval=approvals[index], transport=transport, api_profile=api_profile)
         results.append(result)
         if result['status'] != 'failed':
             break
@@ -1125,6 +1130,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('inspect', 'inspect-destination', 'run', 'bindings', 'repair', 'wave-plan', 'wave-assess'))
     parser.add_argument('--request', type=Path, required=True)
+    parser.add_argument('--omni-api-profile', help='Optional private profile bound to the approved instance')
     parser.add_argument('--policy', type=Path, help='operator policy required for native actions')
     parser.add_argument('--candidate-root', type=Path, required=True)
     parser.add_argument('--approval', type=Path)
@@ -1158,18 +1164,21 @@ def main(argv=None):
                               'request_sha256':prepared['request_sha256'],'native_verified':False}
         elif args.action == 'inspect':
             result = inspect_remote(request['target'], policy_path=args.policy, candidate_root=args.candidate_root,
-                                    destination_id=request['destination_id'])
+                                    destination_id=request['destination_id'], api_profile=args.omni_api_profile)
         elif args.action == 'inspect-destination':
-            result = inspect_destination(request, policy_path=args.policy, candidate_root=args.candidate_root)
+            result = inspect_destination(request, policy_path=args.policy, candidate_root=args.candidate_root,
+                                         api_profile=args.omni_api_profile)
         elif args.action == 'bindings':
             request = validate_request(request)
             _, digest = _policy(args.policy, args.candidate_root, request['destination_id'], request['target'],
                                 model_operation=request['operation'], query_mode=request.get('query_mode'))
             result = request_bindings(request, digest)
         elif args.action == 'repair':
-            result = run_reviewed_variants(request, policy_path=args.policy, candidate_root=args.candidate_root, approvals=approval)
+            result = run_reviewed_variants(request, policy_path=args.policy, candidate_root=args.candidate_root,
+                                           approvals=approval, api_profile=args.omni_api_profile)
         else:
-            result = run(request, policy_path=args.policy, candidate_root=args.candidate_root, approval=approval)
+            result = run(request, policy_path=args.policy, candidate_root=args.candidate_root,
+                         approval=approval, api_profile=args.omni_api_profile)
         _private_file(outside(args.output, (args.candidate_root,)), result)
         if args.action in ('wave-plan','wave-assess'):
             print(json.dumps({'status':result.get('status','offline_assessed'),'native_verified':False,

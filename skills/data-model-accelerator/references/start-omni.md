@@ -9,14 +9,17 @@ For “Start Omni”, “help me get started” or an unclear first visit, show 
 > Welcome to Omni Accelerators. What would you like to do?
 >
 > 1. Take a guided tour with sample data
-> 2. Migrate from another BI platform
-> 3. Refactor an existing environment
-> 4. Build something new
-> 5. Resume saved work
+> 2. Lift and shift an existing BI environment to Omni
+> 3. Refactor your environment before migrating
+> 4. Create a new Omni artifact
 >
 > Pick a number or describe your goal in your own words.
 
-Accept a number in context. Skip the menu when the goal is clear. Ask one missing question at a time, using business language. Never ask the user to choose an accelerator. Preserve the original request, scope and constraints. Show the next useful result and any real blocker.
+Show **Resume saved work** only for known prior work (`--saved-work`). Interpret numbers only against the menu the person actually saw. In an older session, choice 3 can mean a standalone refactor and choice 5 can mean resume. When the menu is unknown, clarify the goal in words. Skip the menu for a clear goal. Ask one missing question at a time. Never ask the user to choose an accelerator. Preserve the original request, scope and constraints.
+
+- **Lift and shift** selects `--intent migration` and preservation. Honor an explicit redesign request. For a general migration, resolve the treatment using the existing workflow.
+- **Refactor before migrating** selects `--intent pre-migration-refactor`. Start with a read-only review of shared logic and affected reports. Keep the owner and the original behavior baseline. Carry only approved findings into migration under that same project. Do not automatically change a shared definition or begin delivery.
+- **Standalone refactor** still uses `--intent refactor`. Keep it out of migration intake. An explicit new model request uses `--intent net-new --focus models`, and a focused repair uses `--intent repair`.
 
 - **Tour** stays in chat. Use a fictional sales report with $900 sales and $100 refunds. For a migration, show the source calculation and a matching Omni result of $800. For a refactor, show two reports reusing one net sales field and compare both with the original. Explain these are illustrative expectations. Offer to try their own example. Do not open customer data, create files, connect, install or treat sample answers as approval.
 - **Resume** takes precedence for an existing run, continuation, saved intake or scoped handoff. Read the original run with its pinned copy. Recover its latest valid stage, coordinator, method, scope, destination, wave and decisions. Continue there. Keep the existing continuation and dispatch rules, including prepare-only. Ask for a location only if missing. Never initialize a replacement because setup changed.
@@ -56,10 +59,53 @@ Before a long interview, check the whole requested task once. These are assistan
 
 A missing companion does not block a standalone task or invalidate a saved run. Keep the original coordinator. Never substitute an importer, connection, target or new project to bypass a blocker.
 
-## 3. Work together on migrations and refactors
+## 3. Identify the source and confirm read access
+
+Only use this section for migrations, including refactoring before migration. Reuse the named source or saved selection. If unknown, ask **“Which BI platform are you moving from?”** Show the entire `interview.choices` catalog and accept free text. Use these groups if the helper is unavailable.
+
+- **BI tools and reports** include SAP BusinessObjects, IBM Cognos Analytics, Crystal Reports, Domo, Hex, Looker, Metabase, MicroStrategy / Strategy, Periscope / Sisense CDT, Power BI, Power BI paginated, Qlik Cloud / Sense, Sigma, SSRS, Tableau, ThoughtSpot and WebFOCUS.
+- **Model and data sources** include BigQuery, ClickHouse, Coalesce, Databricks, dbt, Microsoft Fabric, MotherDuck, Redshift, Snowflake and SQL Server / T-SQL.
+- **Other or unsure** accepts the person's description. Preserve it in the project and use reviewed evidence until the correct adapter is identified.
+
+The list identifies source types. Some paths require supplied exports or model evidence. Do not limit it to installed connectors, special destination rules or example platforms. Naming a source never selects an importer or destination.
+
+### Host steps
+
+1. Supply `--source PLATFORM` when known. Inspect the host's real MCP tools and nonsecret account labels for both that source and Omni before asking for setup. Check a selected CLI or other approved route where applicable. Never discover accounts through a data call. Identify the exact operations each connection exposes. Report an empty account list for an inspected side without matching tools. An omitted side still needs inspection.
+2. Provide account metadata through the host's in-memory `start(..., connections=...)` or pipe one bounded UTF-8 JSON object to `--connections-stdin`. The fictional example below shows the shape. Use short public aliases only. Keep raw tool responses, URLs, emails, credentials and private values out of the input. Use `--diagnostic` for a shareable check.
+
+```json
+{
+  "source": {
+    "accounts": [
+      {"id":"s1","platform":"sigma","label":"Retail · Analyst","route":"mcp","operations":["source-read"]}
+    ],
+    "api_available":["source-sql"]
+  },
+  "omni": {
+    "accounts": [
+      {"id":"o1","platform":"omni","label":"Sales sandbox · Builder","route":"mcp","operations":["omni-read"]}
+    ]
+  }
+}
+```
+
+3. Present the returned `interview` question, one at a time. Keep the other side's choice when changing one account. For multiple accounts, set the affected side's `selected` map by operation and ID, for example `{"source-read":"s1"}`. Give each distinct account and organization/environment a stable nonsecret ID. Include an optional public `scope` alias when needed to distinguish workspaces. Use the actual host labels. Never substitute the example.
+
+> I found Sigma for Retail · Analyst and Omni for Sales sandbox · Builder. Are these the right accounts, and may I use both for read-only checks?
+>
+> Use both · Change source · Change Omni · Set up another method
+
+4. Only after explicit consent, retain the real answer in the host and place the corresponding `interview.operations[OPERATION].consent_key` in that side's `consent` map, keyed by each confirmed operation. This hash only detects stale answers. Verify the actual account, organization, environment and scope using the authorized connector before relying on it. Then report account `identity` as `verified`, `unknown` or `mismatch`. Keep unknown access unverified and hold a mismatch for that side. The host must recheck all grants before use. These prompts grant no authority to inventory assets, execute queries, transfer files, import, change a model or publish.
+5. Keep `--route` as the default. Use `--source-route` or `--omni-route` for one side and repeat `--operation-route OPERATION=ROUTE` for exact exceptions. Global offline mode stays offline. Request `--need source-definition`, `--need source-lineage` or `--need source-sql` only when required. SQL here means obtaining existing text. Query execution requires its own approval. Record only confirmed alternatives in `api_available`. When MCP covers the requested operation, skip API setup.
+6. Explain a missing operation and its impact before offering an API. For example, “I can list these workbooks, but this connection doesn’t expose their underlying SQL. Would you like to add API access for this step, continue with current access, or provide an approved export?” After explicit opt-in, use `--operation-route source-sql=api` and follow [API setup](api-setup.md). Keep the source and Omni MCP selections in place for other reads. If declined, carry `"declined_api":["source-sql"]` on the affected side. Retain the gap and continue independent work. Recheck only after a relevant change.
+
+Once access is confirmed, use the coordinator's inventory and prioritization workflow. Ask separately **before** listing assets or prefilling a tracker. A known asset, an existing tracker or a prior scope decision should not trigger a second interview.
+
+## 4. Work together on migrations and refactors
 
 For these two intents, tell the user **“I’ll check the model and the reports that depend on it together. I’ll show what we can reuse, what might change and what needs your decision.”** Use the same scoped evidence for both reviews. Follow the selected coordinator’s SKILL.md for the actual engagement. Load the companion’s returned review instructions without restarting intake. The startup helper prepares instructions. The host performs the reviews, using the returned references from both ready skills. Follow each skill's data-handling and review requirements. Read only relevant, approved material. Use the same conversation when separate workers are unavailable. If delegated, share minimum permitted context, wait for completion and check the evidence before reporting. File presence and a plan do not count as completed reviews.
 
 - **Migration** — for a report, workbook, dashboard or App, OAA coordinates. For a model migration DMA coordinates. Keep a named coordinator. Preserve the requested method and explicit scope. OAA maps source behavior, controls and expected results. Use the existing `analyst_project.py migration-assess` for a compatible capture, or `analyst_project.py plan --project PROJECT` on an existing artifact project. Follow the source-specific workflow when no capture exists. DMA checks grain, fields, joins, filters, reuse and access. Reuse verified matches immediately. Ask for missing evidence once. For an OAA-owned mismatch, pass its bounded `migration-gap` to DMA's `assess-migration` where available. Return only named gaps to the original run. Model changes require their own scoped decision. Follow both migration-routing references, existing source rules and confirmed wave. An available BI Importer never chooses the method.
-- **Refactor** — DMA coordinates shared model work. OAA coordinates explicit artifact-only changes. Compare dependencies and consumer behavior before changing definitions. Use DMA's `joint-assessment --run` on a guided run and OAA's refactor impact review. Return findings to the existing owner. Keep a refactor out of migration intake, trackers and surface selection. A model-only scope includes downstream impact assessment, with no artifact build. Use the existing `enhancement` mode for approved artifact-only edits.
+- **Refactor** — DMA coordinates shared model work. OAA coordinates explicit artifact-only changes. Compare dependencies and consumer behavior before changing definitions. Use DMA's `joint-assessment --run` on a guided run and OAA's refactor impact review. Return findings to the existing owner. Keep a standalone refactor out of migration intake, trackers and surface selection. For a pre-migration refactor, resume the migration with the approved findings once review is complete. A model-only scope includes downstream impact assessment, with no artifact build. Use the existing `enhancement` mode for approved artifact-only edits.
 - For mixed requests retain one owner for the requested outcome and both reviews. Preserve earlier confirmations and reviewed handoffs. Use the existing project plan or guided status to track findings. Present one summary of what matches, affected consumers, missing proof and the next decision. Never open a second intake, widen scope, approve work or dispatch a live write from startup.
