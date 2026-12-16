@@ -1,5 +1,7 @@
 # Looker → Snowflake → Omni: bounded syntax contract
 
+When OAA supplies a Looker dashboard migration audit, use the [workbook promotion pilot](looker-workbook-pilot.md) within the existing engagement. Return the proposed model additions and exact bindings to OAA for review. Keep normal intake, refactor and deployment behavior unchanged.
+
 Before emitting Omni files, [inventory the destination and bind existing views](omni-delivery.md#reuse-an-existing-model). Match each reused relation to its canonical native view and compare the selected fields. Keep source Explore names and role aliases as lineage. Generate additional shared fields as minimal extensions and join-dependent measures inside the consuming Topic. A verified existing Topic can satisfy the handoff without a new view.
 
 

@@ -1,0 +1,247 @@
+"""Plan a Looker workbook model wave from OAA's private audit. No transport or write authority."""
+from collections import Counter, defaultdict
+from copy import deepcopy
+import argparse
+import json
+from pathlib import Path
+import sys
+
+if __name__ == '__main__' and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import looker_promotion
+import omni_migration_wave as wave
+from omni_identity import native_identity
+from omni_wave_receipt import digest, hashed, ident, need
+
+PINS = ('source', 'source_revision', 'capture_sha256', 'target', 'document_sha256',
+        'workbook_model_id', 'workbook_revision', 'workbook_sha256', 'baseline_sha256', 'access_sha256')
+VERSION = 'looker-workbook-pilot.v1'
+
+
+def _check(audit, main):
+    need(audit.get('schema_version') == VERSION and audit.get('mode') == 'migration'
+         and audit.get('platform') == 'looker' and audit.get('surface') == 'dashboard'
+         and audit.get('pilot_only') is True and audit.get('authorization_granted') is False
+         and audit['audit_sha256'] == digest({k: v for k, v in audit.items() if k != 'audit_sha256'}),
+         'looker_dashboard_audit_required')
+    target = audit['target']
+    wave.snapshot(main, target, None)
+    need(audit['baseline_sha256'] == digest(main) and audit['shared_revision'] == main['revision'],
+         'stale_governance_baseline')
+    seen, sources, ids = set(), set(), set()
+    for doc in audit['documents']:
+        source, dest = doc['source'], doc['target']
+        need(source['platform'] == 'looker' and set(source) in (
+             {'platform', 'origin', 'look_id'}, {'platform', 'origin', 'dashboard_id'})
+             and dest['origin'] == target['instance_url'] and ident(dest['document_id'])
+             and dest['document_id'] not in seen and digest(source) not in sources
+             and doc['baseline_sha256'] == audit['baseline_sha256']
+             and doc['scope_sha256'] == digest({k: doc[k] for k in PINS})
+             and all(hashed(doc[k]) for k in PINS if k.endswith('_sha256')), 'asset_scope_changed')
+        sources.add(digest(source))
+        seen.add(dest['document_id'])
+        for e in doc['edits']:
+            need(e['id'] == digest([doc['scope_sha256'], e['path'], e.get('kind'), e.get('field'), e.get('key')])
+                 and e['id'] not in ids, 'duplicate_or_changed_dependency')
+            ids.add(e['id'])
+    need((audit['status'] == 'complete' and not audit['gaps'] and len(seen) == audit['expected_documents'])
+         or (audit['status'] == 'incomplete' and audit['gaps']), 'incomplete_audit')
+
+
+def _helper(edit, check, main):
+    """An authored helper can only become a new hidden file. Never replace an existing definition."""
+    path = wave.model_path(edit['path'])
+    definition = deepcopy(edit['definition'])
+    query = definition.get('query')
+    identity = native_identity(path)
+    if (not identity or identity[0] != 'query_view'
+            or path in main['resolved'] or not query or not check or check['status'] not in ('proposed', 'verified')
+            or set(definition) - {'query', 'label', 'description', 'hidden', 'dimensions', 'measures', 'filters'}
+            or set(query) - {'base_view', 'fields', 'topic', 'filters', 'sorts', 'limit'}
+            or not ident(query.get('base_view')) or not query.get('fields')
+            or edit['depends_on']
+            or check['query_sha256'] != digest(query) or not hashed(check.get('evidence_sha256'))):
+        return None
+    target = check['query']
+    total = check.get('population')
+    if type(total) is not int or total < 0:
+        return None
+    minimum = max(100000, total + (total + 9) // 10)
+    if (check['minimum_limit'] != minimum
+            or type(target.get('limit')) is not int or target['limit'] < minimum
+            or target['limit'] < (query.get('limit') or 0)
+            or target != dict(query, limit=target['limit'])):
+        return None
+    definition.update(query=target, hidden=True)
+    for kind in ('dimensions', 'measures', 'filters'):
+        for field in definition.get(kind, {}).values():
+            if not isinstance(field, dict) or 'required_access_grants' in field:
+                return None
+            field['hidden'] = True
+    return json.dumps(definition, sort_keys=True, ensure_ascii=True, allow_nan=False, indent=2) + '\n'
+
+
+def _document(doc, requests, helpers):
+    key = doc['target']['document_id']
+    tasks, holds = [], []
+    if doc['audience'] not in ('viewer', 'querier'):
+        holds.append('confirm_audience')
+    if doc['drafts']:
+        holds.append('resolve_drafts')
+    for kind in ('tiles', 'helpers'):
+        for name, check in doc[kind].items():
+            need(check['scope_sha256'] == doc['scope_sha256'], 'wrong_observation_scope')
+            if (check['status'] != 'verified' or check.get('query_sha256') != digest(check['query'])
+                    or not hashed(check.get('evidence_sha256'))):
+                holds.append('recheck_' + kind + ':' + name)
+    for e in doc['edits']:
+        task = {k: e[k] for k in ('id', 'reason', 'destination', 'path', 'tiles', 'controls', 'depends_on')}
+        task.update(original=e.get('field'), display=e.get('display', {}))
+        tasks.append(task)
+        if e['destination'] == 'workbook' and e['tier'] == 'local' and doc['audience'] == 'querier':
+            continue
+        if (e['destination'] == 'workbook_exception' and e['tier'] == 'should_promote'
+                and doc['audience'] == 'querier' and e.get('decision')):
+            # The binding verifier must authenticate the decision again at review time.
+            task['decision'] = e['decision']
+            continue
+        if e['reason'] == 'tile_format':
+            if not task['tiles'] and not task['controls']:
+                holds.append('review_display_destination:' + e['id'])
+        elif e['reason'] == 'helper_query':
+            helpers[e['path']].append((doc['access_sha256'], e, doc['helpers'].get(e['path'])))
+        elif (e['tier'] == 'unresolved' or e['reason'] in ('access_policy', 'join_or_query')
+              or not e.get('field') or e['depends_on']):
+            holds.append('review_model_dependency:' + e['id'])
+        elif e['context'].get('access_sha256') != doc['access_sha256']:
+            holds.append('verify_field_scope:' + e['id'])
+        else:
+            request = {k: e[k] for k in ('id', 'view', 'name', 'kind', 'definition', 'context')}
+            requests.append(dict(request, asset=digest(doc['source'])))
+        if not e['tiles'] and not e['controls'] and e.get('field'):
+            holds.append('review_consumers:' + e['id'])
+        if set(e['tiles']) & doc['ownership_review']['protected'].keys():
+            holds.append('analyst_review:' + e['id'])
+    return {'scope_sha256': doc['scope_sha256'], 'source': doc['source'], 'target': doc['target'],
+            'binding_sha256': digest([doc['tiles'], doc['controls_sha256'], doc['access_sha256']]),
+            'steps': tasks, 'holds': holds, 'topics': doc['topics']}
+
+
+def plan(audit, main, *, yaml_parser=None):
+    """Produce a non-executable per-asset dependency plan. Gaps stay explicit even in a partial pilot."""
+    _check(audit, main)
+    requests, helpers = [], defaultdict(list)
+    assets = {d['target']['document_id']: _document(d, requests, helpers) for d in audit['documents']}
+    model = looker_promotion.plan_fields(main, requests, yaml_parser=yaml_parser)
+    names = Counter(identity[1].casefold() for path in set(main['resolved']) | helpers.keys()
+                    if (identity := native_identity(path)) and identity[0] in ('view', 'query_view'))
+    for path, group in helpers.items():
+        candidates = {_helper(e, check, main) for _, e, check in group}
+        # Require a separate modeling decision for any existing, conflicting or unverified helper.
+        if (len(candidates) != 1 or None in candidates or path in model['changes']
+                or len({access for access, _, _ in group}) != 1
+                or names[native_identity(path)[1].casefold()] != 1):
+            for _, e, _ in group:
+                model['blocked'][e['id']] = 'review_helper_definition'
+            continue
+        text = candidates.pop()
+        model['changes'][path] = model['resolved_changes'][path] = text
+        model['new_files'].append(path)
+        for _, e, _ in group:
+            model['mappings'][e['id']] = {'action': 'promote_helper', 'path': path}
+    for asset in assets.values():
+        for step in asset['steps']:
+            key = step['id']
+            if key in model['blocked']:
+                asset['holds'].append(model['blocked'][key] + ':' + key)
+            if key in model['mappings']:
+                step['mapping'] = model['mappings'][key]
+        asset['requires_wave'] = any(s.get('mapping', {}).get('action', 'reuse') != 'reuse'
+                                     for s in asset['steps'])
+        waiting = any(s['destination'] not in ('workbook', 'workbook_exception', 'tile_format')
+                      and 'mapping' not in s for s in asset['steps'])
+        asset['sequence'] = ['resolve_dependencies'] if waiting else []
+        asset['sequence'] += (['branch_candidate', 'validate_and_compare', 'approved_merge', 'verify_main']
+                              if asset['requires_wave'] else ['verify_existing_model'])
+        asset['sequence'] += ['verify_bindings', 'dashboard_review']
+        asset['dependencies_sha256'] = digest(asset)
+    result = {'schema_version': 'looker-promotion-review.v1', 'audit_sha256': audit['audit_sha256'],
+              'project_id': audit['project_id'], 'target': audit['target'], 'assets': assets,
+              'model': model, 'gaps': audit['gaps'], 'pilot_only': True, 'authorization_granted': False,
+              'production_ready': False}
+    return deepcopy(dict(result, review_sha256=digest(result)))
+
+
+def prepare_branch(audit, main, branch_id, wave_id, portfolio, *, yaml_parser=None):
+    """Validate the exact new-branch input with the existing wave engine. No direct-main route."""
+    review = plan(audit, main, yaml_parser=yaml_parser)
+    model = review['model']
+    need(not review['gaps'] and model['changes'] and not model['blocked'], 'incomplete_or_empty_model_wave')
+    need(all('resolve_dependencies' not in a['sequence'] for a in review['assets'].values()
+             if a['requires_wave']), 'missing_model_dependency')
+    need({k for k, a in review['assets'].items() if a['requires_wave']} <= set(portfolio['dashboard_ids']),
+         'missing_dashboard_dependencies')
+    request = {'schema_version': 1, 'kind': 'omni_migration_wave', 'action': 'build', 'wave_id': wave_id,
+               'target': dict(review['target'], branch_id=branch_id), 'portfolio': portfolio, 'baseline': main,
+               **{k: model[k] for k in ('changes', 'resolved_changes', 'new_files')}}
+    return {'review_sha256': review['review_sha256'], 'proposal': deepcopy(request),
+            'assessment': wave.prepare(request, yaml_parser), 'authorization_granted': False}
+
+def assess_dependencies(audit, baseline, current, *, verify, build=None, merge_receipt=None, yaml_parser=None):
+    """Check model prerequisites only. The trusted caller independently attests current bindings and reads."""
+    review = plan(audit, baseline, yaml_parser=yaml_parser)
+    wave.snapshot(current, review['target'], None)
+    now = digest(current)
+    execution = None
+    if build is not None or merge_receipt is not None:
+        need(build and merge_receipt and build['action'] == 'build', 'branch_and_merge_required')
+        expected = prepare_branch(audit, baseline, build['target']['branch_id'], build['wave_id'],
+                                  build['portfolio'], yaml_parser=yaml_parser)
+        need(digest(build) == digest(expected['proposal']), 'changed_branch_plan')
+        merge = dict(build, action='merge')
+        bound = wave.verify_receipt(merge_receipt, merge)
+        need(bound['execution_mode'] == 'qualified_host' and bound['observed_status'] == 'merged_verified'
+             and merge_receipt['readback']['snapshot_sha256'] == now
+             and wave.diff_readback(merge, current, yaml_parser)['qualified'], 'unverified_or_stale_main')
+        execution = bound['receipt_sha256']
+    outcomes = {}
+    for key, asset in review['assets'].items():
+        holds = list(asset['holds'])
+        if review['gaps']:
+            holds.append('unreconciled_inventory')
+        if asset['requires_wave'] and execution is None:
+            holds.append('model_wave_first')
+        if execution is None and now != digest(baseline):
+            holds.append('main_changed')
+        binding = {'review_sha256': review['review_sha256'], 'document_id': key,
+                   'dependencies_sha256': asset['dependencies_sha256'], 'main_sha256': now,
+                   'main_revision': current['revision'], 'merge_receipt_sha256': execution}
+        if not holds and (not callable(verify) or verify(dict(binding)) is not True):
+            holds.append('authenticated_binding_readback_required')
+        outcomes[key] = dict(binding, holds=holds, model_prerequisites_met=not holds)
+    return {'assets': outcomes, 'pilot_only': True, 'production_ready': False, 'authorization_granted': False}
+
+
+def main():
+    from omni_native import _read, _private_file
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--audit', type=Path, required=True)
+    parser.add_argument('--baseline', type=Path, required=True)
+    parser.add_argument('--output', type=Path, help='Optional new private plan file')
+    args = parser.parse_args()
+    try:
+        inputs = [wave.strict_json(_read(p).decode('utf-8-sig')) for p in (args.audit, args.baseline)]
+        result = plan(*inputs)
+        if args.output:
+            _private_file(args.output, result)
+        print(json.dumps({'pilot_only': True, 'authorization_granted': False, 'gaps': len(result['gaps']),
+                          'changed_files': len(result['model']['changes']),
+                          'assets': {k: {'sequence': a['sequence'], 'holds': a['holds']}
+                                     for k, a in result['assets'].items()}}))
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+        parser.error('Invalid or unavailable Looker pilot input (' + type(exc).__name__ + ')')
+
+
+if __name__ == '__main__':
+    main()
