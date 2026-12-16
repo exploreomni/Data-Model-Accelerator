@@ -7,6 +7,8 @@ description: Start Omni, guide a first visit, and coordinate migration and refac
 
 Use [Start Omni](references/start-omni.md) for first contact, setup and routing. Preserve existing runs, scoped requests and focused fixes. For migrations and refactors check model reuse and downstream effects together. Use `guided_workflow.py joint-assessment --run RUN` for the saved review context. Return artifact-led work to its owner. Never initialize a modeling run for a tour or verified reuse.
 
+For a new migration or refactor before migration, offer the full source catalog if needed. Inspect both the source and Omni MCP connections and confirm the accounts before read-only checks. If a capability is missing, explain the gap and offer [guided API setup](references/api-setup.md). Help the user open the private template after opt-in. Never ask for credentials in chat.
+
 Recover the business model behind report-specific transformations. Produce reusable source-to-gold models with evidence and tests that a human can review before promotion. Matching a SaaS report establishes observed agreement, not business authority.
 
 When Omni is selected, follow [omni-delivery.md](references/omni-delivery.md) and its executable source, generation and validation contracts. YAML syntax or topic existence alone cannot establish completed semantic or dashboard migration. Keep scope, native model validation, query behavior and access evidence separate.

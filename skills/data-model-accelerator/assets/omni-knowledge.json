@@ -1650,7 +1650,7 @@
     "native": {
       "description": "Signed isolated synthetic-development adapter with optional lifecycle binding; simulated transport tests only.",
       "path": "scripts/omni_native.py",
-      "sha256": "5b17a3fb3ef92b8f1103b56912e0f38dafd53d62ee7a045b04715c5c2f9b21c7"
+      "sha256": "0a39afcf6af6ab5e11f8c0962744a28cc6288f52eaf6d57ef5cdabfa13d2e069"
     },
     "native_identity": {
       "description": "Model-relative native identities and verified schema conventions.",

@@ -29,6 +29,29 @@ class Journal:
 
 
 class NativeTransportTests(unittest.TestCase):
+    def test_only_selected_clients_load_origin_bound_omni_credentials(self):
+        import api_setup
+        import omni_dashboard_native as drafts
+        origin = 'https://demo.omniapp.co'
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'OMNI_API_TOKEN': 'ambient'}):
+            root = Path(folder).resolve() / 'isolated'
+            with patch.object(api_setup, '_directory', return_value=root):
+                with patch.object(api_setup, '_local'):
+                    api_setup.prepare('omni', 'retail', origin)
+                with self.assertRaisesRegex(ValueError, 'incomplete'):
+                    native.HTTPSOmniTransport(origin, api_profile='retail')
+                path = root / 'omni-retail.env'
+                template = path.read_bytes()
+                for client in (native.HTTPSOmniTransport, drafts.HTTPSOmniDraftTransport):
+                    path.write_bytes(template.replace(b'TOKEN=', b'TOKEN=fixture-first'))
+                    first = client(origin, api_profile='retail')
+                    path.write_bytes(template.replace(b'TOKEN=', b'TOKEN=fixture-second'))
+                    self.assertEqual(first._token, 'fixture-first')
+                    self.assertEqual(client(origin, api_profile='retail')._token, 'fixture-second')
+                    self.assertEqual(client(origin)._token, 'ambient')
+                    with self.assertRaisesRegex(ValueError, 'origin_mismatch'):
+                        client('https://different.omniapp.co', api_profile='retail')
+
     @unittest.skipUnless(os.name == 'posix', 'Exercises the existing POSIX journal and file lock')
     def test_resume_existing_posix_journal_without_rewriting_it(self):
         with tempfile.TemporaryDirectory() as temp:

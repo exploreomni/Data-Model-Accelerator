@@ -6,9 +6,13 @@ import hashlib
 import json
 import re
 import socket
+import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 from pathlib import Path
+
+if __name__ == '__main__' and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import omni_native as native
 from deployment_authority import load_policy, verify_attestation, canonical_path, outside
@@ -178,11 +182,11 @@ def _approval(request, policy, digest, envelope):
     return payload
 
 
-def _client(policy, target, transport):
+def _client(policy, target, transport, *, api_profile=None):
     if transport is not None:
         return transport, 'simulation'
     need(policy['mode'] == 'live', 'draft.simulation_requires_injected_transport')
-    return HTTPSOmniDraftTransport(target['instance_url']), 'live'
+    return HTTPSOmniDraftTransport(target['instance_url'], api_profile=api_profile), 'live'
 
 
 def _access(transport, document_id):
@@ -311,7 +315,7 @@ def _confirm(transport, request, state, baseline_drafts, draft_id, expected):
     return canonical_hash(document)
 
 
-def run(request, *, policy_path, candidate_root, approval=None, transport=None):
+def run(request, *, policy_path, candidate_root, approval=None, transport=None, api_profile=None):
     receipt = {'schema_version': 1, 'kind': 'omni_dashboard_native_receipt', 'contract_version': CONTRACT,
                'status': 'blocked', 'execution_mode': 'simulation' if transport is not None else 'live',
                'native_verified': False, 'native_qualification': 'pending', 'draft_created': False,
@@ -322,7 +326,7 @@ def run(request, *, policy_path, candidate_root, approval=None, transport=None):
         request = validate_request(request)
         policy, policy_hash = _policy(policy_path, candidate_root, request)
         receipt.update(request_bindings(request, policy_hash), target=request['target'])
-        client, mode = _client(policy, request['target'], transport); receipt['execution_mode'] = mode
+        client, mode = _client(policy, request['target'], transport, api_profile=api_profile); receipt['execution_mode'] = mode
         if mode == 'live' and not client.available:
             receipt.update(status='pending', code='credentials.unavailable'); return receipt
         def authorize():
@@ -409,11 +413,11 @@ def run(request, *, policy_path, candidate_root, approval=None, transport=None):
     return receipt
 
 
-def inspect_remote(target, document_id, *, policy_path, candidate_root, destination_id, transport=None):
+def inspect_remote(target, document_id, *, policy_path, candidate_root, destination_id, transport=None, api_profile=None):
     native.validate_target(target); need(_id(document_id), 'draft.document_id')
     request = {'target': target, 'document_id': document_id, 'destination_id': destination_id}
     policy, _ = _policy(policy_path, candidate_root, request)
-    client, mode = _client(policy, target, transport)
+    client, mode = _client(policy, target, transport, api_profile=api_profile)
     if mode == 'live' and not client.available:
         return {'status': 'pending', 'code': 'credentials.unavailable', 'native_verified': False}
     state = _state(client, request)
@@ -460,18 +464,21 @@ def main(argv=None):
     parser.add_argument('--candidate-root', type=Path, required=True)
     parser.add_argument('--approval', type=Path)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--omni-api-profile', help='Optional private profile bound to the approved instance')
     args = parser.parse_args(argv)
     try:
         request = native._json(native._read(args.request))
         approval = native._json(native._read(args.approval)) if args.approval else None
         if args.action == 'inspect':
             result = inspect_remote(request['target'], request['document_id'], policy_path=args.policy,
-                                    candidate_root=args.candidate_root, destination_id=request['destination_id'])
+                                    candidate_root=args.candidate_root, destination_id=request['destination_id'],
+                                    api_profile=args.omni_api_profile)
         elif args.action == 'bindings':
             validate_request(request); _, digest = _policy(args.policy, args.candidate_root, request)
             result = request_bindings(request, digest)
         else:
-            result = run(request, policy_path=args.policy, candidate_root=args.candidate_root, approval=approval)
+            result = run(request, policy_path=args.policy, candidate_root=args.candidate_root,
+                         approval=approval, api_profile=args.omni_api_profile)
         native._private_file(outside(args.output, (args.candidate_root,)), result)
         print(json.dumps({'status': result.get('status','private_bindings'), 'native_verified': result.get('native_verified',False)}))
         return 0 if args.action == 'bindings' or result.get('status') in ('passed','private_snapshot') else 1

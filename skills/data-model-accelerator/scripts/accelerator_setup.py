@@ -353,11 +353,229 @@ def inspect_setup(skills_root, *, companion_root=None, reference_root=None, comp
 
 # Evidence about tools is advisory. Do not run executables, read credentials,
 # contact a service or dispatch work while determining the next step.
-NEEDS = ('source-read', 'omni-read', 'query', 'model-update', 'dashboard-write',
+SOURCE_READS = ('source-read', 'source-definition', 'source-sql', 'source-lineage')
+NEEDS = (*SOURCE_READS, 'omni-read', 'query', 'model-update', 'dashboard-write',
          'app-write', 'publish', 'engineering-release', 'render')
 ROUTES = ('auto', 'offline', 'mcp', 'cli', 'api')
 OBSERVED = [route + ':' + key for key in NEEDS for route in ('mcp', 'cli', 'api', 'runner')]
 WINDOWS_RUNNER = {'model-update', 'dashboard-write', 'app-write', 'publish', 'query', 'engineering-release'}
+
+# Platforms are independent of connectors, product availability and delivery surfaces.
+BI_SOURCES = {
+    'businessobjects':'SAP BusinessObjects', 'cognos':'IBM Cognos Analytics', 'crystal':'Crystal Reports',
+    'domo':'Domo', 'hex':'Hex', 'looker':'Looker', 'metabase':'Metabase',
+    'microstrategy':'MicroStrategy / Strategy', 'periscope':'Periscope / Sisense CDT',
+    'powerbi':'Power BI', 'powerbi_paginated':'Power BI paginated', 'qlik':'Qlik Cloud / Sense',
+    'sigma':'Sigma', 'ssrs':'SSRS', 'tableau':'Tableau', 'thoughtspot':'ThoughtSpot', 'webfocus':'WebFOCUS',
+}
+MODEL_SOURCES = {
+    'bigquery':'BigQuery', 'clickhouse':'ClickHouse', 'coalesce':'Coalesce', 'databricks':'Databricks',
+    'dbt':'dbt', 'fabric':'Microsoft Fabric', 'motherduck':'MotherDuck', 'redshift':'Redshift',
+    'snowflake':'Snowflake', 'sqlserver':'SQL Server / T-SQL',
+}
+SOURCES = {**BI_SOURCES, **MODEL_SOURCES, 'other':'Other or unsure'}
+READ_LABELS = {'source-read':'source metadata', 'source-definition':'source definitions',
+               'source-sql':'existing SQL text', 'source-lineage':'source lineage', 'omni-read':'Omni metadata'}
+
+
+def platform_id(value):
+    """Accept free text without echoing unknown input or inferring an adapter from a substring."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 128:
+        raise ValueError('expected a source platform')
+    def token(text):
+        return re.sub(r'[\s_./-]+', '', text.casefold())
+    aliases = {'strategy':'microstrategy', 'sisensecdt':'periscope', 'qliksense':'qlik',
+               'qlikcloud':'qlik', 'ibmcognos':'cognos', 'pbix':'powerbi', 'tsql':'sqlserver'}
+    for key, label in SOURCES.items():
+        if token(value) in (token(label), token(key)):
+            return key
+    return aliases.get(token(value), 'other')
+
+
+def operation_routes(route, source_route=None, omni_route=None, operation_route=()):
+    """Explicit operation wins over side, then the original global policy."""
+    if route not in ROUTES or any(r is not None and r not in ROUTES for r in (source_route, omni_route)):
+        raise ValueError('unknown route')
+    result = {}
+    for name in NEEDS:
+        side = source_route if name in SOURCE_READS else omni_route
+        if side and name not in ('render', 'engineering-release'):
+            result[name] = side
+    explicit = operation_route.items() if isinstance(operation_route, dict) else (
+        item.split('=', 1) for item in operation_route)
+    seen = set()
+    for key, value in explicit:
+        if (key in seen or key not in NEEDS or value not in ROUTES
+                or key in ('render', 'engineering-release')):
+            raise ValueError('unknown or duplicate operation override')
+        seen.add(key)
+        result[key] = value
+    if route == 'offline' and any(value != 'offline' for value in result.values()):
+        raise ValueError('offline route excludes live operations')
+    return result
+
+
+def _account(value, allowed):
+    """Parse host-reported public metadata only. Never read connector data or credentials."""
+    if (not isinstance(value, dict) or not {'id','route','platform','operations'} <= value.keys()
+            or value.keys() - {'id','route','platform','operations','label','identity','scope'}
+            or value['route'] not in ('mcp','cli','api')
+            or value.get('identity', 'unknown') not in ('unknown','verified','mismatch')
+            or not isinstance(value['operations'], list)
+            or any(key not in allowed for key in value['operations'])):
+        raise ValueError('invalid connection metadata')
+    for name in ('id','platform','scope','label'):
+        if name not in value:
+            continue
+        text = value[name]
+        if (not isinstance(text, str) or not text.strip() or len(text) > 96
+                or not re.fullmatch(r'[\w .(),·/-]+', text)
+                or re.search(r'(?i)\b(bearer|password|token|secret|api[_ -]?key)\b|[A-Za-z0-9_-]{40}', text)):
+            raise ValueError('use short public aliases only')
+    return value
+
+
+def _side(report, side, platform):
+    if not isinstance(report, dict) or report.keys() - {'accounts','selected','consent','api_available','declined_api'}:
+        raise ValueError('unsupported connection report')
+    accounts = report.get('accounts')
+    allowed = SOURCE_READS if side == 'source' else ('omni-read',)
+    if not isinstance(accounts, list) or len(accounts) > 32:
+        raise ValueError('invalid connection scope')
+    for key, expected in (('api_available', list), ('declined_api', list), ('selected', dict), ('consent', dict)):
+        field = report.get(key, expected())
+        if not isinstance(field, expected) or any(op not in allowed for op in field):
+            raise ValueError('invalid connection scope')
+        if expected is dict and any(not isinstance(value, str) or not value for value in field.values()):
+            raise ValueError('invalid selection or consent')
+    scoped = [_account(account, allowed) for account in accounts]
+    if len({a['id'] for a in scoped}) != len(scoped):
+        raise ValueError('duplicate connection identity')
+    return [a for a in scoped if (a['platform'].casefold() == 'omni' if side == 'omni' else
+            platform != 'other' and platform_id(a['platform']) == platform)]
+
+
+def _read_choice(key, route, platform, side, report, accounts):
+    if route == 'offline':
+        return {'status':'retained_evidence'}
+    if report is None:
+        return {'status':'inspect_tools'}
+    if route == 'api' and key in report.get('declined_api', []):
+        return {'status':'deferred'}
+    available = [a for a in accounts if key in a['operations']]
+    requested = report.get('selected', {}).get(key)
+    # Never change a selected account or default to a new API integration.
+    if requested is not None:
+        available = [a for a in available if a['id'] == requested]
+    methods = ('mcp','cli') if route == 'auto' else (route,)
+    matches = []
+    for method in methods:
+        matches = [a for a in available if a['route'] == method]
+        if matches:
+            break
+    if not matches:
+        if requested is not None:
+            return {'status':'selection_unavailable'}
+        if key in report.get('declined_api', []):
+            return {'status':'deferred'}
+        if route == 'api':
+            return {'status':'prepare_api'}
+        if key in report.get('api_available', []) or any(a['route'] == 'api' for a in available):
+            return {'status':'offer_api'}
+        return {'status':'missing_capability'}
+    if len(matches) > 1:
+        return {'status':'select_account', 'choices':{a['id']:a.get('label') or 'Unlabelled account' for a in matches}}
+    account, = matches
+    result = {'account':account['id'], 'label':account.get('label') or 'Unlabelled account',
+              'route':account['route']}
+    if account.get('identity') == 'mismatch':
+        return dict(result, status='identity_mismatch')
+    # This is a stale-answer check only. The host owns consent, identity and grants.
+    pin = hashlib.sha256(json.dumps([side, platform, key, result, account.get('scope')],
+                                    sort_keys=True).encode()).hexdigest()
+    status = 'confirm_read'
+    if report.get('consent', {}).get(key) == pin:
+        status = 'reported_match' if account.get('identity') == 'verified' else 'verify_identity'
+    return dict(result, status=status, consent_key=pin)
+
+
+def migration_interview(source, connections, needs, observed, route, overrides):
+    """Plan one next question. Tool inventory comes from the agent's actual host registry."""
+    result = {'authorizes_read':False, 'authorizes_write':False, 'verified_access':False}
+    if source is None:
+        return dict(result, step='choose_source', choices=dict(SOURCES), model_sources=list(MODEL_SOURCES),
+                    message='Which BI platform are you moving from? Choose a source or type its name.'), observed
+    platform = platform_id(source)
+    if connections is None:
+        connections = {}
+    if not isinstance(connections, dict) or connections.keys() - {'source','omni'}:
+        raise ValueError('expected separate source and Omni observations')
+    accounts = {side:_side(report, side, platform) for side, report in connections.items()}
+    operations = {}
+    result.update(source=platform, operations=operations)
+    evidence = list(observed)
+    for key in dict.fromkeys(('source-read','omni-read', *(k for k in needs if k in READ_LABELS))):
+        side = 'source' if key in SOURCE_READS else 'omni'
+        method = overrides.get(key, route)
+        choice = _read_choice(key, method, platform, side, connections.get(side), accounts.get(side, []))
+        operations[key] = choice
+        if side in connections:
+            # An explicit account inventory supersedes coarse observations for that read.
+            evidence = [o for o in evidence if o not in ('mcp:'+key, 'cli:'+key, 'api:'+key, 'runner:'+key)]
+            if choice.get('consent_key'):
+                evidence.append(choice['route']+':'+key)
+                if 'runner:'+key in observed:
+                    evidence.append('runner:'+key)
+    result.update(_question(platform, operations))
+    return result, evidence
+
+
+def _question(platform, operations):
+    pending = [(op, row) for op, row in operations.items()
+               if row['status'] not in ('reported_match','retained_evidence','deferred')]
+    if not pending:
+        return {'step':'scope', 'message':'Which assets should we include in the review?'}
+    # Inspect both sides first. Resolve a bad primary account before asking for
+    # consent. Supplementary API requests come after primary access selection.
+    key, row = min(pending, key=lambda item: (item[1]['status'] != 'inspect_tools',
+                    item[0] not in ('source-read','omni-read'),
+                    item[1]['status'] in ('confirm_read','verify_identity')))
+    status = row['status']
+    source = key in SOURCE_READS
+    side = SOURCES[platform] if source else 'Omni'
+    reply = {'step':status, 'operation':key}
+    if status == 'inspect_tools':
+        return dict(reply, message='Inspect available host tools, exact read capabilities and public account labels for '
+                    + side + '. Report an empty accounts list if none are available.')
+    if status == 'select_account':
+        return dict(reply, message='Which ' + side + ' account should I check?', choices=row['choices'])
+    if status == 'confirm_read':
+        both = key == 'source-read' and operations['omni-read']['status'] == 'confirm_read'
+        names = side + ' for ' + row['label']
+        if both:
+            names += ' and Omni for ' + operations['omni-read']['label']
+        message = ('I found ' + names + '. Are these the right accounts, and may I use both for read-only checks?'
+                   if both else 'I found ' + names + '. May I use this account for a read-only check of '
+                   + READ_LABELS[key] + '?')
+        return dict(reply, message=message, confirm=['source-read','omni-read'] if both else [key],
+                    choices=['Use both','Change source','Change Omni','Set up another method'] if both else
+                    ['Use this account','Change account','Set up another method'])
+    if status == 'verify_identity':
+        return dict(reply, message='Verify the selected ' + side + ' account, organization, environment and read scope.')
+    if status == 'prepare_api':
+        return dict(reply, message='Check the approved ' + side + ' API adapter and runtime for ' +
+                    READ_LABELS[key] + ' before credentials.', reference='references/api-setup.md')
+    alternatives = ['Continue with current access']
+    if source:
+        alternatives.append('Provide an approved export')
+    if status == 'offer_api':
+        return dict(reply, message='The selected ' + side + ' connection lacks verified access to ' + READ_LABELS[key] +
+                    '. Would you like to add API access for this step?', choices=['Add API access', *alternatives])
+    reason = {'identity_mismatch':'The observed account or tenant differs from the intended scope.',
+              'selection_unavailable':'The selected account does not cover this operation.',
+              'missing_capability':'No matching connection was observed.'}[status]
+    return dict(reply, message=reason + ' How should I obtain ' + READ_LABELS[key] + ' for ' + side + '?',
+                choices=['Choose another connection', *alternatives])
 
 
 def _work_parent(path, setup):
@@ -386,7 +604,8 @@ def _work_parent(path, setup):
     return str(parent)
 
 
-def check_task(setup, parent, needs, observed, route):
+def check_task(setup, parent, needs, observed, route, *, overrides=None):
+    overrides = operation_routes(route, operation_route=overrides or {})
     if route not in ROUTES or any(n not in NEEDS for n in needs) or any(o not in OBSERVED for o in observed):
         raise ValueError('unknown operation or route')
     holds = []
@@ -406,19 +625,20 @@ def check_task(setup, parent, needs, observed, route):
         hold('workspace', 'Select an existing local project parent outside the checkouts. Keep saved projects in place.')
     steps = {}
     for key in dict.fromkeys(needs):
+        selected_policy = overrides.get(key, route)
         # A route describes one specific observed capability, never general access.
         choices = ('runner',) if key in ('render', 'engineering-release') else ('mcp', 'cli', 'api', 'runner')
-        if route == 'offline' and key != 'render':
+        if selected_policy == 'offline' and key != 'render':
             choices = ()
-        elif route != 'auto' and key not in ('render', 'engineering-release'):
-            choices = (route,)
+        elif selected_policy != 'auto' and key not in ('render', 'engineering-release'):
+            choices = (selected_policy,)
         matches = [r for r in choices if r + ':' + key in observed]
         selected_route = next(iter(matches), None)
-        if win and route == 'auto' and selected_route == 'cli' and 'api' in matches:
+        if win and selected_policy == 'auto' and selected_route == 'cli' and 'api' in matches:
             selected_route = 'api'
         # A verified runner can carry an explicitly selected connection, but
         # runner discovery must never substitute for a missing selected tool.
-        has_runner = 'runner:' + key in observed and route != 'offline'
+        has_runner = 'runner:' + key in observed and selected_policy != 'offline'
         if win and key in WINDOWS_RUNNER and 'runner' in matches:
             selected_route = 'runner'
         if win and key in WINDOWS_RUNNER and (not has_runner or not matches):
@@ -430,7 +650,7 @@ def check_task(setup, parent, needs, observed, route):
             status = 'unobserved'
             hold(key, 'Check the approved renderer and time zone support.' if key == 'render' else
                  'Use the approved release runner.' if key == 'engineering-release' else
-                 'Use retained source evidence or confirm a read-only source connection.' if key == 'source-read' else
+                 'Use retained source evidence or confirm a read-only source connection.' if key in SOURCE_READS else
                  'Confirm a connection for this operation or continue with local evidence.')
         elif win and selected_route == 'cli' and not has_runner:
             status = 'windows_cli_preview'

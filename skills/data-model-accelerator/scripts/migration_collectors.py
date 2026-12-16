@@ -67,7 +67,7 @@ def _omni_body(request):
             'timezone':request['timezone'],'resultType':'json','formatResults':False}
 
 
-def collect_omni(request, *, policy_path, candidate_root, approval=None, transport=None):
+def collect_omni(request, *, policy_path, candidate_root, approval=None, transport=None, api_profile=None):
     """Supported JSON row capture, preserving native runner policy and recovery.
 
     Returned payload is private. Any injected transport is simulation. Native
@@ -83,7 +83,7 @@ def collect_omni(request, *, policy_path, candidate_root, approval=None, transpo
             return native._policy(policy_path,candidate_root,request['destination_id'],request['target'],
                                   model_operation='query',query_mode='execute')
         policy,digest=query_policy()
-        client,mode=native._transport(policy,request['target'],transport)
+        client,mode=native._transport(policy,request['target'],transport,api_profile=api_profile)
         result['execution_mode']=mode
         if mode=='live' and not client.available:
             result['code']='credentials.unavailable'; return result
@@ -280,12 +280,16 @@ def main(argv=None):
     p.add_argument('provider',choices=('omni','bigquery'));p.add_argument('--request',type=Path,required=True)
     p.add_argument('--policy',type=Path,required=True);p.add_argument('--candidate-root',type=Path,required=True)
     p.add_argument('--approval',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--omni-api-profile', help='Optional private profile for the approved Omni instance')
     args=p.parse_args(argv)
     try:
         output=outside(args.output,(args.candidate_root,))
         require(not output.exists() and output.parent.is_dir(),'collector.output_exists')
         collect=collect_omni if args.provider=='omni' else collect_bigquery
-        result=collect(load_json(args.request,MAX_BYTES),policy_path=args.policy,candidate_root=args.candidate_root,approval=load_json(args.approval))
+        require(args.provider == 'omni' or args.omni_api_profile is None, 'collector.unexpected_omni_profile')
+        options = {'api_profile': args.omni_api_profile} if args.omni_api_profile is not None else {}
+        result=collect(load_json(args.request,MAX_BYTES),policy_path=args.policy,candidate_root=args.candidate_root,
+                       approval=load_json(args.approval), **options)
         native._private_file(output,result)
         print(json.dumps(public_summary(result)))
         return 0 if result['status']=='collected' else 1
