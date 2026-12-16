@@ -86,72 +86,74 @@ class WindowsPrivateReadPolicy(unittest.TestCase):
                                                     call(2, False, editor_save=True), call(1, True)])
 
 
-@unittest.skipUnless(os.name == 'nt', 'requires Windows 11 x64 and local NTFS')
-class NativePrivateRead(unittest.TestCase):
-    def setUp(self):
-        folder = TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name) / 'private folder'
-        W.mkdir_private(self.root)
-        self.path = self.root / 'local.env'
+# The portable ACL checks above run everywhere. Register the four NTFS
+# integration tests only on Windows, where the paired runner requires all six.
+if os.name == 'nt':
+    class NativePrivateRead(unittest.TestCase):
+        def setUp(self):
+            folder = TemporaryDirectory()
+            self.addCleanup(folder.cleanup)
+            self.root = Path(folder.name) / 'private folder'
+            W.mkdir_private(self.root)
+            self.path = self.root / 'local.env'
 
-    def test_create_once_read_and_editor_replacement(self):
-        self.assertEqual(W.check_private_project(self.root), self.root)
-        with W.pinned_directory(self.root, private_root=True) as parent:
-            W.atomic_write(parent, self.path.name, b'original', replace=False)
-            with self.assertRaises(FileExistsError):
-                W.atomic_write(parent, self.path.name, b'other', replace=False)
-        self.assertEqual(W.read_private(self.path, 8), b'original')
-        with self.assertRaises(ValueError):
-            W.read_private(self.path, 7)
-        replacement = self.root / 'editor.tmp'
-        replacement.write_bytes(b'edited')
-        os.replace(replacement, self.path)
-        self.assertEqual(W.read_private(self.path, 6), b'edited')
+        def test_create_once_read_and_editor_replacement(self):
+            self.assertEqual(W.check_private_project(self.root), self.root)
+            with W.pinned_directory(self.root, private_root=True) as parent:
+                W.atomic_write(parent, self.path.name, b'original', replace=False)
+                with self.assertRaises(FileExistsError):
+                    W.atomic_write(parent, self.path.name, b'other', replace=False)
+            self.assertEqual(W.read_private(self.path, 8), b'original')
+            with self.assertRaises(ValueError):
+                W.read_private(self.path, 7)
+            replacement = self.root / 'editor.tmp'
+            replacement.write_bytes(b'edited')
+            os.replace(replacement, self.path)
+            self.assertEqual(W.read_private(self.path, 6), b'edited')
 
-    def test_reject_editor_replacement_with_an_additional_grant(self):
-        # Give LocalSystem read access to an inert test fixture. Even an
-        # otherwise valid replacement with just this extra ACE must fail.
-        W.private_write(self.path, b'original')
-        replacement = self.root / 'editor.tmp'
-        W.private_write(replacement, b'edited')
-        api, user, descriptor = W._api(), W.PTR(), W.PTR()
-        with W._current_sid() as sid:
-            W._ok(api.ConvertSidToStringSidW(sid, C.byref(user)))
+        def test_reject_editor_replacement_with_an_additional_grant(self):
+            # Give LocalSystem read access to an inert test fixture. Even an
+            # otherwise valid replacement with just this extra ACE must fail.
+            W.private_write(self.path, b'original')
+            replacement = self.root / 'editor.tmp'
+            W.private_write(replacement, b'edited')
+            api, user, descriptor = W._api(), W.PTR(), W.PTR()
+            with W._current_sid() as sid:
+                W._ok(api.ConvertSidToStringSidW(sid, C.byref(user)))
+                try:
+                    acl = 'D:P(A;;FA;;;' + C.wstring_at(user) + ')(A;;FR;;;SY)'
+                finally:
+                    api.LocalFree(user)
+            W._ok(api.ConvertStringSecurityDescriptorToSecurityDescriptorW(acl, 1, C.byref(descriptor), None))
             try:
-                acl = 'D:P(A;;FA;;;' + C.wstring_at(user) + ')(A;;FR;;;SY)'
+                set_acl = C.WinDLL('advapi32.dll', use_last_error=True, winmode=0x800).SetFileSecurityW
+                set_acl.argtypes, set_acl.restype = [W.WP, W.U32, W.PTR], W.L32
+                W._ok(set_acl(str(replacement), 4, descriptor))
             finally:
-                api.LocalFree(user)
-        W._ok(api.ConvertStringSecurityDescriptorToSecurityDescriptorW(acl, 1, C.byref(descriptor), None))
-        try:
-            set_acl = C.WinDLL('advapi32.dll', use_last_error=True, winmode=0x800).SetFileSecurityW
-            set_acl.argtypes, set_acl.restype = [W.WP, W.U32, W.PTR], W.L32
-            W._ok(set_acl(str(replacement), 4, descriptor))
-        finally:
-            api.LocalFree(descriptor)
-        os.replace(replacement, self.path)
-        with self.assertRaisesRegex(ValueError, 'current_user_only_windows_acl_required'):
-            W.read_private(self.path, 8)
+                api.LocalFree(descriptor)
+            os.replace(replacement, self.path)
+            with self.assertRaisesRegex(ValueError, 'current_user_only_windows_acl_required'):
+                W.read_private(self.path, 8)
 
-    def test_reject_hardlink_stream_and_unprotected_parent(self):
-        W.private_write(self.path, b'sample')
-        os.link(self.path, self.root / 'alias')
-        with self.assertRaises(ValueError):
-            W.read_private(self.path, 8)
-        with self.assertRaises(ValueError):
-            W.read_private(str(self.path) + ':stream', 8)
-        other = self.root.parent / 'outside'
-        W.private_write(other, b'sample')
-        with self.assertRaises(ValueError):
-            W.read_private(other, 8)
+        def test_reject_hardlink_stream_and_unprotected_parent(self):
+            W.private_write(self.path, b'sample')
+            os.link(self.path, self.root / 'alias')
+            with self.assertRaises(ValueError):
+                W.read_private(self.path, 8)
+            with self.assertRaises(ValueError):
+                W.read_private(str(self.path) + ':stream', 8)
+            other = self.root.parent / 'outside'
+            W.private_write(other, b'sample')
+            with self.assertRaises(ValueError):
+                W.read_private(other, 8)
 
-    def test_reject_junction_to_otherwise_valid_private_folder(self):
-        import _winapi
-        if not hasattr(_winapi, 'CreateJunction'):
-            self.skipTest('junction fixture unavailable')
-        W.private_write(self.path, b'sample')
-        alias = self.root.parent / 'junction'
-        _winapi.CreateJunction(str(self.root), str(alias))
-        self.addCleanup(os.rmdir, alias)
-        with self.assertRaises((ValueError, OSError)):
-            W.read_private(alias / self.path.name, 8)
+        def test_reject_junction_to_otherwise_valid_private_folder(self):
+            import _winapi
+            if not hasattr(_winapi, 'CreateJunction'):
+                self.skipTest('junction fixture unavailable')
+            W.private_write(self.path, b'sample')
+            alias = self.root.parent / 'junction'
+            _winapi.CreateJunction(str(self.root), str(alias))
+            self.addCleanup(os.rmdir, alias)
+            with self.assertRaises((ValueError, OSError)):
+                W.read_private(alias / self.path.name, 8)
