@@ -489,7 +489,8 @@ def approve_design(state, selected, policy_path, envelope):
     require(not gaps, '; '.join(gaps))
     from source_roots import approved_roots
     policy, policy_hash = load_policy(policy_path, excluded_roots=approved_roots(state),
-                                      windows_omni_model=state['answers'].get('semantic_target') == 'omni')
+                                      windows_omni_model=state['answers'].get('semantic_target') == 'omni',
+                                      windows_operation=None if state['answers'].get('semantic_target') == 'omni' else 'design_review')
     require(policy['mode'] == 'live', 'Simulation approvals cannot open a real design scope')
     bindings = review_bindings(state, selected)
     payload = verify_attestation(envelope, policy, purpose='model_signoff', bindings=bindings)
@@ -540,7 +541,8 @@ def _current_reviews(state, *, stage='implementation', _cache=None):
             else:
                 from source_roots import approved_roots
                 policy, policy_hash = load_policy(approval['policy_path'], excluded_roots=approved_roots(state),
-                                                  windows_omni_model=state['answers'].get('semantic_target') == 'omni')
+                                                  windows_omni_model=state['answers'].get('semantic_target') == 'omni',
+                                                  windows_operation=None if state['answers'].get('semantic_target') == 'omni' else 'design_review')
                 require(policy_hash == approval['policy_sha256'] and policy['mode'] == 'live', 'Approval policy changed')
                 verify_attestation(approval['envelope'], policy, purpose='model_signoff', bindings=approval['bindings'])
             pins = approval['bindings']

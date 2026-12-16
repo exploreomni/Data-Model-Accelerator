@@ -6,7 +6,7 @@ Use this after [recording a prepared handoff](guided-workflow.md#record-a-prepar
 
 For metadata-enabled releases, also follow [warehouse-metadata.md](warehouse-metadata.md). Freeze the dictionary and expected configuration before build review; use separately linked metadata plans. Their automatic live dispatch remains blocked pending authenticated current-state collection, while simulation and reviewed SQL/operator delivery are implemented. Never route metadata SQL through a dbt job or modify a frozen handoff to insert later receipts.
 
-The helpers require Python 3.9+ and a POSIX filesystem. Discovery/planning is primarily standard-library code; signature verification additionally requires the exact version in `scripts/requirements-deployment.txt`. Install it in the institution's runner environment:
+Use the approved Python 3.9+ runner. Signature verification requires the exact version in `scripts/requirements-deployment.txt`. On POSIX, an authorized operator can provision the institution's runner environment with the following commands.
 
 ```sh
 python3 -m venv /absolute/runner-venv
@@ -15,6 +15,20 @@ python3 -m venv /absolute/runner-venv
 ```
 
 Examples below use `DMA_SKILL=/absolute/installed-skill` and `DMA_PY=/absolute/runner-venv/bin/python`. Replace all example paths, IDs and version labels with approved values. Keep the source repository, candidate artifacts, engagement, runner policy, runner state and issuer private keys separate. Filesystem separation alone does not isolate processes using the same OS account: use an institution-controlled runner and signing/validation services with appropriate access separation.
+
+### Native Windows engineering runner
+
+Use a supervised Windows 11 x64 runner on fixed local NTFS. The operator provisions an external policy with a protected, current-account-only ACL on both its folder and the policy file. Use `windows_files.mkdir_private` and `windows_files.private_write` when provisioning. Use a separate private `state_root`. Keep the same signed bindings, policy hash, destination, time bounds and issuer roles as on POSIX. Treat each provider as pending qualification until its isolated approval, interruption, recovery and readback checks pass on that runner.
+
+Set `windows_operations` in the trusted policy to the smallest applicable list. Use `design_review` for signed non-Omni design scope. Human review remains available for local candidate work. Use `engineering_release` for the deployment workflow. This capability still requires the exact `allowed_actions` and signed release. A PR, development release and promotion each require their own decision. See [native model validation](omni-native-validation.md) for the separate model and query permissions. Replacing any policy changes its hash and requires fresh review.
+
+| Execution path | Targets |
+|---|---|
+| Existing HTTPS contracts | GitHub PR and workflow, dbt Platform, Snowflake SQL, Databricks job and SQL, BigQuery SQL, Dataform, ClickHouse SQL |
+| Reviewed native x64 executable in a bounded Windows Job Object | Databricks bundle, Redshift SQL via AWS CLI, MotherDuck SQL via DuckDB |
+| Planning and simulation only | Coalesce live deployment retains its existing hold |
+
+The operator must pin each executable's absolute `.exe` path and SHA-256 in `tools`. Only reviewed arguments, selected credentials and pinned runtime values reach it. Check [lint runtime requirements](linting.md) separately. A missing tool, inaccessible policy, changed candidate or unavailable signing runtime leaves the operation pending or refused. For uncertain submissions retain the journal, inspect the existing operation and reconcile its status before further action. Never retry by generating a fresh plan to bypass a claim.
 
 Provision a policy owned by the runner account and not writable by group/others. Its `state_root` must be outside the source/candidate and private to the runner (mode `0700`). Execution obtains its policy from the trusted `DMA_RUNNER_POLICY` environment variable; a submitted request cannot choose the execution policy.
 

@@ -15,12 +15,17 @@ from pathlib import Path
 import re
 import socket
 import ssl
+import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, HTTPSHandler, ProxyHandler
+
+if __name__ == '__main__' and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ae_common import hash_json, load_json, require, _json_bytes
 from deployment_authority import canonical_path, load_policy, outside, verify_attestation
 import omni_native as native
+import workflow_files
 
 CONTRACT='migration-bigquery-v1-2026-10-20'
 MAX_BYTES=native.MAX_BYTES
@@ -74,16 +79,19 @@ def collect_omni(request, *, policy_path, candidate_root, approval=None, transpo
         derived={}
         request=native.validate_request(request,_derived=derived)
         body=_omni_body(request)
-        policy,digest=native._policy(policy_path,candidate_root,request['destination_id'],request['target'])
+        def query_policy():
+            return native._policy(policy_path,candidate_root,request['destination_id'],request['target'],
+                                  model_operation='query',query_mode='execute')
+        policy,digest=query_policy()
         client,mode=native._transport(policy,request['target'],transport)
         result['execution_mode']=mode
         if mode=='live' and not client.available:
             result['code']='credentials.unavailable'; return result
         def authorize():
-            current,current_hash=native._policy(policy_path,candidate_root,request['destination_id'],request['target'])
+            current,current_hash=query_policy()
             native._need(current_hash==digest,'authorization.policy_changed')
             return native._approval(request,current,current_hash,approval)
-        authorize()
+        authorization=authorize()
         before=native._state(client,request['target'])
         native._need(bool(set(before['identity']['permissions']) & {'QUERY_TOPICS','QUERY_FULL_MODEL'}),'authorization.query_permission_missing')
         if 'reuse' in request:
@@ -104,6 +112,7 @@ def collect_omni(request, *, policy_path, candidate_root, approval=None, transpo
         after=native._state(client,request['target'])
         native._assert_candidate(after,request)
         native._need(before['hashes']==after['hashes'],'snapshot.changed_during_validation')
+        authorize()
         if evidence.get('pending'):
             result['code']='query.pending'; return result
         if tap.response is None:
@@ -116,7 +125,11 @@ def collect_omni(request, *, policy_path, candidate_root, approval=None, transpo
         result.update(status='unsupported' if truncated else 'collected',code='query.limit_reached' if truncated else None,
                       row_count=len(rows),truncated=truncated,response_sha256=digest_response,
                       query_sha256=hash_json(body),query=body,payload=rows,remote_before=before['hashes'],remote_after=after['hashes'],
-                      native_verified=False, execution_observed=mode=='live')
+                      native_verified=False, execution_observed=mode=='live',
+                      approval_id=authorization['id'],policy_sha256=digest,
+                      request_sha256=native.canonical_hash(request),target_sha256=native.canonical_hash(request['target']),
+                      access_policy_sha256=authorization['claims']['preflight']['access_policy_sha256'],
+                      audience_sha256=authorization['claims']['preflight']['audience_sha256'])
     except native.TransportError as error:
         result.update(status='pending' if error.uncertain else 'failed',code=error.code)
     except native.AdapterError as error:
@@ -211,7 +224,7 @@ def collect_bigquery(request, *, policy_path, candidate_root, approval=None, tra
     try:
         body=bigquery_body(request)
         root=canonical_path(candidate_root); require(root.is_dir(),'collector.candidate_root')
-        policy,digest=load_policy(policy_path,excluded_roots=(root,))
+        policy,digest=load_policy(policy_path,excluded_roots=(root,),windows_operation='bigquery_execute')
         require('deploy_development' in policy['allowed_actions'] and policy['destinations'].get(request['destination_id'])==request['target'],'collector.destination')
         payload=verify_attestation(approval,policy,purpose='deployment_approval',bindings=bigquery_bindings(request,digest))
         preflight=payload.get('claims',{}).get('preflight',{})
@@ -223,13 +236,17 @@ def collect_bigquery(request, *, policy_path, candidate_root, approval=None, tra
             result['code']='credentials.unavailable'; return result
         if transport is None:
             require(policy.get('runtime_env',{}).get('BIGQUERY_ACCESS_TOKEN')==hashlib.sha256(client.token.encode()).hexdigest(), 'collector.credential_changed')
-        state=outside(policy['state_root'],(root,));state.mkdir(mode=0o700,parents=True,exist_ok=True)
-        require(state.is_dir() and state.stat().st_mode & 0o077==0,'collector.private_state')
+        state=outside(policy['state_root'],(root,))
+        if workflow_files.windows is not None:
+            workflow_files.run_directory(state,parents=True)
+        else:
+            state.mkdir(mode=0o700,parents=True,exist_ok=True)
+            require(state.is_dir() and state.stat().st_mode & 0o077==0,'collector.private_state')
         claim=state/('migration-bigquery-'+request['run_id']+'.json')
         # Exclusive create happens before submission. An interrupted/pending run
         # must be reconciled externally; changing the payload cannot reuse its ID.
         native._private_file(claim,{'state':'intent','request_sha256':hash_json(request),'policy_sha256':digest})
-        current,current_hash=load_policy(policy_path,excluded_roots=(root,))
+        current,current_hash=load_policy(policy_path,excluded_roots=(root,),windows_operation='bigquery_execute')
         require(current_hash==digest,'collector.policy_changed')
         verify_attestation(approval,current,purpose='deployment_approval',bindings=bigquery_bindings(request,digest))
         raw=client.query(request['target']['project_id'],body)

@@ -81,14 +81,27 @@ def publication_destination(value):
     return dict(value)
 
 
-def load_policy(path, *, excluded_roots=(), windows_omni_model=False):
+WINDOWS_OPERATIONS = frozenset({'omni_query_plan', 'omni_query_execute', 'omni_model_update',
+                                'bigquery_execute', 'design_review', 'engineering_release'})
+
+
+def load_policy(path, *, excluded_roots=(), windows_omni_model=False, windows_operation=None):
     win = workflow_files.windows
     if win is not None:
-        require(windows_omni_model is True, 'This operation requires a qualified POSIX runner.')
+        require(windows_omni_model is True or windows_operation in WINDOWS_OPERATIONS,
+                'This operation requires a qualified POSIX runner.')
     path = outside(path, excluded_roots)
     if win is not None:
         with win.pinned_directory(path.parent, private_root=True) as parent:
             policy = decode_json(win.read(parent, path.name, MAX_JSON_BYTES, private=True))
+        scopes = policy.get('windows_operations', [])
+        require(type(scopes) is list and all(type(scope) is str and scope in WINDOWS_OPERATIONS for scope in scopes)
+                and len(set(scopes)) == len(scopes), 'Invalid Windows runner operation list.')
+        # Legacy model-only policies predate the allowlist. Opting into any new
+        # lane requires explicitly retaining model mutation if it is needed.
+        if windows_operation is not None and not (windows_omni_model and windows_operation == 'omni_model_update'
+                                                   and 'windows_operations' not in policy):
+            require(windows_operation in scopes, 'Operation not provisioned in the Windows runner policy.')
     else:
         require(hasattr(os, 'getuid'), 'Signed policy verification requires a qualified POSIX runner.')
         info = path.stat()

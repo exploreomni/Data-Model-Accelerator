@@ -26,6 +26,8 @@ Open the folder that contains the approved accelerator checkout in your coding a
 
 For an Omni development model change, resume the same engagement, complete the design review, and use the [Windows development-branch workflow](omni-native-validation.md#windows-development-branch-workflow). The workspace check lists this operation as requiring an approved runner. It verifies local filesystem capability only. The model helper checks the exact destination, remote state and approval separately. Optional validation engines, live transports and release helpers each have their own requirements.
 
+For a managed Windows project, use the [paired guide](start-omni.md) to check the selected release and recover the original pair on resume. Query plans, execution and mutations have separate runner permissions. Preserve the signed evidence with its original branch and destination. Use [migration parity](migration-parity.md), [linting](linting.md) and [deployment](deployment.md) for their individual execution requirements.
+
 ## Maintainer verification
 
 Run the portable routing tests from the DMA checkout with `python -I -S -B -m unittest discover -s tests -p "test_windows*.py" -v`. On Windows 11 x64 with a fixed local NTFS temporary directory, also run `py -3 -I -S -B tests/native_windows_guided_smoke.py -v`. The native test exercises Windows locks, private state and recovery in the real filesystem. The [model helper guide](omni-native-validation.md#windows-development-branch-workflow) covers the separate signed model-change smoke test.

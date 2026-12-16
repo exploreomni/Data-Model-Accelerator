@@ -8,7 +8,7 @@ exact run and required checks. No live qualification is inferred from fixtures.
 """
 import argparse
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -27,8 +27,11 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from ae_common import require, hash_json, hash_file, load_json, _json_bytes
-from deployment_authority import load_policy, verify_attestation, canonical_path, outside, publication_destination, ACTIONS
+if __name__ == '__main__' and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ae_common import require, hash_json, hash_file, load_json, decode_json, MAX_JSON_BYTES, _json_bytes
+from deployment_authority import load_policy as _load_policy, verify_attestation, canonical_path, outside, publication_destination, ACTIONS
 import guided_workflow as workflow
 import workflow_files
 
@@ -37,6 +40,10 @@ MAX_RELEASE_BYTES = 100 * 1024 * 1024
 REQUIRED_CHECKS = {'physical_schema', 'grain', 'fanout', 'source_reconciliation', 'metrics', 'access', 'principal_namespace'}
 TERMINAL = {'published', 'deployed_verified', 'simulation_verified', 'recovered'}
 LIVE_STATES = {'submitted', 'running', 'verification_pending', 'unknown_remote_state', 'failed', 'recovery_required', 'cancel_requested', 'cancelled'}
+
+
+def load_policy(path, *, excluded_roots=()):
+    return _load_policy(path, excluded_roots=excluded_roots, windows_operation='engineering_release')
 
 
 def now():
@@ -74,8 +81,15 @@ def _stable_bytes(path):
     return data
 
 
-def _write(path, value, *, replace=True):
+def _write(path, value, *, replace=True, private=True):
     path = canonical_path(path, exists=False)
+    if workflow_files.windows is not None:
+        win = workflow_files.windows
+        if private or not path.parent.exists():
+            workflow_files.run_directory(path.parent, parents=True)
+        with win.pinned_directory(path.parent, private_root=private) as directory:
+            win.atomic_write(directory, path.name, _json_bytes(value) + b'\n', replace=replace)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     workflow._atomic_write(path, _json_bytes(value) + b'\n', replace=replace)
 
@@ -248,7 +262,7 @@ def create_plan(run_dir, request, policy_path, output):
     plan['plan_sha256'] = envelope_digest(plan, 'plan_sha256')
     require(len(_json_bytes(plan)) <= 10 * 1024 * 1024, 'Deployment plan exceeds the bounded JSON size limit')
     output = outside(output, (root, state['inputs']['source']['path']))
-    _write(output, plan, replace=False)
+    _write(output, plan, replace=False, private=False)
     return plan
 
 
@@ -451,7 +465,12 @@ def _seal(record, policy):
 
 
 def _read_record(path, policy):
-    record = load_json(path)
+    win = workflow_files.windows
+    if win is None:
+        record = load_json(path)
+    else:
+        with win.pinned_directory(path.parent, private_root=True) as directory:
+            record = decode_json(win.read(directory, path.name, MAX_JSON_BYTES, private=True))
     expected = _seal(record, policy)['journal_hmac']
     require(isinstance(record.get('journal_hmac'), str) and hmac.compare_digest(record['journal_hmac'], expected), 'Runner journal integrity failed')
     return record
@@ -459,6 +478,9 @@ def _read_record(path, policy):
 
 def _root(policy):
     root = canonical_path(policy['state_root'], exists=False)
+    if workflow_files.windows is not None:
+        workflow_files.run_directory(root, parents=True)
+        return root
     root.mkdir(parents=True, mode=0o700, exist_ok=True)
     require(root.stat().st_uid == os.getuid() and root.stat().st_mode & 0o077 == 0, 'Runner state must be private to the runner account')
     return root
@@ -498,7 +520,10 @@ def _save_record(root, record, policy, event):
     record['updated_at'] = now()
     sealed = _seal(record, policy)
     directory = root / 'operations' / record['operation_id']
-    directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if workflow_files.windows is not None:
+        workflow_files.run_directory(directory, parents=True)
+    else:
+        directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     _write(directory / ('%06d.json' % len(history)), sealed, replace=False)
     _write(directory / 'state.json', sealed)
     _write(root / 'active.json', _seal({'operation_id': record['operation_id'], 'state': record['state'],
@@ -519,24 +544,57 @@ def _load_record(root, operation_id, policy):
 
 def _snapshot(plan, root):
     snapshot = root / 'snapshots' / plan['plan_sha256']
+    win = workflow_files.windows
+    if win is not None:
+        workflow_files.run_directory(snapshot.parent)
     if snapshot.exists():
+        if win is not None:
+            win.check_private_project(snapshot)
         allowed = {item['path'] for item in plan['artifact_manifest']}
         for path in snapshot.rglob('*'):
+            if win is not None:
+                win.no_links(path)
             require(not path.is_symlink(), 'Symlink appeared in runner snapshot')
             if path.is_file() and path.relative_to(snapshot).as_posix() not in allowed:
                 require(path.parts[len(snapshot.parts)] in {'target', 'logs', '.databricks'}, 'Unexpected file appeared in runner snapshot')
         for item in plan['artifact_manifest']:
             _release_bytes(plan, item, root=snapshot)
         return snapshot
-    snapshot.mkdir(parents=True, mode=0o700)
+    if win is not None:
+        win.mkdir_private(snapshot)
+    else:
+        snapshot.mkdir(parents=True, mode=0o700)
     for item in plan['artifact_manifest']:
         relative = relative_path(item['path'])
         data = _release_bytes(plan, item)
         path = snapshot / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        workflow._atomic_write(path, data, replace=False)
-        path.chmod(0o400)
+        if win is not None:
+            workflow_files.run_directory(path.parent, parents=True)
+            with win.pinned_directory(path.parent, private_root=True) as directory:
+                win.atomic_write(directory, path.name, data, replace=False)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            workflow._atomic_write(path, data, replace=False)
+            path.chmod(0o400)
     return snapshot
+
+
+@contextmanager
+def _pin_release(plan, snapshot):
+    """Keep reviewed files stable while Windows passes their names to the adapter."""
+    win = workflow_files.windows
+    if win is None:
+        yield
+        return
+    with ExitStack() as pins:
+        parents = {}
+        for item in plan['artifact_manifest']:
+            path = Path(snapshot) / relative_path(item['path'])
+            if path.parent not in parents:
+                parents[path.parent] = pins.enter_context(win.pinned_directory(path.parent, private_root=True))
+            pins.enter_context(win.pinned_private_file(parents[path.parent], path.name))
+            _release_bytes(plan, item, root=snapshot)
+        yield
 
 
 def _artifact_refs(value, snapshot):
@@ -594,7 +652,7 @@ class NativeTransport:
         auth = operation.get('auth')
         if auth:
             require(auth.get('scheme') in {'bearer', 'token', 'basic'}, 'Unsupported HTTP authentication scheme')
-            require(auth.get('env') != self.policy.get('journal_key_env'), 'Journal key cannot be used as platform authentication')
+            require(not self._journal_name(auth.get('env')), 'Journal key cannot be used as platform authentication')
             secret = os.environ.get(auth['env'])
             require(bool(secret), 'Required runner authentication is unavailable')
             if auth['scheme'] == 'basic':
@@ -629,30 +687,49 @@ class NativeTransport:
             result = {'status_code': response.code, 'body': body, 'headers': dict(response.headers)}
         return _redact(result, secrets)
 
+    def _journal_name(self, name):
+        # Environment keys are case-insensitive on Windows.
+        key = self.policy.get('journal_key_env')
+        if workflow_files.windows is not None and isinstance(name, str) and isinstance(key, str):
+            return key.casefold() == name.casefold()
+        return name == key
+
     def _process(self, operation, timeout):
         argv = operation['argv']
         require(type(argv) is list and bool(argv) and all(isinstance(x, str) for x in argv), 'Invalid native command')
         tool = self.policy.get('tools', {}).get(argv[0])
         require(type(tool) is dict, 'Native executable is not provisioned: ' + argv[0])
+        if workflow_files.windows is not None:
+            require(Path(tool['path']).is_absolute(), 'Windows runner requires an absolute executable path')
         executable = canonical_path(tool['path'])
         require(hash_file(executable) == tool['sha256'], 'Native executable changed; requalify and reapprove')
         cwd = canonical_path(operation.get('cwd', self.snapshot))
         require(cwd == self.snapshot or self.snapshot in cwd.parents, 'Native command directory is outside the snapshot')
         env = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'HOME': str(self.snapshot.parent)}
+        if workflow_files.windows is not None:
+            env = {'HOME': str(self.snapshot.parent), 'USERPROFILE': str(self.snapshot.parent)}
         secrets = []
         names = operation.get('auth_env', [])
         if isinstance(names, dict):
             names = list(names.values())
         for name in names:
-            require(name != self.policy.get('journal_key_env') and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name), 'Invalid credential environment reference')
+            require(not self._journal_name(name) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name), 'Invalid credential environment reference')
             require(name in os.environ, 'Required runner authentication is unavailable')
             env[name] = os.environ[name]
             secrets.append(env[name])
         for name, expected in self.policy.get('runtime_env', {}).items():
-            require(name != self.policy.get('journal_key_env') and name in os.environ, 'Invalid runtime environment reference')
+            require(not self._journal_name(name) and name in os.environ, 'Invalid runtime environment reference')
             require(digest(os.environ[name]) == expected, 'Runtime configuration drift; prepare a new plan')
             env[name] = os.environ[name]
             secrets.append(env[name])
+        if workflow_files.windows is not None:
+            import windows_process
+            completed = windows_process.run([str(executable), *argv[1:]], cwd=cwd, env=env,
+                timeout=timeout, max_stdout=MAX_RESPONSE, max_stderr=MAX_RESPONSE,
+                expected_sha256=tool['sha256'])
+            return _redact({'exit_code': completed.returncode,
+                            'stdout': completed.stdout.decode('utf-8', errors='replace'),
+                            'stderr': completed.stderr.decode('utf-8', errors='replace')}, secrets)
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             process = subprocess.Popen([str(executable), *argv[1:]], cwd=str(cwd), env=env,
                                        stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
@@ -761,7 +838,10 @@ def submit(plan_path, policy_path, model_signoff, approval, *, transport=None):
                     'Another release is active or needs recovery; do not replay it')
         # Immutable claim prevents a successful release from being submitted again.
         claims = root / 'claims'
-        claims.mkdir(exist_ok=True, mode=0o700)
+        if workflow_files.windows is not None:
+            workflow_files.run_directory(claims)
+        else:
+            claims.mkdir(exist_ok=True, mode=0o700)
         claim = claims / (plan['plan_sha256'] + '.json')
         require(not claim.exists(), 'This approved plan was already submitted; resume its recorded operation')
         snapshot = _snapshot(plan, root)
@@ -802,7 +882,8 @@ def _advance(plan, policy, root, record, transport):
         record['state'] = 'submitted'
         record = _save_record(root, record, policy, 'submit:' + declared['id'])
         try:
-            response = transport(operation)
+            with _pin_release(plan, record['snapshot']):
+                response = transport(operation)
             receipt = _normalize(operation, response)
             require(receipt.get('state') in {'submitted', 'running', 'succeeded', 'failed', 'cancelled', 'partial', 'unknown'}, 'Unsupported native state')
         except Exception as error:
@@ -1043,7 +1124,7 @@ def main(argv=None):
             result = {'schema_version': 1, 'request_only': True, 'model_signoff_bindings': model_bindings(plan),
                       'deployment_approval_bindings': approval_bindings(plan), 'review': review_projection(plan),
                       'quality': {k: v for k, v in plan.get('quality', {}).items() if k in {'status', 'report_sha256', 'manifest_sha256', 'assurance'}}}
-            _write(args.output, result, replace=False)
+            _write(args.output, result, replace=False, private=False)
         else:
             policy_path = os.environ.get('DMA_RUNNER_POLICY')
             require(bool(policy_path), 'Provision DMA_RUNNER_POLICY in the trusted runner; requests cannot select execution policy')

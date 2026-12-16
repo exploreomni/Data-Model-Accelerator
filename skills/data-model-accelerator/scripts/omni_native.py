@@ -158,7 +158,8 @@ def validate_request(request, *, _derived=None):
         _need(type(query.get('limit')) is int and 1 <= query['limit'] <= 1000, 'request.query_limit')
         _need(type(request.get('timezone')) is str, 'request.query_timezone_required')
         try:
-            ZoneInfo(request['timezone'])
+            if request['timezone'] != 'UTC':
+                ZoneInfo(request['timezone'])
         except (ZoneInfoNotFoundError, ValueError):
             raise AdapterError('request.query_timezone_invalid') from None
         _need(set(query) <= {'modelId','table','fields','limit','sorts','filters','pivots','calculations',
@@ -372,11 +373,15 @@ def _state(transport, target):
     return {'hashes': hashes, 'snapshots': values, 'identity': identity}
 
 
-def _policy(policy_path, candidate_root, destination_id, target, *, model_operation=None):
+def _policy(policy_path, candidate_root, destination_id, target, *, model_operation=None, query_mode=None):
     root = canonical_path(candidate_root)
     _need(root.is_dir(), 'runner.candidate_root')
+    scope = 'omni_model_update' if model_operation == 'update_and_validate' else None
+    if model_operation == 'query' and query_mode in ('plan', 'execute'):
+        scope = 'omni_query_' + query_mode
     policy, digest = load_policy(policy_path, excluded_roots=(root,),
-        windows_omni_model=model_operation in ('inspect', 'validate', 'update_and_validate'))
+        windows_omni_model=model_operation in ('inspect', 'validate', 'update_and_validate'),
+        windows_operation=scope)
     _need('deploy_development' in policy['allowed_actions'] and policy['destinations'].get(destination_id) == target,
           'runner.destination_not_provisioned')
     return policy, digest
@@ -857,7 +862,7 @@ def run(request, *, policy_path, candidate_root, approval=None, transport=None):
         request = validate_request(request, _derived=derived)
         report['lifecycle'] = derived.get('lifecycle') or _lifecycle(request, derived['reuse'])
         policy, policy_hash = _policy(policy_path, candidate_root, request['destination_id'], request['target'],
-                                      model_operation=request['operation'])
+                                      model_operation=request['operation'], query_mode=request.get('query_mode'))
         report.update(request_sha256=canonical_hash(request), target=copy.deepcopy(request['target']),
                       candidate_sha256=canonical_hash(request['files']), context_sha256=canonical_hash(request['context']),
                       policy_sha256=policy_hash, operation=request['operation'])
@@ -870,7 +875,7 @@ def run(request, *, policy_path, candidate_root, approval=None, transport=None):
             report.update(status='pending', code='credentials.unavailable'); return report
         def authorize():
             current_policy, current_hash = _policy(policy_path, candidate_root, request['destination_id'], request['target'],
-                                                  model_operation=request['operation'])
+                                                  model_operation=request['operation'], query_mode=request.get('query_mode'))
             _need(current_hash == policy_hash, 'authorization.policy_changed')
             return _approval(request, current_policy, current_hash, approval)
         if request['operation'] != 'validate':
@@ -904,6 +909,8 @@ def run(request, *, policy_path, candidate_root, approval=None, transport=None):
             _need(saved['hashes'] == request['expected_remote']
                   and all(initial['hashes'][k] == saved['hashes'][k] for k in ('base_sha256','schema_sha256','identity_sha256')),
                   'snapshot.resume_dependencies_changed')
+            if request['operation'] == 'query':
+                _need(initial['hashes'] == saved['hashes'], 'snapshot.resume_dependencies_changed')
             _need(set(saved['files']) <= set(initial['snapshots']['branch_combined']['files']), 'snapshot.resume_file_deleted')
             for name, body in initial['snapshots']['branch_combined']['files'].items():
                 previous = saved['files'].get(name)
@@ -1085,7 +1092,7 @@ def run_reviewed_variants(requests, *, policy_path, candidate_root, approvals, t
     for index, request in enumerate(requests):
         if index:
             policy, digest = _policy(policy_path, candidate_root, request['destination_id'], request['target'],
-                                     model_operation=request.get('operation'))
+                                     model_operation=request.get('operation'), query_mode=request.get('query_mode'))
             payload = _approval(request, policy, digest, approvals[index])
             claims = payload.get('claims', {})
             if (claims.get('semantic_scope_unchanged') is not True
@@ -1153,7 +1160,7 @@ def main(argv=None):
         elif args.action == 'bindings':
             request = validate_request(request)
             _, digest = _policy(args.policy, args.candidate_root, request['destination_id'], request['target'],
-                                model_operation=request['operation'])
+                                model_operation=request['operation'], query_mode=request.get('query_mode'))
             result = request_bindings(request, digest)
         elif args.action == 'repair':
             result = run_reviewed_variants(request, policy_path=args.policy, candidate_root=args.candidate_root, approvals=approval)

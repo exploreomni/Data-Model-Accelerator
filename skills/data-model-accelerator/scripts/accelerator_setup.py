@@ -297,6 +297,39 @@ def _inspect(main, supplied, references):
     return result
 
 
+def _distinct(items):
+    result = dict(items)
+    if len(result) != len(items):
+        raise ValueError('duplicate key')
+    return result
+
+
+def check_manifest(setup, path):
+    """Check the operator-selected pair as data. Never load code or change an active project."""
+    path = _root(Path(path).parent) / Path(path).name
+    manifest = json.loads(_read(path, _stat(path), 16384), object_pairs_hook=_distinct)
+    if (not isinstance(manifest, dict) or set(manifest) != {'schema', 'packages'}
+            or manifest['schema'] != 'omni-pair.v1' or not isinstance(manifest['packages'], dict)
+            or set(manifest['packages']) != {'oaa', 'dma'}):
+        raise ValueError('invalid release pair')
+    mismatch = []
+    for name in ('oaa', 'dma'):
+        expected = manifest['packages'][name]
+        if (not isinstance(expected, dict) or set(expected) != {'revision', 'identity_sha256'}
+                or not isinstance(expected['revision'], str)
+                or not re.fullmatch(r'[a-f0-9]{40}|[a-f0-9]{64}', expected['revision'])
+                or not isinstance(expected['identity_sha256'], str)
+                or not re.fullmatch('[a-f0-9]{64}', expected['identity_sha256'])):
+            raise ValueError('invalid release identity')
+        actual = setup[name]
+        # Installed copies may lack .git. Require the same reviewed bytes in either mode.
+        if (actual['status'] != 'ready' or actual['identity_sha256'] != expected['identity_sha256']
+                or actual['revision'] is not None and actual['revision'] != expected['revision']):
+            mismatch.append(name)
+    return {'status': 'drift' if mismatch else 'match', 'mismatch': mismatch,
+            'revisions': {name: row['revision'] for name, row in manifest['packages'].items()}}
+
+
 def _version_differs(left, right):
     return None not in (left['version'], right['version']) and left['version'] != right['version']
 
@@ -324,7 +357,7 @@ NEEDS = ('source-read', 'omni-read', 'query', 'model-update', 'dashboard-write',
          'app-write', 'publish', 'engineering-release', 'render')
 ROUTES = ('auto', 'offline', 'mcp', 'cli', 'api')
 OBSERVED = [route + ':' + key for key in NEEDS for route in ('mcp', 'cli', 'api', 'runner')]
-WINDOWS_PENDING = {'dashboard-write', 'app-write', 'publish', 'query', 'engineering-release'}
+WINDOWS_RUNNER = {'model-update', 'dashboard-write', 'app-write', 'publish', 'query', 'engineering-release'}
 
 
 def _work_parent(path, setup):
@@ -383,26 +416,30 @@ def check_task(setup, parent, needs, observed, route):
         selected_route = next(iter(matches), None)
         if win and route == 'auto' and selected_route == 'cli' and 'api' in matches:
             selected_route = 'api'
-        if win and key == 'model-update' and 'runner' in matches:
+        # A verified runner can carry an explicitly selected connection, but
+        # runner discovery must never substitute for a missing selected tool.
+        has_runner = 'runner:' + key in observed and route != 'offline'
+        if win and key in WINDOWS_RUNNER and 'runner' in matches:
             selected_route = 'runner'
-        if win and key in WINDOWS_PENDING:
-            status = 'windows_unqualified'
-            hold(key, 'Keep the local candidate. This operation needs a separately qualified execution environment.')
-        elif win and key == 'model-update' and 'runner' not in matches:
+        if win and key in WINDOWS_RUNNER and (not has_runner or not matches):
             status = 'runner_required'
-            hold(key, 'Check the approved signed model runner and existing development branch.')
+            hold(key, 'Check the approved signed model runner and existing development branch.'
+                 if key in ('model-update', 'query') else
+                 'Keep the local candidate. Check the approved host for this exact operation.')
         elif not matches:
             status = 'unobserved'
             hold(key, 'Check the approved renderer and time zone support.' if key == 'render' else
                  'Use the approved release runner.' if key == 'engineering-release' else
                  'Use retained source evidence or confirm a read-only source connection.' if key == 'source-read' else
                  'Confirm a connection for this operation or continue with local evidence.')
-        elif win and selected_route == 'cli':
+        elif win and selected_route == 'cli' and not has_runner:
             status = 'windows_cli_preview'
-            hold(key, 'The packaged Windows CLI only previews the version check. Verify an approved host connection.')
+            hold(key, 'Check the approved Windows host for this CLI operation. A version check alone is insufficient.')
         else:
             status = 'requires_verification'
         steps[key] = {'route': selected_route, 'status': status}
+        if win and has_runner and matches:
+            steps[key]['runner_observed'] = True
     return {'platform': sys.platform, 'python': '.'.join(map(str, sys.version_info[:3])),
             'work_parent': selected, 'operations': steps, 'route': route,
             'holds': holds, 'first_hold': holds[0] if holds else None,

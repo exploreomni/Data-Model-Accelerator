@@ -1016,8 +1016,9 @@ def stage_action(run_dir, action, *, document=None, entities=None, stage=None,
     with _lock(run_dir):
         state = load_engagement(run_dir)
         if (workflow_files.windows is not None and action == 'approve-design' and
-                (policy is not None or attestation is not None) and state['answers'].get('semantic_target') != 'omni'):
-            raise ValueError('Signed design review for this target requires its qualified POSIX runner.')
+                (policy is None) != (attestation is None) and state['answers'].get('semantic_target') != 'omni'):
+            raise ValueError('Signed design review requires both an approved policy and an attestation '
+                             'from a provisioned Windows or qualified POSIX runner.')
         invalidated = _refresh(state, stage_progress=False)
         if 'migration_route' in state and action in (
                 'approve-design', 'request-draft', 'plan-tasks', 'record-task', 'record-delivery-plan', 'stage'):
