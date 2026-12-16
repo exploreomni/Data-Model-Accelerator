@@ -37,6 +37,12 @@ def observe(state, run, inventory, source_evidence, source_ref):
     guided._secrets(source_ref)
     data, _ = guided._nonsecret_json(inventory, answer_file=True)
     validate_inventory(data)
+    route = state.get('migration_route')
+    if route:
+        guided._require(data['platform'].strip().casefold() == route['source_platform'],
+                        'The tracker source differs from the migration route.')
+        if route['coordinator'] == 'oaa' and not route['confirmed_wave_sha256']:
+            return  # The coordinator owns the tracker choice, including continuing without one.
     # A destination-access result has no source asset inventory. A normalized
     # inventory plus its observed read / import reference supplies this offer.
     descriptor = {k: data[k] for k in ('platform', 'instance', 'scope', 'captured_at', 'coverage')}
@@ -95,7 +101,7 @@ def sync(state):
             entry.pop('confirmation', None)
             entry.pop('preview')
     status = entry['status']
-    if status == 'continued':
+    if status == 'continued' or state.get('migration_route', {}).get('coordinator') == 'oaa':
         return
     prompts = {'offered': OFFER, 'refresh_available': 'Use create to refresh the saved workbook into a new local version with its decisions.',
                'creating': 'Resume creation of the selected migration workbook.',
@@ -118,6 +124,10 @@ def apply(run, action, *, inventory=None, source_evidence=None, source_ref=None,
     guided._require(action in permitted and provided <= permitted[action], 'Unsupported parameters for the workbook action.')
     with guided._lock(run):
         state = guided.load_engagement(run)
+        route = state.get('migration_route')
+        if route and route['coordinator'] == 'oaa':
+            guided._require(action in ('status', 'observe', 'use_existing', 'adopt'),
+                            'Keep the OAA tracker decision. Adopt the confirmed wave without another confirmation.')
         saved = guided._digest(state.get(KEY))
         sync(state)
         if action == 'observe':
@@ -167,7 +177,9 @@ def apply(run, action, *, inventory=None, source_evidence=None, source_ref=None,
                     received = None
                     if action == 'adopt':
                         guided._require(receipt is not None, 'Supply the retained confirmed-wave receipt from the handoff.')
-                        received, _ = guided._nonsecret_json(receipt, answer_file=True)
+                        received, received_sha = guided._nonsecret_json(receipt, answer_file=True)
+                        if route and route['confirmed_wave_sha256']:
+                            guided._require(received_sha == route['confirmed_wave_sha256'], 'Confirmed wave pin changed.')
                         guided._require(type(received) is dict and received.get('schema') == 'migration-confirmed-wave.v1'
                                         and received.get('status') == 'confirmed', 'A confirmed-wave receipt is required.')
                         digest, confirmation_ref = received.get('preview_sha256'), received.get('confirmation_ref')
@@ -191,6 +203,11 @@ def apply(run, action, *, inventory=None, source_evidence=None, source_ref=None,
                                             'Received wave differs from the verified first batch.')
                         entry.update(status='confirmed', confirmation={**_retain(run, 'first-batch', result),
                             'asset_count': len(result['assets']), 'preview_sha256': digest})
+                        if route:
+                            if received is not None:
+                                entry['confirmation']['adopted_sha256'] = received_sha
+                            from migration_routing import current
+                            current(state)
                     guided._require(_file_sha(path) == result['tracker_sha256'], 'Tracker changed during review. Generate a fresh preview.')
         sync(state)
         if saved == guided._digest(state.get(KEY)):

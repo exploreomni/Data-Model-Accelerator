@@ -39,6 +39,14 @@ Already have the checkout and cannot install software? Use the [no-install setup
 
 Discovery reads the source project locally. The guided helpers use the Python standard library. Use supported Python 3.12 for maintained execution and isolated optional validation engines; older Python versions are no longer CI-qualified.
 
+### Migrating an existing analysis
+
+In Claude Code, Cursor or Codex, start with the accelerator you chose. For example, if your Sigma migration is already open in the Omni Artifact Accelerator (OAA), give that agent this prompt.
+
+> Resume this Sigma migration. Check whether the existing Orders Topic covers the query, date control and access rules. Reuse it if the evidence matches. Send only a specific missing definition or join to DMA and return the result here. Keep my chosen destination and the confirmed wave. Ask before changing any model or publishing anything.
+
+An analytical workbook is an editable Omni deliverable. The Excel tracker records priorities and work across teams. Connecting MCP, CLI or an API does not choose BI Importer. To use that optional method, ask the coordinating agent to review the export and mapping first. Authorize any transfer separately. See [migration routing and resume](skills/data-model-accelerator/references/migration-routing.md).
+
 ## Workflow and deliverables
 
 1. **Design and review.** Inventory sources and existing models; propose entities, grains, keys, relationships and placement. Resolve scoped decisions before recording design sign-off.

@@ -598,6 +598,13 @@ def _refresh(state, *, catalogue=UNSET, readiness_options=None, stage_progress=T
     else:
         state['inputs']['catalogue'] = _catalogue(catalogue)
     target, runtime, discovery = _selection(a)
+    if 'migration_route' in state:
+        from migration_routing import scoped_answers
+        _require(scoped_answers(state['migration_route'], a) == a, 'Routed migration scope changed.')
+        state.setdefault('migration_route_source_sha256', fingerprint['value'])
+        target.pop('sha256')
+        target['migration_route_sha256'] = _digest(state['migration_route'])
+        target['sha256'] = _digest(target)
     state['inputs'].update(target=target, runtime=runtime, discovery=discovery)
     invalidated = _invalidate(state)
     missing = _missing(a)
@@ -679,6 +686,9 @@ def _refresh(state, *, catalogue=UNSET, readiness_options=None, stage_progress=T
 
 def _save(run_dir, state, action, *, changed_answers=(), invalidated=()):
     from source_roots import ensure_output
+    if 'migration_route' in state:
+        from migration_routing import guidance
+        guidance(state)
     ensure_output(state, run_dir)
     revisions = run_dir / 'revisions'
     workflow_files.run_directory(revisions)
@@ -727,13 +737,39 @@ def load_engagement(run_dir):
     return _validate_state(run_dir, _json(run_dir / 'state.json'))
 
 
-def start_engagement(repo, run_dir, answers=None, catalogue=None, engagement_id=None, readiness_options=None, *, workbook_source=None):
+def start_engagement(repo, run_dir, answers=None, catalogue=None, engagement_id=None, readiness_options=None, *,
+                     workbook_source=None, migration_route=None):
     repo, run_dir = _path(repo), _path(run_dir)
     _require(repo.is_dir(), 'Input repository must be an existing directory.')
     _outside(run_dir, repo)
+    supplied = _answers(answers or {})
+    if migration_route is not None:
+        from migration_routing import scoped_answers
+        supplied = scoped_answers(migration_route, supplied)
+        if migration_route['coordinator'] == 'dma':
+            _require(engagement_id in (None, migration_route['coordinator_id']), 'DMA coordinator identity changed.')
+            engagement_id = migration_route['coordinator_id']
+        if (run_dir / 'state.json').is_file():
+            saved = load_engagement(run_dir)
+            _require(saved.get('migration_route') == migration_route and saved['inputs']['source']['path'] == str(repo)
+                     and all(saved['answers'].get(k) == v for k, v in supplied.items())
+                     and (catalogue is None or _catalogue(catalogue) == saved['inputs']['catalogue'])
+                     and (readiness_options is None or readiness_options == saved['readiness_options'])
+                     and (not engagement_id or saved['engagement_id'] == engagement_id),
+                     'Existing coordinator or migration inputs differ. Resume the saved run and review changed scope.')
+            if workbook_source is not None:
+                # Validate a retry without replacing or invalidating the user's tracker.
+                retained = saved.get('migration_workbook')
+                if retained or migration_route['coordinator'] == 'dma' or migration_route['confirmed_wave_sha256']:
+                    _require(retained and retained['source_evidence'] == workbook_source.get('source_evidence')
+                             and retained['source_ref'] == workbook_source.get('source_ref')
+                             and workbook_source.get('inventory')
+                             and _digest(_nonsecret_json(workbook_source['inventory'], answer_file=True)[0])
+                             == retained['inventory']['sha256'],
+                             'Tracker inputs differ. Use assess to review new evidence before resuming.')
+            return resume_engagement(run_dir)
     _require(not run_dir.exists() or not any(p.name != '.workflow.lock' for p in run_dir.iterdir()),
              'Start requires a new or empty run folder; use resume for an existing engagement.')
-    supplied = _answers(answers or {})
     identifier = engagement_id or str(uuid.uuid4())
     _require(type(identifier) is str and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}', identifier), 'Invalid engagement_id.')
     workflow_files.run_directory(run_dir, parents=True)
@@ -746,6 +782,8 @@ def start_engagement(repo, run_dir, answers=None, catalogue=None, engagement_id=
                  'next_actions': [], 'authority': 'Requests and local guidance only; no execution, deployment or business approval is conferred.'}
         from engagement_stages import empty_workflow
         state['workflow'] = empty_workflow()
+        if migration_route is not None:
+            state['migration_route'] = copy.deepcopy(migration_route)
         invalidated = _refresh(state, catalogue=catalogue, readiness_options=readiness_options)
         _observe_workbook_source(state, run_dir, workbook_source)
         return _save(run_dir, state, 'started', changed_answers=supplied, invalidated=invalidated)
@@ -829,6 +867,12 @@ def record_evidence(run_dir, path, kind, depends_on=('source', 'catalogue', 'tar
         if kind == destination_kind:
             from omni_destination import summary as destination_summary
             extra = {'destination_summary': destination_summary(packet)}
+            if 'migration_route' in state:
+                route = state['migration_route']
+                target = packet['target']
+                _require(target['model_id'] == route['model_id'] and
+                         target.get('instance_url', '').rstrip('/') == route['target_origin'],
+                         'Register the exact Omni model and origin from the migration decision.')
         # Refresh pins before accepting a receipt; no stale saved fingerprint binding.
         invalidated = _refresh(state)
         bindings = _bindings(state)
@@ -907,6 +951,17 @@ def stage_action(run_dir, action, *, document=None, entities=None, stage=None,
                 (policy is not None or attestation is not None) and state['answers'].get('semantic_target') != 'omni'):
             raise ValueError('Signed design review for this target requires its qualified POSIX runner.')
         invalidated = _refresh(state, stage_progress=False)
+        if 'migration_route' in state and action in (
+                'approve-design', 'request-draft', 'plan-tasks', 'record-task', 'record-delivery-plan', 'stage'):
+            from migration_routing import current
+            route = current(state)
+            if not route['allow_warehouse_changes']:
+                _require(stage != 'implementation', 'Warehouse work is outside the selected scope.')
+                if action == 'plan-tasks' and isinstance(document, dict):
+                    tasks = document.get('tasks')
+                    _require(isinstance(tasks, list) and all(
+                        isinstance(t, dict) and t.get('stage') != 'implementation' for t in tasks),
+                        'Plan semantic work only. Warehouse implementation is outside the selected scope.')
         if document is not None:
             _secrets(document)
         if action in ('configure-frontend', 'record-frontend-progress'):
@@ -1205,6 +1260,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     preflight = sub.add_parser('workspace-check', help='Check the local workspace without creating files.')
+    route_check = sub.add_parser('assess-migration', help='Check a scoped migration request before modeling intake.')
+    route_check.add_argument('--document', type=Path, required=True)
+    route_check.add_argument('--comparison', type=Path, help='Paired hashes of source and target binding evidence.')
     preflight.add_argument('--workspace', type=Path, required=True)
     preflight.add_argument('--run', type=Path, help='Also check an existing engagement directory.')
     stage_commands = ('register-domain-classification', 'domain-classification-packet', 'configure-standards', 'preview-standards', 'standards-packet', 'configure-frontend', 'record-frontend-progress', 'record-migration-inventory', 'record-consumer-contracts', 'consumer-review-bindings', 'review-consumer-changes', 'configure-naming', 'record-model-identities', 'check-naming', 'naming-packet', 'configure-migration-intent', 'migration-assessment-bindings', 'record-migration-assessment', 'migration-intent-packet', 'migrate-stages', 'import-design', 'assemble-design', 'record-design-coverage', 'record-design-evidence',
@@ -1225,6 +1283,7 @@ def main(argv=None):
         p.add_argument('--json', action='store_true', help='Print complete durable state instead of a short next-action summary.')
         if command in ('init', 'start'):
             p.add_argument('--repo', type=Path, required=True)
+            p.add_argument('--migration-route', type=Path, help='Versioned migration decision from the coordinator.')
         if command in ('init', 'start', 'answer'):
             p.add_argument('--answers', type=Path, help='JSON answers object; never a credentials file.')
             p.add_argument('--set', action='append', metavar='KEY=VALUE')
@@ -1283,11 +1342,19 @@ def main(argv=None):
         if args.command == 'workspace-check':
             print(json.dumps(workflow_files.workspace_check(args.workspace, args.run), indent=2))
             return 0
+        if args.command == 'assess-migration':
+            from migration_routing import assess
+            comparison = _nonsecret_json(args.comparison, answer_file=True)[0] if args.comparison else None
+            print(json.dumps(assess(_nonsecret_json(args.document, answer_file=True)[0], comparison), indent=2))
+            return 0
         workbook_source = None
         if args.command in ('init', 'start', 'answer', 'assess') and any((args.inventory, args.source_evidence, args.source_ref)):
             workbook_source = dict(inventory=args.inventory, source_evidence=args.source_evidence, source_ref=args.source_ref)
         if args.command in ('init', 'start'):
-            state = start_engagement(args.repo, args.run, _cli_answers(args), catalogue=args.catalogue, readiness_options=_cli_options(args), workbook_source=workbook_source)
+            route = _nonsecret_json(args.migration_route, answer_file=True)[0] if args.migration_route else None
+            _require(not args.migration_route or isinstance(route, dict), 'Expected a migration route object.')
+            state = start_engagement(args.repo, args.run, _cli_answers(args), catalogue=args.catalogue,
+                                     readiness_options=_cli_options(args), workbook_source=workbook_source, migration_route=route)
         elif args.command == 'answer':
             state = update_answers(args.run, _cli_answers(args), catalogue=args.catalogue if args.catalogue else UNSET, readiness_options=_cli_options(args), workbook_source=workbook_source)
         elif args.command == 'assess':

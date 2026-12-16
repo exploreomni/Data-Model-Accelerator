@@ -152,7 +152,14 @@ def configure(state, request):
 
 def _binding(state, request):
     binding, task = _base_binding(state, request)
-    if state.get('migration_workbook') or 'migration_assets' in request:
+    with_workbook = state.get('migration_workbook') or 'migration_assets' in request
+    if 'migration_route' in state:
+        from migration_routing import worker
+        context = worker(state, request, task)
+        binding = {**binding, 'migration_route': context}
+        request = {**request, 'migration_assets': context['assets']}
+        with_workbook = context['confirmed_wave_sha256'] is not None
+    if with_workbook:
         from guided_migration_workbook import worker_context
         context = worker_context(state, request)
         if context:
@@ -301,6 +308,8 @@ def claim_work(state, request):
             'qualification': 'Slot reserved only. Invoke the actual host with a bounded packet; this is not execution.'}
     if 'migration_first_batch' in binding:
         result['migration_first_batch'] = binding['migration_first_batch']
+    if 'migration_route' in binding:
+        result['migration_route'] = copy.deepcopy(binding['migration_route'])
     return result
 
 
@@ -373,6 +382,8 @@ def prepare_dispatch(state, request):
               'agents_dispatched': False, 'qualification': 'Preflight only; host execution and disclosure review remain separate'}
     if 'migration_first_batch' in current:
         result['migration_first_batch'] = current['migration_first_batch']
+    if 'migration_route' in current:
+        result['migration_route'] = copy.deepcopy(current['migration_route'])
     return result
 
 
