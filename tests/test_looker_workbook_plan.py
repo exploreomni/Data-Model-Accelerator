@@ -1,8 +1,11 @@
-"""In-memory case for the OAA workbook pilot to DMA branch handoff."""
+"""Synthetic OAA workbook pilot to DMA branch handoff and private CLI file checks."""
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 here = Path(__file__).resolve().parent
@@ -81,6 +84,42 @@ class Pilot(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.branch()
 
+    def test_audience_holds_allow_review_but_prevent_branch_preparation(self):
+        for audience, conflict, hold in (('viewer', True, 'reconcile_audience'),
+                                         ('unknown', False, 'confirm_audience')):
+            with self.subTest(audience=audience):
+                self.doc.update(audience=audience, audience_conflict=conflict)
+                review = planner.plan(seal(self.audit), self.base)
+                self.assertIn(hold, review['assets']['second']['holds'])
+                self.assertTrue(review['model']['changes'])
+                with self.assertRaisesRegex(ValueError, 'audience_or_scope_unresolved'):
+                    self.branch()
+        for audience, conflict in (('querier', True), ('unknown', True), ('viewer', 1)):
+            self.doc.update(audience=audience, audience_conflict=conflict)
+            with self.assertRaisesRegex(ValueError, 'audience_conflict_requires_viewer'):
+                planner.plan(seal(self.audit), self.base)
+        self.doc.update(audience='viewer', audience_conflict=False)
+        self.audit['questions'] = [{'group': 'team', 'documents': ['second'], 'question': 'Confirm access?'}]
+        with self.assertRaisesRegex(ValueError, 'audience_or_scope_unresolved'):
+            self.branch()
+
+    def test_invalid_coverage_cannot_become_a_complete_inventory(self):
+        for count in (True, 0, 2):
+            with self.assertRaises(ValueError):
+                planner.plan(seal(dict(self.audit, expected_documents=count)), self.base)
+
+    def test_missing_scope_for_one_field_prevents_partial_branch(self):
+        edit = deepcopy(self.doc['edits'][0])
+        edit.update(name='tax', field='orders.tax')
+        edit['id'] = digest([self.doc['scope_sha256'], 'orders.view', 'measures', 'orders.tax', None])
+        edit['context']['access_sha256'] = digest('old scope')
+        self.doc['edits'].append(edit)
+        review = planner.plan(seal(self.audit), self.base)
+        self.assertTrue(review['model']['changes'])
+        self.assertIn('verify_field_scope:' + edit['id'], review['assets']['second']['holds'])
+        with self.assertRaisesRegex(ValueError, 'audience_or_scope_unresolved'):
+            self.branch()
+
     def test_model_first_requires_qualified_current_readback_and_authentication(self):
         build = self.branch()['proposal']
         def check(main, **kw):
@@ -145,6 +184,119 @@ class Pilot(unittest.TestCase):
         self.assertTrue(proposed['hidden'] and proposed['dimensions']['amount']['hidden'])
         self.doc['helpers'][path]['query']['fields'] = {'orders.other': 'amount'}
         self.assertFalse(planner.plan(seal(self.audit), self.base)['model']['changes'])
+
+
+class PilotFiles(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve() / 'private pilot'
+        self.root.mkdir()
+        self.audit, self.base = case()
+        self.audit_path = self.root / 'audit.json'
+        self.baseline_path = self.root / 'baseline.json'
+        self.review = self.root / 'review.json'
+        self.write_audit()
+        self.baseline_path.write_bytes(json.dumps(self.base).encode())
+
+    def write_audit(self):
+        self.audit_path.write_bytes(json.dumps(seal(self.audit), ensure_ascii=False).encode())
+
+    def cli(self, *, audit=None, baseline=None, output=None, error=None):
+        command = [sys.executable, '-I', '-S', '-B', planner.__file__,
+                   '--audit', str(audit or self.audit_path), '--baseline', str(baseline or self.baseline_path)]
+        if output:
+            command.extend(['--output', str(output)])
+        result = subprocess.run(command, cwd=self.root, capture_output=True, text=True, timeout=30)
+        if error:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+            self.assertNotIn('orders.amount', result.stderr)
+            self.assertFalse(result.stdout)
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('orders.amount', result.stdout)
+        summary = json.loads(result.stdout)
+        self.assertFalse(summary['authorization_granted'] or summary['production_ready'])
+        return summary
+
+    def test_partial_review_reports_missing_documents_even_without_asset_holds(self):
+        self.audit.update(status='incomplete', expected_documents=2,
+                          gaps=[{'document_id': 'other', 'reason': 'missing_document'}])
+        self.write_audit()
+        summary = self.cli(output=self.review)
+        self.assertEqual(summary['status'], 'incomplete')
+        self.assertEqual((summary['expected_documents'], summary['inspected_documents']), (2, 1))
+        self.assertEqual(summary['assets']['second']['holds'], [])
+        self.assertEqual(summary['holds'], 1)
+        self.assertEqual(summary['gaps'], 1)
+        self.assertEqual(summary['coverage_gaps'], self.audit['gaps'])
+        raw = self.review.read_bytes()
+        self.assertEqual(json.loads(raw), planner.plan(seal(self.audit), self.base))
+        self.cli(output=self.review, error='--output already exists')
+        self.assertEqual(self.review.read_bytes(), raw)
+        self.audit['documents'] = []
+        self.audit['gaps'].append({'document_id': 'second', 'reason': 'missing_document'})
+        self.write_audit()
+        missing = self.cli()
+        self.assertEqual(missing['status'], 'incomplete')
+        self.assertEqual((missing['expected_documents'], missing['inspected_documents']), (2, 0))
+        self.assertEqual((missing['gaps'], missing['holds']), (2, 2))
+        self.assertFalse(missing['assets'])
+
+    def test_questions_visible_in_summary_and_safe_relative_inputs(self):
+        self.audit['documents'][0]['audience'] = 'unknown'
+        self.audit['questions'] = [{'group': 'team', 'documents': ['second'], 'question': 'Confirm access?'}]
+        self.write_audit()
+        summary = self.cli(audit='audit.json', baseline='baseline.json', output='review.json')
+        self.assertEqual(summary['questions'], self.audit['questions'])
+        self.assertIn('confirm_audience', summary['assets']['second']['holds'])
+        self.assertEqual(summary['holds'], 1)
+        self.assertEqual(summary['status'], 'complete')
+        self.assertTrue(self.review.is_file())
+
+    def test_input_limit_counts_bom_and_all_file_bytes(self):
+        raw = b'\xef\xbb\xbf' + self.audit_path.read_bytes()
+        self.audit_path.write_bytes(raw.ljust(planner.PILOT_BYTES))
+        self.assertEqual(self.cli()['status'], 'complete')
+        self.audit_path.write_bytes(raw.ljust(planner.PILOT_BYTES + 1))
+        self.cli(output=self.review, error='--audit exceeds the 8 MiB')
+        self.write_audit()
+        self.baseline_path.write_bytes(b' ' * (planner.PILOT_BYTES + 1))
+        self.cli(output=self.review, error='--baseline exceeds the 8 MiB')
+        self.assertFalse(self.review.exists())
+
+    def test_output_limit_includes_ascii_escapes_and_final_newline(self):
+        display = self.audit['documents'][0]['edits'][0]['display'] = {'label': ''}
+        review = planner.plan(seal(self.audit), self.base)
+        remaining = planner.PILOT_BYTES - 1 - len(planner.wave.encoded(review))
+        display['label'] = 'é' * (remaining // 6) + 'a' * (remaining % 6)
+        self.write_audit()
+        self.cli(output=self.review)
+        self.assertEqual(self.review.stat().st_size, planner.PILOT_BYTES)
+        self.assertTrue(self.review.read_bytes().endswith(b'\n'))
+        for suffix in ('a', 'é'):
+            display['label'] += suffix
+            self.write_audit()
+            output = self.root / 'overflow.json'
+            self.cli(output=output, error='--output exceeds the 8 MiB')
+            self.assertFalse(output.exists())
+
+    def test_paths_reject_traversal_links_and_output_reuse(self):
+        self.cli(audit=Path('..') / self.root.name / 'audit.json', error='parent traversal')
+        self.cli(output=Path('..') / 'review.json', error='parent traversal')
+        raw = self.audit_path.read_bytes()
+        self.cli(output=self.audit_path, error='--output already exists')
+        self.assertEqual(self.audit_path.read_bytes(), raw)
+        if os.name == 'nt':
+            self.cli(output='C:review.json', error='without parent traversal')
+        else:
+            link = self.root / 'alias'
+            link.symlink_to(self.root, target_is_directory=True)
+            self.cli(audit=link / 'audit.json', error='without parent traversal')
+            self.cli(output=link / 'review.json', error='without parent traversal')
+        self.assertFalse(self.review.exists())
+        self.assertFalse((self.root.parent / 'review.json').exists())
 
 
 if __name__ == '__main__':
