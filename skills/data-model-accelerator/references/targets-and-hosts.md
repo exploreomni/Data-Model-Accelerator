@@ -2,6 +2,10 @@
 
 Documentation checked September 9, 2026. Documented packaging support is separate from a successful run of this skill in a specific environment. Confirm installed versions, account features, tools, permissions, and paths before use. Do not infer release status that the cited documentation does not state.
 
+## Guided checkout entry
+
+In Claude Code, Codex or Cursor, open the approved workspace and ask for [Start Omni](start-omni.md). In Cursor, when the nested project rule is unavailable, explicitly reference the selected checkout’s AGENTS.md. This chat route does not qualify a native execution adapter. Respect the existing host and operation checks.
+
 ## Independent choices
 
 1. Host: the agent environment reading the skill and invoking tools.

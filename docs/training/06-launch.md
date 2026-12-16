@@ -21,7 +21,7 @@ Use approved locations and sanitized evidence. Keep credentials and sensitive cu
 Replace the bracketed fields and paste into your configured coding assistant.
 
 ```text
-Use the Data Model Accelerator. Confirm the active installation.
+Start Omni. Check the selected copies and use both accelerators for the assessment.
 Help us migrate or refactor the whole agreed scope.
 
 Outcome: [what is changing and why].

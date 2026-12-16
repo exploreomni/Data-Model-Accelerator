@@ -1,5 +1,7 @@
 # Scope a model gap before intake
 
+Use [Start Omni](start-omni.md) for new engagements. Opening this checkout does not select the owner. Assess model reuse and downstream requirements together.
+
 Keep one coordinator. When the user started with the Omni Artifact Accelerator
 (OAA), it owns the visual migration. A DMA specialist works only on the named
 model gaps. If DMA started the engagement, keep its selected scope and resume

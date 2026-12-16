@@ -1,0 +1,10 @@
+---
+description: Shared Omni Accelerators guide for this workspace
+alwaysApply: true
+---
+
+Only for Omni accelerator requests, including "Start Omni", read `@AGENTS.md` and
+`@skills/data-model-accelerator/references/start-omni.md` once. Keep one
+conversation and use both reviews for migrations and refactors. For model
+work follow `@skills/data-model-accelerator/SKILL.md`. Reuse saved decisions.
+Do not start an engagement for repository maintenance or unrelated questions.

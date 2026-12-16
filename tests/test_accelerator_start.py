@@ -1,0 +1,188 @@
+"""Offline entry tests, including both directions and incomplete installations."""
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location('shared_start_test', path)
+    obj = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(obj)
+    return obj
+
+
+FIXTURES = load(Path(__file__).with_name('test_accelerator_setup.py'))
+SCRIPTS = FIXTURES.SCRIPTS
+START = load(SCRIPTS / 'accelerator_start.py')
+
+
+class StartTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name).resolve() / 'my two checkouts'
+        self.entries = {}
+        for role, name in START.NAMES.items():
+            skills = self.folder / START.CHECKOUTS[role] / 'skills'
+            FIXTURES.bundle(skills, name)
+            scripts = skills / name / 'scripts'
+            for filename in ('accelerator_start.py', 'accelerator_setup.py', 'windows_files.py'):
+                shutil.copyfile(SCRIPTS / filename, scripts / filename)
+            self.entries[role] = scripts / 'accelerator_start.py'
+
+    def cli(self, role, *args, expected=0):
+        run = subprocess.run([sys.executable, '-I', '-S', '-B', str(self.entries[role]), *map(str, args)],
+                             capture_output=True, text=True, cwd=self.folder)
+        self.assertEqual(run.returncode, expected, run.stderr)
+        result = json.loads(run.stdout)
+        self.assertFalse(result['authorizes_write'])
+        self.assertFalse(result.get('agents_dispatched'))
+        self.assertFalse(result.get('created_project'))
+        return result
+
+    def test_real_local_entries_and_host_prompts(self):
+        result = START.start()
+        name = SCRIPTS.parent.name
+        self.assertIn(name, [START.NAMES[key] for key in result['ready_skills']])
+        self.assertEqual(list(result['choices']), ['tour', 'migration', 'refactor', 'net-new', 'resume'])
+        root = SCRIPTS.parents[2]
+        for path in (root / 'README.md', root / 'AGENTS.md', root / 'CLAUDE.md',
+                     SCRIPTS.parent / 'agents/openai.yaml', SCRIPTS.parent / 'SKILL.md'):
+            self.assertIn('Start Omni', path.read_text(encoding='utf-8'))
+        rules = (root / '.cursor/rules').glob('*.mdc')
+        self.assertTrue(any('references/start-omni.md' in p.read_text(encoding='utf-8') for p in rules))
+
+    def test_both_entry_directions_same_result_no_writes(self):
+        before = {p: p.read_bytes() for p in self.folder.rglob('*') if p.is_file()}
+        for host in ('cursor', 'codex', 'claude_code'):
+            for intent, owner in [('migration', 'oaa'), ('refactor', 'dma')]:
+                args = ('--workspace', self.folder, '--host', host, '--intent', intent)
+                result = self.cli('oaa', *args)
+                self.assertEqual(result, self.cli('dma', *args))
+                self.assertEqual(result['next_action'], 'assess_together')
+                self.assertEqual(result['coordinator'], owner)
+                self.assertEqual(result['setup']['host_activation'], 'unknown')
+                review = result['joint_assessment']
+                self.assertEqual(set(review['pending_evidence']), {'oaa', 'dma'})
+                self.assertEqual(set(review['instructions']), {'oaa', 'dma'})
+                self.assertTrue(all(Path(path).is_file() for path in review['instructions'].values()))
+                self.assertTrue(review['review_only'])
+        self.assertEqual(before, {p: p.read_bytes() for p in self.folder.rglob('*') if p.is_file()})
+
+    def test_approved_parent_is_enough_and_renamed_workspace_explains_recovery(self):
+        for role in self.entries:
+            result = self.cli(role, '--intent', 'migration')
+            self.assertEqual(result['next_action'], 'assess_together')
+            error = self.cli(role, '--workspace', self.folder / 'other', expected=2)
+            self.assertIn('--companion-root', error['message'])
+
+    def test_explicit_scopes_only_restrict_delivery(self):
+        model = self.cli('oaa', '--intent', 'migration', '--focus', 'models', '--companion-root',
+                         self.entries['dma'].parents[2])
+        self.assertEqual(model['coordinator'], 'dma')
+        self.assertIn('consumers only', model['joint_assessment']['actions']['oaa'])
+        artifact = self.cli('dma', '--intent', 'refactor', '--focus', 'artifacts', '--workspace', self.folder)
+        self.assertEqual(artifact['coordinator'], 'oaa')
+        self.assertIn('reuse only', artifact['joint_assessment']['actions']['dma'])
+
+    def test_peer_missing_or_incomplete_keeps_owner_and_pending_review(self):
+        peer = self.entries['oaa'].parents[3]
+        renamed = peer.rename(self.folder / 'other checkout')
+        missing = self.cli('dma', '--intent', 'migration')
+        renamed.rename(peer)
+        self.assertEqual(missing['next_action'], 'recover')
+        self.assertEqual(missing['pending_setup'], ['oaa'])
+        self.assertEqual(missing['coordinator'], 'oaa')
+        (self.entries['dma'].parent / 'guided_workflow.py').unlink()
+        partial = self.cli('oaa', '--workspace', self.folder, '--intent', 'migration')
+        self.assertEqual(partial['next_action'], 'partial_assessment')
+        self.assertEqual(set(partial['joint_assessment']['instructions']), {'oaa'})
+        self.assertEqual(partial['pending_setup'], ['dma'])
+        self.assertEqual(partial['setup']['dma']['status'], 'incomplete')
+
+    def test_branch_label_pair_identity_and_unchanged_net_new(self):
+        git = self.entries['dma'].parents[3] / '.git'
+        FIXTURES.put(git / 'HEAD', 'ref: refs/heads/main\n')
+        FIXTURES.put(git / 'refs/heads/main', 'a' * 40 + '\n')
+        result = self.cli('oaa', '--intent', 'refactor')
+        self.assertEqual(result['setup']['dma']['revision'], 'a' * 40)
+        self.assertEqual(result['setup']['pair'], 'compatible_entry')
+        peer = self.entries['dma'].with_name('accelerator_setup.py')
+        before = peer.read_bytes()
+        peer.write_bytes(before.replace(b'\n', b'\r\n'))
+        for role in self.entries:
+            check = self.cli(role, '--intent', 'migration')
+            self.assertEqual(check['next_action'], 'recover')
+            self.assertEqual(check['setup']['pair'], 'entry_mismatch')
+            self.assertNotIn('joint_assessment', check)
+        self.assertEqual(self.cli('oaa', '--intent', 'net-new')['next_action'], 'existing_workflow')
+        self.assertNotEqual(peer.read_bytes(), before)
+
+    def test_check_requested_operations_only(self):
+        opts = ('--host', 'codex', '--intent', 'migration')
+        for routes in ([], ['cli'], ['mcp'], ['cli', 'mcp']):
+            flags = [v for r in routes for v in ('--observed', r + ':omni-read')]
+            task = self.cli('oaa', *opts, '--need', 'omni-read', *flags)['setup']['task']
+            self.assertEqual(task['operations']['omni-read']['route'],
+                             'mcp' if 'mcp' in routes else 'cli' if routes else None)
+            self.assertFalse(task['verified_access'] or task['authorizes_write'])
+            self.assertNotIn('publish', task['operations'])
+        task = self.cli('dma', *opts, '--route', 'offline', '--observed', 'mcp:source-read',
+                        '--need', 'source-read', '--need', 'query')['setup']['task']
+        self.assertEqual(task['first_hold']['step'], 'source-read')
+        local = self.cli('dma', *opts)['setup']['task']
+        self.assertIsNone(local['first_hold'])
+        unsafe = self.cli('oaa', *opts, '--work-parent', self.entries['dma'].parent)
+        self.assertEqual(unsafe['setup']['task']['first_hold']['step'], 'workspace')
+
+    def test_windows_operations_and_safe_work_parent(self):
+        verifier = FIXTURES.S
+        info = {'host': 'cursor', **{role: {'root': str(path.parents[2])} for role, path in self.entries.items()}}
+        def task(parent, route='auto'):
+            return verifier.check_task(info, parent, ['omni-read', 'model-update', 'dashboard-write'],
+                                       ['cli:omni-read', 'api:omni-read', 'runner:model-update'], route)
+        with patch.object(verifier, '_windows') as windows:
+            windows.return_value.no_links.side_effect = lambda path: path
+            result = task(self.folder)
+            self.assertEqual(result['operations']['omni-read']['route'], 'api')
+            self.assertEqual(result['first_hold']['step'], 'dashboard-write')
+            self.assertEqual(task(self.folder, 'cli')['operations']['omni-read']['status'], 'windows_cli_preview')
+            self.assertEqual(task(self.folder, 'mcp')['operations']['model-update']['status'], 'runner_required')
+            self.assertEqual(task(self.folder, 'offline')['operations']['model-update']['route'], None)
+            self.assertEqual(task(self.entries['dma'].parents[3])['first_hold']['step'], 'workspace')
+            with patch.dict(verifier.os.environ, OneDrive=str(self.folder)):
+                self.assertEqual(task(self.folder)['first_hold']['step'], 'workspace')
+            self.assertFalse(result['workspace_created'] or result['authorizes_write'])
+
+    def test_non_joint_routes_ignore_missing_peer(self):
+        self.entries['dma'].parents[3].rename(self.folder / 'other checkout')
+        self.assertNotIn('setup', self.cli('oaa', '--intent', 'tour'))
+        for intent, expected in [('tour', 'sample'), ('resume', 'resume_existing'),
+                                 ('net-new', 'existing_workflow'), ('repair', 'existing_workflow')]:
+            result = self.cli('oaa', '--intent', intent)
+            self.assertNotIn('joint_assessment', result)
+            self.assertFalse(result['paired_assessment'])
+            self.assertEqual(result['next_action'], expected)
+        self.cli('oaa', '--intent', 'resume', '--focus', 'models', expected=2)
+
+    def test_outdated_install_as_data_never_a_dispatch_source(self):
+        installed = self.folder / 'installed'
+        FIXTURES.bundle(installed, START.NAMES['oaa'])
+        FIXTURES.bundle(installed, START.NAMES['dma'])
+        self.cli('oaa', '--inspect-root', installed, '--intent', 'migration', expected=2)
+        result = self.cli('oaa', '--inspect-root', installed, '--companion-reference-root',
+                          self.entries['dma'].parents[2])
+        self.assertEqual(result['next_action'], 'review_installation')
+        for key in ('dma', 'oaa'):
+            self.assertEqual(result['setup'][key]['status'], 'drift')
+            self.assertEqual(result['setup'][key]['comparison'], 'different')
+
+
+if __name__ == '__main__':
+    unittest.main()
