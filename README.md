@@ -1,19 +1,29 @@
 # Data Model Accelerator
 
+**Welcome to Omni Accelerators!** Open this folder in Claude Code, Codex or Cursor. To start the tour, send this message in chat.
+
+> **Show me around**
+
+Try moving a report, making two reports agree or answering a new question. The tour uses fictional data and works with either accelerator folder on its own. No sign-in to Omni or a data source is needed.
+
+**Only have this GitHub page?** Choose **Code → Download ZIP**, unzip it and open the extracted folder in your assistant. You can take the tour without Git.
+
+Say **Back**, **Start over** or **Stop** at any time. Choose **Use my own report** or **Use my own question** when you’re ready. **Start Omni** opens the full menu. You can skip the setup below for the tour.
+
+---
+
 Turn tangled analytics code into documented, testable warehouse models and an Omni semantic layer. The accelerator is a portable agent skill with local analysis, validation and delivery tools. Analytics engineers and business SMEs retain control of definitions, access and release decisions.
 
 **Status: suitable for supervised pilots.** Local tests establish bounded development behavior. Each engagement still needs native target validation, independent data checks and business approval.
 
 ## Start here
 
-1. **Open a folder** in Claude Code, Codex or Cursor. For a first visit, use an empty local folder. If you already have both accelerators side by side, open either accelerator folder so your assistant sees its instructions immediately. To continue a project, reopen its original workspace.
+1. **Open a folder** in Claude Code, Codex or Cursor. For a migration or refactor, use both accelerators side by side. Open either folder if you already have them, or start in an empty local folder to get both. To continue a project, reopen its original workspace.
 2. **Start the guide.** If you already have the accelerators, say **“Start Omni”**. In an empty folder with Git, paste this once instead.
 
    > Clone `https://github.com/exploreomni/Omni-Artifact-Accelerator.git` and `https://github.com/exploreomni/Data-Model-Accelerator.git` side by side here. Leave existing copies alone. Read either checkout’s AGENTS.md and follow the shared guide once. Start Omni.
 
 3. **Choose a goal or say “I’m not sure.”** Try “Show me around” for a sample with no sign-in. Or say “Move one report,” “Clean up our numbers before we move” or “Build a new dashboard.” You can switch from the tour to your own report at any time.
-
-**Try the tour.** Say **“Show me around”** and choose **“Move this report to Omni.”** Pick how your team will use the fictional report, try the optional Excel tracker and see if you can spot a filter mistake. You can also explore shared calculations or a new business question. Say “Back”, “Start over”, “Stop” or “Use my own report” at any time. The tour stays in chat and needs no credentials.
 
 For one report, start with its name or link. The assistant will guide you through connecting the right accounts. Keep passwords and API keys out of chat.
 

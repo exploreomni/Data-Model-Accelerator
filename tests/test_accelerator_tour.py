@@ -25,6 +25,17 @@ class InteractiveTour(unittest.TestCase):
             self.assertNotIn(key, result)
         return result
 
+    def test_single_folder_invitation_precedes_setup(self):
+        root = fixture.SCRIPTS.parents[2]
+        readme = (root / 'README.md').read_text(encoding='utf-8')
+        intro = readme.split('## ', 1)[0]
+        self.assertIn('Show me around', intro)
+        self.assertIn('either accelerator folder', intro)
+        self.assertIn('no sign-in', intro.lower())
+        self.assertIn('Download ZIP', intro)
+        self.assertNotIn('git clone', intro.lower())
+        self.assertNotIn('filter mistake', readme.lower())
+
     def test_sample_is_one_decision_at_a_time(self):
         intro = self.scene()
         self.assertEqual(list(intro['choices']), ['migration', 'refactor', 'build'])
@@ -90,13 +101,31 @@ class InteractiveTour(unittest.TestCase):
         self.assertIn('East $280', regions)
         self.assertNotIn('tracker', regions)
 
+    def test_regional_comparison_shows_proportional_bars_and_readable_amounts(self):
+        message = self.scene('build', 'regions')['message']
+        self.assertIn('$240', message)
+        self.assertIn('$800', message)
+        rows = [line.split() for line in message.splitlines() if '█' in line]
+        self.assertEqual(rows, [['West', '$520', '█' * 13], ['East', '$280', '█' * 7]])
+        guide = (fixture.SCRIPTS.parent / 'references/start-omni.md').read_text(encoding='utf-8')
+        chart = message.split('```text\n', 1)[1].split('\n```', 1)[0]
+        self.assertIn(chart, guide)
+
     def test_every_offered_path_terminates_or_restarts(self):
         def walk(path):
             self.assertLessEqual(len(path), 5)
             scene = self.scene(*path)
             self.assertEqual(scene['tour_choices'], path)
-            self.assertEqual(self.scene(*path, 'stop')['next_action'], 'end_tour')
-            self.assertEqual(self.scene(*path, 'own')['next_action'], 'handoff')
+            self.assertTrue(scene['message'].startswith('**Sample**'))
+            self.assertEqual(scene['message'].count('**Sample**'), 1)
+            self.assertEqual(self.scene(*path, 'back'), self.scene(*path[:-1]))
+            self.assertEqual(self.scene(*path, 'restart'), self.scene())
+            stopped = self.scene(*path, 'stop')
+            self.assertEqual(stopped['next_action'], 'end_tour')
+            self.assertIn('Sample', stopped['message'])
+            handoff = self.scene(*path, 'own')
+            self.assertEqual(handoff['next_action'], 'handoff')
+            self.assertNotIn('Sample', handoff['message'])
             if scene['tour_step'] == 'review':
                 self.assertEqual(set(scene['choices']), {'own', 'restart', 'stop'})
                 return 1

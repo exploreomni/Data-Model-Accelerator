@@ -29,7 +29,11 @@ Append **6. Resume saved work** only for known prior work (`--saved-work`). Inte
 
 ### Interactive tour
 
-The tour is a conversation. Show **one** short sample step with its choices, then wait. Introduce “Back”, “Start over”, “Stop” and “Use my own report” once. For a new question, say “Use my own question” instead. Accept numbers against the **current** choices or a reply in plain language. When someone says “Back, I meant…” apply both the back action and the replacement choice in that turn. Answer questions in place. If a reply is unclear, ask only what is missing. Keep the word **Sample** visible. No sign-in, inventory, setup checks, browser, files, network, project, agent dispatch or real approvals. Describe the optional tracker and checks using fictional data only.
+Either accelerator folder is enough for the tour, including a single unzipped copy. Start directly in chat when someone says “Show me around”. Skip installation and the welcome menu. Use fictional data only. No sign-in, inventory, setup checks, browser, network, project, file creation, agent dispatch or real approvals.
+
+Start every in-tour reply with **Sample** on its own line, including answers to questions, clarifications, Back and Start over. Keep the existing label when the helper supplies it. Show it once. On Stop, say the sample tour ended and nothing was created. Drop the label when switching to real work.
+
+Show **one** short step with its choices, then wait. Introduce “Back”, “Start over”, “Stop” and “Use my own report” once. For a new question, say “Use my own question” instead. Accept numbers against the **current** choices or a reply in plain language. When someone says “Back, I meant…” apply both the back action and the replacement choice in that turn. Answer questions in place. If a reply is unclear, ask only what is missing.
 
 Use the selected copy’s `accelerator_start.py` tour messages and tables when available. Render `message` as Markdown and number `choices` in order. Hide internal keys and commands. If the person asks for a specific example, start there. Otherwise start with the first question below. The same steps work directly in chat without a runtime.
 
@@ -39,7 +43,16 @@ Use the selected copy’s `accelerator_start.py` tour messages and tables when a
 4. **Find the issue.** Show Original and Omni draft side by side for All ($800 / $800), West ($520 / $800) and Reset ($800 / $800). Ask whether to check the filter, the calculation or see the explanation. **Pause before revealing the fix.** Then explain the draft included East’s $280 when West was selected. After connecting the filter, both show $800 → $520 → $800. If the tracker was chosen, show a sample resolution ready for owner review.
 5. **Finish.** Offer to try their own work, try another example or finish. Stop immediately on request. A sample ends without creating anything.
 
-For **Make two reports agree**, replace steps 2–4 with one choice. Weekly Sales and Store Summary originally show $800. In a draft, Store Summary drops the $100 refund and shows $900. Ask whether to share one calculation or fix just this copy. Explain the risk of drift and how the accelerators check reuse, access and both reports before and after ($800, West $520, reset $800). For **Answer a new question**, ask whether the team wants the total ($800) or a regional comparison (West $520, East $280). Show the corresponding number or comparison. Finish with the relevant next step. Neither path asks about migration setup.
+For **Make two reports agree**, replace steps 2–4 with one choice. Weekly Sales and Store Summary originally show $800. In a draft, Store Summary drops the $100 refund and shows $900. Ask whether to share one calculation or fix just this copy. Explain the risk of drift and how the accelerators check reuse, access and both reports before and after ($800, West $520, reset $800).
+
+For **Answer a new question**, ask whether the team wants the total or a regional comparison. If they already asked a specific question, answer it directly. For the total, show **$800 in net sales**. For the comparison, show **Net sales by region** with these bars in a fixed-width block. Keep the dollar amounts visible.
+
+```text
+West $520  █████████████
+East $280  ███████
+```
+
+State that West led by **$240** and net sales totaled **$800**. Finish either example with the relevant next step. Neither path asks about migration setup.
 
 **Assistant controls.** With the approved local interpreter, use `scripts/accelerator_start.py --intent tour` from the primary skill. Keep only `tour_choices` in conversation. Append the next offered key and replay the ordered keys with one `--tour-choice` each, for example `--intent tour --tour-choice migration --tour-choice edit`. Use the returned shortened list after `back` or `restart`. Use `stop` to end or `own` to leave for a real request. Do not pass raw replies, account information or links. No install is needed for the chat fallback.
 
