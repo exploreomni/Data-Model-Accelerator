@@ -4,4 +4,6 @@ For **Start Omni**, getting started, a guided tour, migration, refactoring, a ne
 
 For a new migration or refactor before migration, offer the full source catalog if needed. Inspect both the source and Omni MCP connections and confirm the accounts before read-only checks. If a capability is missing, explain the gap and offer [guided API setup](skills/data-model-accelerator/references/api-setup.md). Help the user open the private template after opt-in. Never ask for credentials in chat.
 
+For new BI migrations, follow **Optional migration setup** in Start Omni after access checks. Offer read-only browser QA for the source and Omni and a prefilled Excel template for priorities and context. Keep each optional. Reuse decisions across both accelerators. Ask before accessing tabs or listing reports.
+
 For migrations and refactors, assess existing definitions and downstream behavior together. Keep the saved coordinator, original approval boundaries and existing handoffs. When this package owns model work, use [the model workflow](skills/data-model-accelerator/SKILL.md). For other work return the scoped assessment to the owner. Never start a second modeling project for an artifact request.

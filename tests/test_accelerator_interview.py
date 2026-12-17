@@ -156,6 +156,91 @@ class InterviewTests(unittest.TestCase):
         self.assertNotIn('SYNTHETIC_PRIVATE_VALUE', json.dumps(result))
         self.assertEqual(result['next_action'], 'recover')
 
+    def test_optional_configuration_carries_across_entries_without_permissions(self):
+        data = self.accounts()
+        self.assertNotIn('configuration', self.report(data)['interview'])
+        self.confirm(data)
+        first = self.report(data)
+        config = first['interview']['configuration']
+        self.assertEqual(first['message'], config['offer']['message'])
+        self.assertIn('Sigma and Omni', first['message'])
+        self.assertEqual(set(config['offer']['choices']), {'setup', 'existing', 'skip'})
+        for browser in ('setup', 'existing', 'skip', 'unavailable'):
+            data['configuration'] = dict(config['preferences'], browser_qa=browser)
+            second = self.report(data, role='oaa')
+            template = second['interview']['configuration']
+            self.assertEqual(template['offer']['step'], 'template')
+            self.assertIn('yellow', second['message'])
+            self.assertEqual(set(template['offer']['choices']), {'create', 'use_existing', 'continue'})
+            self.assertEqual(template['qa_handoff']['status'], 'unverified')
+            self.assertTrue(template['qa_handoff']['read_only'])
+            self.assertEqual(template['qa_handoff']['mode'], browser)
+            self.assertIn('displayed_totals', template['qa_handoff']['checks'])
+        for choice in ('create', 'use_existing', 'continue'):
+            data['configuration'] = dict(config['preferences'], browser_qa='skip', template=choice)
+            result = self.report(data)
+            opt = result['interview']['configuration']
+            self.assertNotIn('offer', opt)
+            self.assertEqual(opt['template'], choice)
+            self.assertEqual('template_next' in opt, choice != 'continue')
+            self.assertEqual(result['interview']['step'], 'scope')
+            self.assertFalse(opt['authorizes_read'] or opt['authorizes_write'] or opt['starts_work'])
+            self.assertFalse(result['agents_dispatched'] or result['created_project'])
+        self.assertFalse(list(self.folder.rglob('*.xlsx')))
+
+    def test_configuration_is_scoped_and_redacted(self):
+        data = self.accounts()
+        self.confirm(data)
+        options = self.report(data)['interview']['configuration']['preferences']
+        data['configuration'] = dict(options, browser_qa='setup', template='create')
+        self.assertNotIn(options['key'], json.dumps(self.report(data, '--diagnostic')))
+        data['source']['accounts'][0]['scope'] = 'changed'
+        prompt = self.report(data)['interview']
+        self.assertNotIn('configuration', prompt)
+        data['source']['consent']['source-read'] = prompt['operations']['source-read']['consent_key']
+        renewed = self.report(data)['interview']['configuration']
+        self.assertNotEqual(options['key'], renewed['preferences']['key'])
+        self.assertIsNone(renewed['template'])
+        self.assertEqual(renewed['offer']['step'], 'browser_qa')
+        for key in ('browser_qa', 'template', 'url', 'cookie', 'key'):
+            bad = dict(options, **{key:'SYNTHETIC_PRIVATE_VALUE'})
+            result = self.report(dict(data, configuration=bad), expected=2)
+            self.assertNotIn('SYNTHETIC_PRIVATE_VALUE', json.dumps(result))
+
+    def test_offers_only_for_ready_bi_migrations_and_respect_restricted_routes(self):
+        def ready(platform, route='auto', guided=True):
+            data = self.accounts()
+            data['source']['accounts'][0]['platform'] = platform
+            for side in data.values():
+                side['accounts'][0]['route'] = 'mcp' if route == 'auto' else route
+            def ask():
+                return S.migration_interview(platform, data, (), (), route, {}, guided=guided)[0]
+            prompt = ask()
+            for side in ('source', 'omni'):
+                key = side + '-read'
+                data[side]['consent'] = {key:prompt['operations'][key]['consent_key']}
+                data[side]['accounts'][0]['identity'] = 'verified'
+            return ask()
+        for source in S.BI_SOURCES:
+            self.assertEqual(ready(source)['configuration']['offer']['step'], 'browser_qa')
+        self.assertNotIn('configuration', ready('snowflake'))
+        self.assertNotIn('configuration', ready('sigma', guided=False))
+        self.assertNotIn('configuration', self.report({}, '--route', 'offline')['interview'])
+        for route in ('cli', 'api'):
+            options = ready('tableau', route)['configuration']
+            self.assertEqual(options['qa_handoff']['mode'], 'unavailable')
+            self.assertEqual(options['offer']['step'], 'template')
+
+    def test_optional_setup_never_masks_an_api_gap_or_account_mismatch(self):
+        data = self.accounts()
+        self.confirm(data)
+        data['source']['api_available'] = ['source-sql']
+        q = self.report(data, '--need', 'source-sql')['interview']
+        self.assertEqual(q['step'], 'offer_api')
+        self.assertNotIn('configuration', q)
+        data['omni']['accounts'][0]['identity'] = 'mismatch'
+        self.assertNotIn('configuration', self.report(data)['interview'])
+
     def test_windows_runner_and_global_offline_cannot_be_bypassed_by_overrides(self):
         info = {'host':'cursor', **{k:{'root':str(p.parents[2])} for k,p in self.entries.items()}}
         with patch.object(S, '_windows') as windows:
