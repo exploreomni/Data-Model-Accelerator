@@ -32,12 +32,16 @@ def _load(pin):
 def observe(state, run, inventory, source_evidence, source_ref):
     from migration_register import validate_inventory
     guided._require(state['answers'].get('engagement_type') == 'migration', 'Record migration intent before offering a workbook.')
+    route = state.get('migration_route')
+    if route and 'pilot_review' in route and not route.get('confirmed_wave_sha256'):
+        from migration_routing import validate
+        validate(route)
+        return  # OAA owns the report. A pilot needs no second inventory or spreadsheet.
     guided._require(inventory and source_evidence in BASES and isinstance(source_ref, str)
                     and 0 < len(source_ref.strip()) <= 500, 'Provide the source listing or approved inventory and its evidence reference.')
     guided._secrets(source_ref)
     data, _ = guided._nonsecret_json(inventory, answer_file=True)
     validate_inventory(data)
-    route = state.get('migration_route')
     if route:
         guided._require(data['platform'].strip().casefold() == route['source_platform'],
                         'The tracker source differs from the migration route.')

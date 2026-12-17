@@ -13,6 +13,8 @@ Turn tangled analytics code into documented, testable warehouse models and an Om
 
 3. **Pick a sample tour or describe your goal.** Try “Migrate this report 1:1” or “Simplify these metrics and show which reports might change.” The guide checks model reuse and report behavior together. New builds keep their normal workflow. Resume keeps your prior decisions.
 
+**Trying one Sigma report?** Say “Move this Sigma report into Omni so my team can edit it” and share the report link. Confirm the accounts, then review the suggested result before anything is built. You can start with one report and skip the Excel tracker.
+
 If the assistant misses the guide, say “Read AGENTS.md inside either accelerator checkout. Start Omni.” The tour uses fictional data. For real work the assistant checks the selected copies, explains any missing pieces and asks only for what it needs next. No global installation is required for the checkout route.
 
 [How the shared guide works](skills/data-model-accelerator/references/start-omni.md) · [Local and Windows setup](skills/data-model-accelerator/references/local-setup.md)

@@ -7,13 +7,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import types
 import unittest
 from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'))
 import delivery_portal as portal
+import engagement_stages
 from test_delivery_portal import fixture
 
 
@@ -56,7 +56,6 @@ class GuidedReviewProjectionTests(unittest.TestCase):
         self.state, self.review = fixture(self.root)
         self.state['workflow'] = {'design': {'id': 'design-1', 'revision': 2, 'sha256': 'a' * 64}}
         self.review['design_binding'] = copy.deepcopy(self.state['workflow']['design'])
-        self.module = types.SimpleNamespace(public_view=lambda state: workflow_view())
 
     def payload(self, path):
         if path.suffix == '.zip':
@@ -66,7 +65,7 @@ class GuidedReviewProjectionTests(unittest.TestCase):
 
     def test_design_status_renders_before_code_exists_and_allowlists_state(self):
         path = self.root / 'START_HERE.html'
-        with patch.dict(sys.modules, {'engagement_stages': self.module}):
+        with patch.object(engagement_stages, 'public_view', return_value=workflow_view()):
             portal.render_engagement(self.state, path)
         data = self.payload(path)
         self.assertEqual(data['workflow']['current_stage'], 'design')
@@ -82,10 +81,9 @@ class GuidedReviewProjectionTests(unittest.TestCase):
     def test_authoring_summary_obeys_validation_selection_and_model_scope(self):
         view = workflow_view()
         view['authoring_checks'].append(dict(view['authoring_checks'][0], model_ids=['EXCLUDED_MODEL']))
-        module = types.SimpleNamespace(public_view=lambda state: view)
         for include, expected in [(['documentation', 'validation'], 1), (['documentation'], 0), (['implementation', 'validation'], 0)]:
             path = self.root / ('selected-' + str(len(list(self.root.glob('*.zip')))) + '.zip')
-            with patch.dict(sys.modules, {'engagement_stages': module}):
+            with patch.object(engagement_stages, 'public_view', return_value=view):
                 portal.package_delivery(self.state, self.review, self.root, path, 'engineer', include)
             data = self.payload(path)
             self.assertEqual(len(data.get('workflow', {}).get('authoring_checks', [])), expected)
@@ -95,7 +93,7 @@ class GuidedReviewProjectionTests(unittest.TestCase):
         for audience, include in [('engineer', ['implementation']), ('audit', ['technical_audit'])]:
             with self.subTest(audience=audience):
                 path = self.root / (audience + '.zip')
-                with patch.dict(sys.modules, {'engagement_stages': self.module}):
+                with patch.object(engagement_stages, 'public_view', return_value=workflow_view()):
                     portal.package_delivery(self.state, self.review, self.root, path, audience, include)
                 data = self.payload(path)
                 self.assertNotIn('assets', data['review'])
@@ -109,7 +107,7 @@ class GuidedReviewProjectionTests(unittest.TestCase):
 
     def test_reviewer_gets_curated_effort_and_questions_without_internal_payload(self):
         path = self.root / 'reviewer.zip'
-        with patch.dict(sys.modules, {'engagement_stages': self.module}):
+        with patch.object(engagement_stages, 'public_view', return_value=workflow_view()):
             portal.package_delivery(self.state, self.review, self.root, path)
         data = self.payload(path)
         self.assertEqual(data['workflow']['effort']['readiness'], 'blocked')

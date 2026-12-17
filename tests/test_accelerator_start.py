@@ -32,7 +32,7 @@ class StartTests(unittest.TestCase):
             skills = self.folder / START.CHECKOUTS[role] / 'skills'
             FIXTURES.bundle(skills, name)
             scripts = skills / name / 'scripts'
-            for filename in ('accelerator_start.py', 'accelerator_setup.py', 'windows_files.py'):
+            for filename in ('accelerator_start.py', 'accelerator_setup.py', 'windows_files.py', 'api_setup.py'):
                 shutil.copyfile(SCRIPTS / filename, scripts / filename)
             self.entries[role] = scripts / 'accelerator_start.py'
 

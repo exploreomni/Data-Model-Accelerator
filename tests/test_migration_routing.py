@@ -58,6 +58,9 @@ class Routing(unittest.TestCase):
         checks.write_text(json.dumps(comparison))
         result = self.cli('assess-migration', '--document', route_path, '--comparison', checks)
         self.assertEqual(result['status'], 'reuse_existing')
+        self.assertIn('Reuse', result['next_step'])
+        for alt in (dict(source_platform='looker'), dict(treatment='redesign'), dict(method='importer')):
+            self.assertNotIn('next_step', routing.assess(dict(self.route, **alt)))
         self.assertFalse(result['live_verification'] or result['model_intake'])
         self.assertEqual(routing.assess(self.route)['status'], 'return_to_coordinator')
         for name in hashes:

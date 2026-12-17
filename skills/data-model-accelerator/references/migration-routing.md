@@ -8,6 +8,10 @@ model gaps. If DMA started the engagement, keep its selected scope and resume
 its existing state. Preserve legacy runs as saved. A model-only request never
 becomes an artifact build through a tracker or a detected tool.
 
+For a new one-for-one Sigma report, use the [single report interview](start-omni.md#one-sigma-report) from either entry. Keep one owner and one requested destination. Supply evidence to the artifact assessment before intake. Return the specific differences and `next_step` from `assess-migration` in plain language. A missing definition, an unverified input table or a failed SQL read is a request for evidence. Never treat one as a reason to create a model. An editable analysis and an input table that writes data back require different decisions.
+
+When a scoped request carries `pilot_review` set to `sigma-tabs-v1`, return that marker, the same decision and the specific model findings to OAA. Leave the tab, filter and totals comparison with OAA. Skip duplicate inventory and tracker intake for that report. Respect a confirmed wave if one is present. OAA offers batch planning after the pilot passes or when requested. A review or upload alone grants no authority to start a batch.
+
 ## Decide whether DMA work is needed
 
 1. Reuse the authorized source definition, revision, typed asset IDs and

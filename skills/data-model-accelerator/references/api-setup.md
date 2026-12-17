@@ -12,42 +12,50 @@ Offer the API when the user requests it or a specific operation is missing. Chec
 
 If declined, record the deferred operation in the host's interview state and keep working on independent steps. If accepted, retain that operation's explicit API route and the other confirmed connections. API setup grants no execution, import, write or publication rights.
 
-## 2. Help the user enter values locally
+## 2. Match credential entry to the running host
+
+Use the environment of the process that would use the credentials. The device displaying the chat can be different. Start with `api_setup.py plan` and pass the interview's `--environment auto|local|cloud|restricted|unknown`. Carry that choice into every subsequent setup command. Use `local` only when the host confirms the helper runs on the user's own machine. The helper checks for cloud or remote signals again before accessing profiles. A local choice cannot override them.
+
+In Claude Code on the web, a remote workspace, a restricted session or an unknown environment, keep existing connections for the operations they cover. For the missing step, offer an approved host secret store if available, an approved export, or defer that step. Never create, open, check or prompt for a private profile there. A CLI name, operating system or terminal alone cannot establish that the user controls the machine. If the user switches sessions, check again.
 
 Offer an existing approved host secret store first. The host can supply only the selected connector's expected environment variables at launch. This path needs no file or profile flag.
 
-For an interactive local machine, offer **Open private .env** or **Masked local prompt**. Both store plaintext readable by processes running as that user. Prefer the secret store on a shared, managed or synchronized machine. Never ask for secrets in chat, tool arguments, a migration file or a recorded terminal. Never read the file into the conversation, source it in a shell or open it in an indexed project editor.
+Only for a confirmed interactive local machine, offer **Open private .env** or **Masked local prompt**. Both store plaintext readable by processes running as that user. Prefer the secret store on a shared, managed or synchronized machine. Never ask for secrets in chat, tool arguments, a migration file or a recorded terminal. Never read the file into the conversation, source it in a shell or open it in an indexed project editor.
 
-Use the trusted primary skill directory from the selected release. Run the helper for the user on their computer. Substitute the confirmed provider, a public profile nickname and the approved lowercase HTTPS origin without a path or trailing slash. Use a separate profile for each account and origin. The sample address is fictional.
+Use the trusted primary skill directory from the selected release. These examples assume the host confirmed local execution and the user chose the editor. Substitute the confirmed provider, a public profile nickname and the approved lowercase HTTPS origin without a path or trailing slash. Use a separate profile for each account and origin. The sample address is fictional.
 
 **macOS** opens TextEdit after the user chooses the file option.
 
 ```sh
-python3 -I -S -B scripts/api_setup.py plan --provider sigma --profile retail --origin https://api.example.invalid
-python3 -I -S -B scripts/api_setup.py prepare --provider sigma --profile retail --origin https://api.example.invalid --open-local
+python3 -I -S -B scripts/api_setup.py plan --environment local --provider sigma --profile retail --origin https://api.example.invalid
+python3 -I -S -B scripts/api_setup.py prepare --environment local --provider sigma --profile retail --origin https://api.example.invalid --open-local
 ```
 
 **Windows** opens Notepad after the same choice.
 
 ```powershell
-py -3.12 -I -S -B .\scripts\api_setup.py plan --provider sigma --profile retail --origin https://api.example.invalid
-py -3.12 -I -S -B .\scripts\api_setup.py prepare --provider sigma --profile retail --origin https://api.example.invalid --open-local
+py -3.12 -I -S -B .\scripts\api_setup.py plan --environment local --provider sigma --profile retail --origin https://api.example.invalid
+py -3.12 -I -S -B .\scripts\api_setup.py prepare --environment local --provider sigma --profile retail --origin https://api.example.invalid --open-local
 ```
 
-Use the approved local Python. For a **new** profile in a user's own unrecorded terminal, substitute `--prompt-local` for `--open-local`. An existing profile is preserved. Reopen it in the trusted local editor to update values. Never simulate typing, request a screenshot or redirect a secret through the agent. If remote or unable to launch a trusted editor, offer the host store or local interactive setup on the intended computer. Do not create a file on a remote agent machine.
+Confirm the editor appeared before asking the user to save. A successful launch request can still leave the window invisible. If the editor fails or never appears, offer to reopen it or use a masked prompt. On the user's computer, close any open template and repeat the same `prepare` command with `--prompt-local` in place of `--open-local` in a private, unrecorded terminal.
+
+The prompt can create a new profile or fill the original blank template. It preserves existing values and edits. If the file is partially filled, or changes during the prompt, review it in the local editor before retrying. Always run `check` after saving. Never simulate typing, request a screenshot or redirect a secret through the agent.
 
 Ask the user to fill the relevant blank entries with raw values, leave `API_ORIGIN` unchanged, and save the file in place as plain UTF-8. Profiles are named `<provider>-<profile>.env` under `~/Library/Application Support/.omni-accelerator-credentials` on Mac or `%LOCALAPPDATA%\.omni-accelerator-credentials` on Windows. Keep this directory outside checkouts, engagement folders, indexing and sync. If policy or storage checks fail, use the approved host store. Never weaken file permissions to continue.
+
+Windows checks both the long and short (8.3) directory names against known sync locations. If it reports `local_unsynced_storage_required`, use the approved secret store or a local profile outside those folders. Changing the spelling of the path does not change where the file is stored.
 
 ## 3. Verify and resume
 
 After the user saves, run the matching local check.
 
 ```sh
-python3 -I -S -B scripts/api_setup.py check --provider sigma --profile retail --origin https://api.example.invalid
+python3 -I -S -B scripts/api_setup.py check --environment local --provider sigma --profile retail --origin https://api.example.invalid
 ```
 
 ```powershell
-py -3.12 -I -S -B .\scripts\api_setup.py check --provider sigma --profile retail --origin https://api.example.invalid
+py -3.12 -I -S -B .\scripts\api_setup.py check --environment local --provider sigma --profile retail --origin https://api.example.invalid
 ```
 
 The check revalidates ownership, file protections, origin and expected keys. It reports local readiness only. Correct an incomplete file in place. For a different account or origin, choose a new nickname. Retain only public labels and redacted status.

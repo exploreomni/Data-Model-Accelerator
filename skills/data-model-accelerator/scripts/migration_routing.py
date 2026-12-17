@@ -54,7 +54,7 @@ def asset_keys(rows):
 def validate(route):
     from guided_workflow import _secrets
     _secrets(route)
-    require(type(route) is dict and set(route) == FIELDS and type(route['schema_version']) is int
+    require(type(route) is dict and set(route) - {'pilot_review'} == FIELDS and type(route['schema_version']) is int
             and route['schema_version'] == 1, 'Expected a version 1 migration route.')
     require(route['coordinator'] in ('oaa', 'dma') and _identifier(route['coordinator_id'])
             and _hash(route['decision_sha256']) and route['method'] in ('accelerator', 'importer'),
@@ -75,6 +75,11 @@ def validate(route):
             'Invalid confirmed wave pin.')
     require(type(route['allow_model_changes']) is bool and type(route['allow_warehouse_changes']) is bool
             and route['authorizes_target_write'] is False, 'Routing cannot authorize writes.')
+    if 'pilot_review' in route:
+        require(route['pilot_review'] == 'sigma-tabs-v1' and route['coordinator'] == 'oaa'
+                and route['source_platform'] == 'sigma' and route['method'] == 'accelerator'
+                and route['treatment'] == 'preserve' and len(route['assets']) == 1
+                and not route['allow_warehouse_changes'], 'Keep the Sigma pilot scoped to one selected report.')
 
 
 def assess(route, comparison=None):
@@ -106,12 +111,26 @@ def assess(route, comparison=None):
         status = 'confirm_mismatch' if comparison else 'return_to_coordinator'
     review = {k: EVIDENCE.get(k, 'Compare the named definition and return the smallest unresolved difference.')
               for k in (missing + mismatch or route['gap_ids'])}
-    return {'status': status, 'missing': missing, 'mismatch': mismatch, 'evidence_to_check': review,
+    result = {'status': status, 'missing': missing, 'mismatch': mismatch, 'evidence_to_check': review,
             'coordinator': route['coordinator'], 'coordinator_id': route['coordinator_id'],
             'decision_sha256': route['decision_sha256'], 'method': route['method'],
             'destination': route['destination'], 'gap_ids': route['gap_ids'],
             'model_intake': status in ('scoped_model_gap', 'retain_dma_scope'),
             'authorizes_target_write': False, 'live_verification': False}
+    if (route['source_platform'] == 'sigma' and route['coordinator'] == 'oaa'
+            and route['treatment'] == 'preserve' and route['method'] == 'accelerator'):
+        if 'pilot_review' in route:
+            result['pilot_review'] = route['pilot_review']
+        result['next_step'] = {
+            'reuse_existing': 'Reuse the matched Omni definitions. Return to the selected report without a model build.',
+            'incomplete_evidence': 'Check the missing evidence before deciding whether the model needs changes.',
+            'reconcile_gap': 'The comparison and requested changes disagree. Review them together before proceeding.',
+            'model_changes_restricted': 'Return the differences for review. No shared model change has been approved.',
+            'scoped_model_gap': 'Review only the agreed differences. Keep the chosen destination and get separate approval before writing.',
+            'confirm_mismatch': 'Show which results could change and confirm the smallest necessary model adjustment.',
+            'return_to_coordinator': 'Compare the existing definitions with the selected Sigma report before starting model work.',
+        }[status]
+    return result
 
 
 def scoped_answers(route, answers):

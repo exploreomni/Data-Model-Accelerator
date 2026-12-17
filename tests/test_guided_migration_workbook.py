@@ -44,6 +44,26 @@ class MigrationWorkbookTests(unittest.TestCase):
     def act(self, action, *args, **kwargs):
         return self.cli('migration-workbook', '--action', action, *args, **kwargs)
 
+    def test_single_sigma_pilot_keeps_one_coordinator_and_skips_duplicate_inventory(self):
+        route = dict(schema_version=1, coordinator='oaa', coordinator_id='eng-9', decision_sha256='a'*64,
+                     method='accelerator', source_platform='sigma', source_revision='revision-4',
+                     assets=[dict(asset_type='workbook', asset_id='007')], destination='dashboard',
+                     treatment='preserve', target_origin='https://example.invalid', model_id='demo',
+                     gap_ids=['fields'], confirmed_wave_sha256=None, allow_model_changes=True,
+                     allow_warehouse_changes=False, authorizes_target_write=False, pilot_review='sigma-tabs-v1')
+        path = self.root / 'route.json'
+        for change in (dict(source_platform='tableau'), dict(method='importer'), dict(treatment='redesign'),
+                       dict(coordinator='dma'), dict(allow_warehouse_changes=True), dict(pilot_review='unknown'),
+                       dict(assets=route['assets'] + [dict(asset_type='workbook', asset_id='008')])):
+            path.write_text(json.dumps(dict(route, **change)))
+            self.cli('start', '--repo', self.repo, '--migration-route', path, failure='Keep the Sigma pilot')
+        path.write_text(json.dumps(route))
+        self.inventory.write_text('This unrelated inventory must never be opened.')
+        state = self.start('migration', '--migration-route', path, *self.source_args)
+        self.assertNotIn('migration_workbook', state)
+        self.assertEqual(state['migration_route']['pilot_review'], route['pilot_review'])
+        self.assertNotIn('migration_workbook', self.cli('resume'))
+
     def test_net_new_and_destination_only_do_not_offer(self):
         state = self.start('new_model', '--set', 'semantic_target=omni')
         self.assertNotIn('migration_workbook', state)
