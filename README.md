@@ -6,12 +6,14 @@ Turn tangled analytics code into documented, testable warehouse models and an Om
 
 ## Start here
 
-1. **Open a folder** in Claude Code, Codex or Cursor. For a first visit, use an empty local folder. If you already have both accelerators side by side, open either one or their shared folder. To continue a project, reopen its original workspace.
+1. **Open a folder** in Claude Code, Codex or Cursor. For a first visit, use an empty local folder. If you already have both accelerators side by side, open either accelerator folder so your assistant sees its instructions immediately. To continue a project, reopen its original workspace.
 2. **Start the guide.** If you already have the accelerators, say **“Start Omni”**. In an empty folder with Git, paste this once instead.
 
    > Clone `https://github.com/exploreomni/Omni-Artifact-Accelerator.git` and `https://github.com/exploreomni/Data-Model-Accelerator.git` side by side here. Leave existing copies alone. Read either checkout’s AGENTS.md and follow the shared guide once. Start Omni.
 
 3. **Choose a goal or say “I’m not sure.”** Try “Show me around” for a sample with no sign-in. Or say “Move one report,” “Clean up our numbers before we move” or “Build a new dashboard.” You can switch from the tour to your own report at any time.
+
+**Try the tour.** Say **“Show me around”** and choose **“Move this report to Omni.”** Pick how your team will use the fictional report, try the optional Excel tracker and see if you can spot a filter mistake. You can also explore shared calculations or a new business question. Say “Back”, “Start over”, “Stop” or “Use my own report” at any time. The tour stays in chat and needs no credentials.
 
 For one report, start with its name or link. The assistant will guide you through connecting the right accounts. Keep passwords and API keys out of chat.
 
@@ -21,7 +23,7 @@ For one report, start with its name or link. The assistant will guide you throug
 
 **No access yet?** Say “Plan without connecting.” Start with what your team looks at first. The assistant can outline what to compare, including the main calculation, starting filters and displayed totals, using your description or an approved export.
 
-If “Start Omni” doesn’t bring up the guide, say “Read AGENTS.md inside either accelerator folder and follow its Start Omni guide.” The tour uses fictional data. No global installation is required.
+If you opened the shared parent folder and “Start Omni” doesn’t bring up the guide, say “Read AGENTS.md inside either accelerator folder and follow its Start Omni guide.” No global installation is required.
 
 [How the shared guide works](skills/data-model-accelerator/references/start-omni.md) · [Local and Windows setup](skills/data-model-accelerator/references/local-setup.md)
 
