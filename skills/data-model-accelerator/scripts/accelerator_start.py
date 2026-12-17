@@ -6,16 +6,19 @@ from text, available tools, installed files or a previous sample.
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
+import stat
 import sys
 
 
 START_PROTOCOL = 'omni-start-v1'
 CHOICES = {
-    'tour': 'Take a guided tour with sample data',
-    'migration': 'Lift and shift an existing BI environment to Omni',
-    'pre-migration-refactor': 'Refactor your environment before migrating',
-    'net-new': 'Create a new Omni artifact',
+    'tour': 'Show me around with sample data',
+    'migration': 'Move my existing reports to Omni',
+    'pre-migration-refactor': 'Clean up my data and reports before moving them',
+    'net-new': 'Build something new in Omni',
+    'unsure': "I'm not sure. Help me decide.",
 }
 INTENTS = (*CHOICES, 'welcome', 'refactor', 'resume', 'repair')
 MIGRATIONS = ('migration', 'pre-migration-refactor')
@@ -54,15 +57,50 @@ class SetupSelectionError(ValueError):
     """A recovery instruction with no untrusted file content or path values."""
 
 
+def _checkout_workspace(here):
+    """Recognize the two named checkouts without searching ancestors or listing a workspace."""
+    checkout = here.parents[3]
+    parent = checkout.parent
+    current = next((key for key, name in CHECKOUTS.items() if checkout.name == name), None)
+    if not current or here != checkout / 'skills' / NAMES[current] / 'scripts/accelerator_start.py':
+        return None
+
+    def local(path, kind):
+        info = path.lstat()
+        return (kind(info.st_mode)
+                and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                and (os.name != 'posix' or (info.st_uid == os.geteuid() and not info.st_mode & 0o022)))
+
+    try:
+        cwd = Path.cwd()
+        if (cwd not in (parent, checkout, here.parents[1]) or parent == parent.parent
+                or parent.anchor.startswith(('\\\\', '//')) or '..' in here.parts
+                or parent == Path.home() or not local(parent, stat.S_ISDIR)):
+            return None
+        if cwd == parent:
+            return parent  # The user opened the workspace itself.
+        # From inside one checkout, require both real repository layouts. A
+        # similarly named skill installation is not a reason to probe siblings.
+        other = 'dma' if current == 'oaa' else 'oaa'
+        for key in (current, other):
+            root = parent / CHECKOUTS[key]
+            if (not local(root, stat.S_ISDIR) or not local(root / 'AGENTS.md', stat.S_ISREG)
+                    or not local(root / 'skills', stat.S_ISDIR)
+                    or not local(root / 'skills' / NAMES[key], stat.S_ISDIR)):
+                return None
+        return parent
+    except (OSError, RuntimeError):
+        # Permissions, an unavailable home or a missing peer must not prevent standalone use.
+        return None
+
+
 def _setup(options, workspace, inspect_root, work_parent, need, observed, route, manifest,
            source_route, omni_route, operation_route, interview):
     # Load only the first-party verifier next to this entry, never a script
     # discovered in a companion, reference, customer project or current directory.
     here = Path(__file__).absolute()
-    if (workspace is None and inspect_root is None and options.get('companion_root') is None
-            and here.parents[3].name in CHECKOUTS.values() and here.parents[3].parent == Path.cwd()):
-        # Starting at the selected workspace root is the normal two-clone case.
-        workspace = Path.cwd()
+    if workspace is None and inspect_root is None and options.get('companion_root') is None:
+        workspace = _checkout_workspace(here)
     if inspect_root is not None:
         # Inspect an old or untrusted installation strictly as data. It can
         # predate this entry entirely. Do not route work from this mode.
@@ -111,10 +149,19 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     """Return the next host instruction without opening a project or contacting a service."""
     if intent not in INTENTS or focus not in (None, 'models', 'artifacts'):
         raise ValueError('Unknown work choice.')
-    if focus and intent in ('resume', 'welcome', 'tour'):
+    if focus and intent in ('resume', 'welcome', 'tour', 'unsure'):
         raise SetupSelectionError('Use the saved scope on resume. Select a focus only for a work request.')
     if inspect_root is not None and (intent != 'welcome' or focus):
         raise SetupSelectionError('Use --inspect-root by itself to check an installation before starting work.')
+    if intent == 'unsure':
+        return {'protocol': START_PROTOCOL, 'intent': intent, 'next_action': 'clarify_goal',
+                'paired_assessment': False, 'agents_dispatched': False, 'authorizes_read': False,
+                'authorizes_write': False, 'created_project': False,
+                'message': 'What would you like to be easier for your team? You can answer in your own words.',
+                'choices': {'migration': 'Bring a report from another tool into Omni',
+                            'pre-migration-refactor': 'Get our numbers to agree before a move',
+                            'net-new': 'Answer a new question with our data',
+                            'tour': 'Just exploring. Show me an example.'}}
     if intent == 'tour':
         return {'protocol': START_PROTOCOL, 'intent': intent, 'next_action': 'sample', 'sample_only': True,
                 'paired_assessment': False, 'agents_dispatched': False, 'authorizes_write': False,
@@ -148,16 +195,26 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         if saved_work is True:
             choices['resume'] = 'Resume saved work'
         return dict(result, next_action='choose', choices=choices,
-                    message='Welcome to Omni Accelerators. What would you like to do? You can also describe your goal.')
+                    message='Welcome to Omni Accelerators! I can help you move reports, simplify calculations '
+                            'or build something new. What would you like to do?')
     if intent == 'resume':
         return dict(result, next_action='resume_existing',
                     message='Use the named project and its original version. Ask for its location only if missing.')
     if paired and setup['pair'] == 'entry_mismatch':
         return dict(result, next_action='recover', pending_setup=list(NAMES),
                     message='Select matching copies of both accelerators. Keep local edits and the original project intact.')
+
+    def copy_help(key):
+        if setup[key]['status'] in ('missing', 'incomplete'):
+            return (f'I need a complete copy of {CHECKOUTS[key]}. Open the folder containing both '
+                    'accelerators side by side, or tell me where to find your copy.')
+        return f'I could not verify {CHECKOUTS[key]}. ' + setup[key]['recovery']
+
     if not paired:
         owner = {'models': 'dma', 'artifacts': 'oaa'}.get(focus)
-        return dict(result, next_action='existing_workflow' if not owner or owner in ready else 'recover',
+        if owner and owner not in ready:
+            return dict(result, next_action='recover', coordinator=owner, message=copy_help(owner))
+        return dict(result, next_action='existing_workflow',
                     coordinator=owner, message='Keep the existing build or focused repair workflow. Use the stated goal.')
     # The entry location never selects the owner. These are new runs only.
     # Existing projects, explicit owner decisions and continuations use their native resume path.
@@ -177,7 +234,7 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     next_action = 'recover' if owner not in ready else 'partial_assessment' if unavailable else 'assess_together'
     message = 'What should we simplify, and which results or behaviors need to stay the same?'
     if next_action == 'recover':
-        message = 'Recover the selected coordinator before starting this review. Preserve the original scope.'
+        message = copy_help(owner)
     elif guidance is not None:
         result['interview'] = guidance
         message = guidance['message']
@@ -192,6 +249,8 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                 message += ' ' + config['template_note']
         if intent == 'pre-migration-refactor':
             review['follow_up'] = 'Carry approved findings into migration in this project with the same coordinator.'
+    if next_action == 'partial_assessment':
+        message = copy_help(unavailable[0]) + ' I can start with the available files. ' + message
     return dict(result, coordinator=owner, joint_assessment=review, next_action=next_action,
                 pending_setup=unavailable, message=message)
 
