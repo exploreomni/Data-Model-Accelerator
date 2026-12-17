@@ -74,21 +74,39 @@ def _directory():
     return parent / '.omni-accelerator-credentials'
 
 
+def _windows_profile_location(root, sync_roots):
+    import ntpath
+    require(re.fullmatch('[a-zA-Z]:', root.drive))
+    expanded, short = _win().directory_spellings(root)
+    # The declared sync path may use either spelling at each level. Do not
+    # traverse environment-supplied paths, which can include network shares.
+    levels = [set(part.casefold() for part in variants)
+              for variants in zip(root.parts, expanded.parts, short.parts)]
+    for synced in sync_roots:
+        parts = type(root)(ntpath.normpath(synced).removeprefix('\\\\?\\')).parts
+        inside = len(parts) <= len(levels) and all(part.casefold() in choices
+                                                   for part, choices in zip(parts, levels))
+        require(not inside, 'local_unsynced_storage_required')
+    return expanded
+
+
 def _safe_location(root):
     require(root.is_absolute() and '..' not in root.parts)
+    sync_roots = (value for name in ('OneDrive', 'OneDriveConsumer', 'OneDriveCommercial', 'Dropbox')
+                  if (value := os.environ.get(name)))
     if os.name == 'nt':
-        require(re.fullmatch('[a-zA-Z]:', root.drive))
-        _win().check_workspace(root.parent)
+        root = _windows_profile_location(root, sync_roots)
+    else:
+        require(not any(root.is_relative_to(Path(value)) for value in sync_roots),
+                'local_unsynced_storage_required')
     require(root.parent.is_dir())
-    for name in ('OneDrive', 'OneDriveConsumer', 'OneDriveCommercial', 'Dropbox'):
-        synced = os.environ.get(name)
-        require(not synced or not root.is_relative_to(Path(synced)), 'local_unsynced_storage_required')
     for p in (root, *root.parents):
         require(not p.is_symlink() and not (hasattr(p, 'is_junction') and p.is_junction()))
         require(not p.name.lower().startswith(('onedrive', 'dropbox', 'mobile documents', 'cloudstorage',
                                               'google drive', 'icloud drive')), 'local_unsynced_storage_required')
         require(not any((p / f).exists() for f in ('.git', 'contracts/project.json', 'engagement.json')),
                 'outside_project_required')
+    return root
 
 
 @contextmanager
@@ -118,7 +136,7 @@ def _posix_parent(root, create):
 
 
 def _read(root, name):
-    _safe_location(root)
+    root = _safe_location(root)
     if os.name == 'nt':
         return _win().read_private(root / name, LIMIT)
     with _posix_parent(root, False) as parent:
@@ -135,7 +153,7 @@ def _read(root, name):
 
 
 def _create(root, name, data):
-    _safe_location(root)
+    root = _safe_location(root)
     if os.name == 'nt':
         win = _win()
         if not root.exists():
@@ -147,6 +165,40 @@ def _create(root, name, data):
             fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=parent)
             with os.fdopen(fd, 'wb') as stream:
                 stream.write(data)
+
+
+def _fill_blank(root, name, expected, data):
+    """Recheck after prompting. A concurrent save takes precedence over the prompt."""
+    root = _safe_location(root)
+    require(_read(root, name) == expected, 'profile_changed')
+    if os.name == 'nt':
+        _win().fill_private_template(root / name, expected, data)
+    else:
+        import fcntl
+        import secrets
+        with _posix_parent(root, False) as parent:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            with os.fdopen(fd, 'rb') as original:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                info = os.fstat(fd)
+                require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+                        and stat.S_IMODE(info.st_mode) == 0o600)
+                temp = '.profile-' + secrets.token_hex(16)
+                staged = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
+                try:
+                    with os.fdopen(staged, 'wb') as stream:
+                        stream.write(data)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    require(original.read(len(expected) + 1) == expected, 'profile_changed')
+                    after = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                    require(os.path.samestat(info, after) and after.st_ctime_ns == info.st_ctime_ns,
+                            'profile_changed')
+                    os.replace(temp, name, src_dir_fd=parent, dst_dir_fd=parent)
+                except BaseException:
+                    os.unlink(temp, dir_fd=parent)
+                    raise
+    require(_read(root, name) == data, 'profile_changed')
 
 
 def _valid(provider, values):
@@ -203,9 +255,27 @@ def credentials(provider, profile, origin):
         raise SetupError('profile_missing_or_unsafe') from None
 
 
+def _visible_windows_station():
+    """Avoid sending a credential editor to a noninteractive window station."""
+    import ctypes as C
+
+    class UserObjectFlags(C.Structure):
+        _fields_ = [('inherit', C.c_int), ('reserved', C.c_int), ('flags', C.c_uint32)]
+
+    user = C.WinDLL('user32.dll', winmode=0x800)
+    user.GetProcessWindowStation.restype = C.c_void_p
+    user.GetUserObjectInformationW.argtypes = [C.c_void_p, C.c_int, C.c_void_p, C.c_uint32, C.c_void_p]
+    station = user.GetProcessWindowStation()
+    flags = UserObjectFlags()
+    # UOI_FLAGS and WSF_VISIBLE
+    return bool(station and user.GetUserObjectInformationW(station, 1, C.byref(flags), C.sizeof(flags), None)
+                and flags.flags & 1)
+
+
 def _editor(path):
     if os.name == 'nt':
         import ctypes
+        require(_visible_windows_station(), 'editor_unavailable')
         buf = ctypes.create_unicode_buffer(32768)
         require(0 < ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf)) < len(buf), 'editor_unavailable')
         return [str(Path(buf.value) / 'notepad.exe'), str(path)]
@@ -213,10 +283,53 @@ def _editor(path):
     return ['/usr/bin/open', '-a', '/System/Applications/TextEdit.app', str(path)]
 
 
-def _local():
-    require(not any(os.environ.get(k) for k in ('SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY', 'CODESPACES',
-                                                 'VSCODE_AGENT_FOLDER', 'REMOTE_CONTAINERS', 'CI')),
-            'local_session_required')
+ENVIRONMENTS = ('auto', 'local', 'cloud', 'restricted', 'unknown')
+
+
+def migration_environment(reported='auto'):
+    """Plan credential entry without inspecting credentials, files or live connectors."""
+    require(reported in ENVIRONMENTS, 'invalid_environment')
+    env = os.environ
+
+    def enabled(name):
+        return env.get(name, '').strip().casefold() not in ('', '0', 'false', 'off', 'no')
+
+    # A desktop client can be driving a remote tool. A local claim cannot
+    # override evidence from the process that would actually open the file.
+    if (reported == 'cloud' or any(enabled(key) for key in (
+            'CLAUDE_CODE_REMOTE', 'CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE', 'CODESPACES', 'CODEX_CLOUD'))
+            or 'CLAUDE_CODE_REMOTE_SESSION_ID' in env):
+        mode = 'cloud'
+    elif (reported == 'restricted' or any(env.get(key) for key in (
+            'SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY', 'VSCODE_AGENT_FOLDER', 'REMOTE_CONTAINERS', 'CI'))
+            or env.get('SESSIONNAME', '').upper().startswith('RDP-')):
+        mode = 'restricted'
+    elif reported != 'auto':
+        mode = reported
+    elif ((sys.platform == 'win32' and env.get('SESSIONNAME', '').casefold() == 'console')
+          or (sys.platform == 'darwin' and env.get('TERM_PROGRAM') in ('Apple_Terminal', 'iTerm.app'))):
+        mode = 'local'
+    else:
+        # A host name, OS, shell or interactive PTY alone cannot establish locality.
+        mode = 'unknown'
+
+    methods = ['host_secret_store']
+    if mode == 'local':
+        methods.extend(('masked_local_prompt', 'private_env'))
+        message = ('Use an approved secret store if available. With your permission, '
+                   'a private file or a masked prompt on this computer is also an option.')
+    else:
+        reason = {'cloud': 'This session runs in the cloud.',
+                  'restricted': 'This session has restricted or remote access.',
+                  'unknown': 'I can’t confirm where this session runs.'}[mode]
+        message = (reason + ' Keep the current connection for what it can do. '
+                   'For missing access, use an approved host secret store if available '
+                   'or provide an approved export. Never paste credentials in chat.')
+    return {'environment': mode, 'methods': methods, 'message': message}
+
+
+def _local(reported='local'):
+    require(migration_environment(reported)['environment'] == 'local', 'local_session_required')
 
 
 def _template(provider, origin, prompt):
@@ -241,26 +354,47 @@ def _template(provider, origin, prompt):
     return content
 
 
-def prepare(provider, profile, origin, *, open_local=False, prompt_local=False):
+def _open_editor(path):
+    # Fixed local app, no shell, file association or inherited credentials.
+    _local()
+    env = {k: os.environ[k] for k in ('HOME', 'USER', 'SYSTEMROOT', 'WINDIR', 'LOCALAPPDATA',
+                                     'TEMP', 'TMP', 'TMPDIR', 'USERPROFILE') if k in os.environ}
+    try:
+        launcher = subprocess.Popen(_editor(path), shell=False, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+        if sys.platform == 'win32':
+            # Notepad may stay open or hand off to an existing process.
+            try:
+                status = launcher.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                return
+        else:
+            status = launcher.wait()
+        require(status == 0, 'editor_unavailable')
+    except OSError:
+        raise SetupError('editor_unavailable') from None
+
+
+def prepare(provider, profile, origin, *, open_local=False, prompt_local=False, environment='local'):
     name = _binding(provider, profile, origin)
     require(not (open_local and prompt_local), 'choose_one_entry_method')
-    root = _directory()
-    _safe_location(root)
-    _local()
+    _local(environment)
+    root = _safe_location(_directory())
     created = False
     if not os.path.lexists(root / name):
         _create(root, name, _template(provider, origin, prompt_local))
         created = True
-    _parse(provider, origin, _read(root, name), partial=True)
+    raw = _read(root, name)
+    _parse(provider, origin, raw, partial=True)
+    if prompt_local and not created:
+        # Only our untouched blank template can be filled. Accept editor-only
+        # BOM/line-ending changes, but always compare the exact bytes on save.
+        if raw.decode('utf-8-sig').replace('\r\n', '\n').encode() == _template(provider, origin, False):
+            _fill_blank(root, name, raw, _template(provider, origin, True))
+            return 'template_filled'
+        _parse(provider, origin, raw)  # Report partial input without overwriting it.
     if open_local:
-        # No file association, shell, editor from PATH, or secret material in the argument vector.
-        env = {k: os.environ[k] for k in ('HOME', 'USER', 'SYSTEMROOT', 'WINDIR', 'LOCALAPPDATA',
-                                         'TEMP', 'TMP', 'TMPDIR', 'USERPROFILE') if k in os.environ}
-        launcher = subprocess.Popen(_editor(root / name), shell=False, env=env, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
-        if sys.platform == 'darwin':
-            # The open utility exits after handing off to the local app.
-            require(launcher.wait() == 0, 'editor_unavailable')
+        _open_editor(root / name)
     return 'template_created' if created else 'existing_preserved'
 
 
@@ -272,32 +406,48 @@ class _Parser(argparse.ArgumentParser):
 def main(argv=None):
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument('action', choices=('plan', 'prepare', 'check'))
+    parser.add_argument('--environment', choices=ENVIRONMENTS,
+                        help='Execution environment reported by the host. Remote restrictions always apply.')
     parser.add_argument('--provider', choices=sorted(KEYS), required=True)
     parser.add_argument('--profile', required=True, help='Nonsecret local label, e.g. sales-demo')
     parser.add_argument('--origin', required=True, help='Confirmed HTTPS origin. No path or credentials.')
     entry = parser.add_mutually_exclusive_group()
     entry.add_argument('--open-local', action='store_true', help='Open the private file on this computer')
-    entry.add_argument('--prompt-local', action='store_true', help='Fill a new private file from a masked local terminal')
+    entry.add_argument('--prompt-local', action='store_true', help='Fill a new profile or unchanged blank template in a masked local terminal')
     args = parser.parse_args(argv)
     result = {'provider': args.provider, 'credentials_checked': False, 'access_verified': False,
               'query_authorized': False, 'write_authorized': False}
     try:
         _binding(args.provider, args.profile, args.origin)
         require(args.action == 'prepare' or not (args.open_local or args.prompt_local), 'prepare_required')
+        # The standalone prepare/check commands predate the interview and
+        # explicitly request a local profile. Preserve those commands while
+        # honoring remote markers and every reported interview environment.
+        environment = args.environment or ('auto' if args.action == 'plan' else 'local')
+        result.update(migration_environment(environment))
         if args.action == 'plan':
-            result.update(status='check_connector_first', fields=KEYS[args.provider],
-                          methods=['host_secret_store', 'masked_local_prompt', 'private_env'])
+            result.update(status='check_connector_first', fields=KEYS[args.provider])
         elif args.action == 'prepare':
             result['status'] = prepare(args.provider, args.profile, args.origin,
-                                       open_local=args.open_local, prompt_local=args.prompt_local)
+                                       open_local=args.open_local, prompt_local=args.prompt_local,
+                                       environment=environment)
+            if args.open_local:
+                result['next_action'] = 'confirm_editor_visible_save_then_check'
+            elif args.prompt_local:
+                result['next_action'] = 'check_local_profile'
         else:
+            _local(environment)
             credentials(args.provider, args.profile, args.origin)
             result.update(status='local_values_present', credentials_checked=True,
                           next_action='verify_selected_identity_and_scope_read_only')
     except (ValueError, OSError, RuntimeError, EOFError, getpass.GetPassWarning) as error:
         result['status'] = str(error) if isinstance(error, SetupError) else 'local_setup_unavailable'
+        if result['status'] == 'editor_unavailable':
+            result['next_action'] = 'retry_editor_or_prompt_locally_for_blank_template'
+        elif result['status'] in ('credentials_incomplete', 'profile_changed'):
+            result['next_action'] = 'review_existing_profile_locally'
     print(json.dumps(result))
-    return 0 if result['status'] in ('check_connector_first', 'existing_preserved', 'template_created',
+    return 0 if result['status'] in ('check_connector_first', 'existing_preserved', 'template_created', 'template_filled',
                                      'local_values_present') else 2
 
 

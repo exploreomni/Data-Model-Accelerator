@@ -1,5 +1,6 @@
 """Read-only inspection of explicitly supplied skills directories. No candidate code runs."""
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from functools import lru_cache
 import hashlib
 import importlib.util
@@ -455,7 +456,7 @@ def _side(report, side, platform):
             platform != 'other' and platform_id(a['platform']) == platform)]
 
 
-def _read_choice(key, route, platform, side, report, accounts):
+def _read_choice(key, route, platform, side, report, accounts, scope=None):
     if route == 'offline':
         return {'status':'retained_evidence'}
     if report is None:
@@ -493,13 +494,184 @@ def _read_choice(key, route, platform, side, report, accounts):
     # This is a stale-answer check only. The host owns consent, identity and grants.
     pin = hashlib.sha256(json.dumps([side, platform, key, result, account.get('scope')],
                                     sort_keys=True).encode()).hexdigest()
+    if scope is not None:
+        pin = hashlib.sha256((scope + pin).encode()).hexdigest()
     status = 'confirm_read'
     if report.get('consent', {}).get(key) == pin:
         status = 'reported_match' if account.get('identity') == 'verified' else 'verify_identity'
     return dict(result, status=status, consent_key=pin)
 
 
-def migration_interview(source, connections, needs, observed, route, overrides):
+def _execution_environment(reported):
+    # Use only the selected entry's own reviewed helper, never an inspected candidate.
+    spec = importlib.util.spec_from_file_location('_entry_api', Path(__file__).with_name('api_setup.py'))
+    api = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(api)
+    return api.migration_environment(reported)
+
+
+def _sigma_report(report):
+    """A host summary of one selection. No URLs, credentials, saved grants or customer content."""
+    fields = {'scope_sha256', 'custom_sql', 'hidden_dependencies', 'input_tables', 'preference',
+              'checks', 'resume', 'delivery', 'input_source', 'requested_at'}
+    if (not isinstance(report, dict) or report.keys() - fields
+            or not isinstance(report.get('scope_sha256'), str)
+            or not re.fullmatch('[0-9a-f]{64}', report['scope_sha256'])
+            or any(type(report[k]) is not bool for k in ('custom_sql', 'hidden_dependencies') if k in report)
+            or report.get('input_tables', 'unknown') not in ('none', 'read_only', 'editable', 'unknown')
+            or report.get('input_source', 'pending') not in ('pending', 'governed', 'snapshot_with_owner')
+            or report.get('delivery', 'unknown') not in ('unknown', 'review_only', 'draft_available')):
+        raise ValueError('invalid report observations')
+    checks = report.get('checks', {})
+    if (not isinstance(checks, dict) or any(key not in READ_LABELS or
+            state not in ('checked', 'unavailable', 'export') for key, state in checks.items())):
+        raise ValueError('invalid read observations')
+    resume = report.get('resume', {})
+    if (not isinstance(resume, dict) or resume.keys() - {'scope_sha256', 'preference', 'declined_api',
+                                                         'requested_at', 'first_blocked_at'}):
+        raise ValueError('invalid resume summary')
+    if resume.get('scope_sha256') != report['scope_sha256']:
+        resume = {}
+    preference = report.get('preference', resume.get('preference', 'undecided'))
+    declined = resume.get('declined_api', [])
+    if (preference not in ('undecided', 'workbook', 'dashboard', 'app') or not isinstance(declined, list)
+            or any(key not in READ_LABELS for key in declined)):
+        raise ValueError('invalid saved preference')
+    summary = dict(scope_sha256=report['scope_sha256'], preference=preference, declined_api=sorted(set(declined)))
+    # A new session may continue the original clock, but cannot restart it.
+    start = None
+    if 'requested_at' in report or 'requested_at' in resume:
+        start = _request_instant(report.get('requested_at', resume.get('requested_at')))
+        if 'requested_at' in resume and start != _request_instant(resume['requested_at']):
+            raise ValueError('inconsistent request time')
+        summary['requested_at'] = start.isoformat()
+    if 'first_blocked_at' in resume:
+        blocked = _request_instant(resume['first_blocked_at'])
+        if start is None or blocked < start:
+            raise ValueError('invalid blocker time')
+        summary['first_blocked_at'] = blocked.isoformat()
+    required = ['source-definition']
+    if report.get('hidden_dependencies') or report.get('input_tables', 'none') != 'none':
+        required.append('source-lineage')
+    if report.get('custom_sql'):
+        required.append('source-sql')
+    return summary, required
+
+
+def _request_instant(value):
+    """Accept only offset-aware observation times, including UTC on Python 3.9."""
+    if not isinstance(value, str) or not re.fullmatch(
+            r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:[0-5]\d)', value):
+        raise ValueError('expected an instant with a time zone')
+    try:
+        return datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        raise ValueError('invalid request time') from None
+
+
+def _sigma_progress(result, question):
+    """Setup is read-only guidance. No query comparison or draft is implied."""
+    summary = result['resume']
+    blocked = question['step'] in ('request_evidence', 'selection_unavailable', 'identity_mismatch',
+                                   'input_usage', 'input_source',
+                                   'offer_api', 'prepare_api', 'missing_capability')
+    elapsed = first_blocker = None
+    if 'requested_at' in summary:
+        now = datetime.now(timezone.utc)
+        start = _request_instant(summary['requested_at'])
+        if blocked:
+            summary.setdefault('first_blocked_at', now.isoformat())
+        if 'first_blocked_at' in summary:
+            first_blocker = (_request_instant(summary['first_blocked_at']) - start).total_seconds()
+        elapsed = (now - start).total_seconds()
+        if elapsed < 0 or (first_blocker is not None and first_blocker > elapsed):
+            raise ValueError('invalid observation time')
+    due = elapsed is not None and elapsed >= 300 and first_blocker is None
+    within_target = first_blocker <= 300 if first_blocker is not None else None
+    if due and elapsed > 300:
+        within_target = False
+    pending = result['pending_reads']
+    if not pending:
+        completed = 'The requested report information is available.'
+    elif not {'source-read', 'omni-read', 'source-definition'}.intersection(pending):
+        completed = 'The report definition and Omni information are available.'
+    elif len(pending) < len(result['operations']):
+        completed = 'Some report information is available.'
+    else:
+        completed = 'One report selected.'
+    preference = summary['preference']
+    result['progress'] = dict(destination_preference=preference, last_completed=completed,
+                              next_step=question['step'], blocked=blocked, elapsed_seconds=elapsed,
+                              request_to_blocker=first_blocker, target_seconds=300, progress_due=due,
+                              within_target=within_target,
+                              result_checked=False, target_written=False)
+    label = {'undecided': 'Destination pending', 'workbook': 'Workbook preferred',
+             'dashboard': 'Dashboard preferred', 'app': 'App preferred'}[preference]
+    update = 'Five minutes have passed without a checked result. ' if due else ''
+    question['message'] = (f'Sigma report · {label} · No Omni changes in this check. '
+                           f'{completed} {update}' + question['message'])
+
+
+def _sigma_next(report, result, question):
+    """Return one next action. Capability, consent, observed reads and write approval are separate."""
+    operations = result['operations']
+    checks = report.get('checks', {})
+    missing = [key for key, row in operations.items() if not (
+        row['status'] == 'reported_match' and checks.get(key) == 'checked'
+        or row['status'] == 'retained_evidence' and checks.get(key) == 'export')]
+    result.update(pending_reads=missing, delivery=report.get('delivery', 'unknown'))
+    if result['delivery'] == 'review_only':
+        result['delivery_notice'] = 'I can prepare a comparison here. Creating a draft needs a separate approved path.'
+    elif result['delivery'] == 'unknown':
+        result['delivery_notice'] = 'I have not confirmed a draft destination yet. This review makes no changes.'
+    # Finish available reads before asking for another connection. Never
+    # delay a primary-account decision, mismatch or host inspection.
+    if (question['step'] in ('offer_api', 'prepare_api', 'missing_capability', 'scope')
+            and question.get('operation') not in ('source-read', 'omni-read')):
+        for key in missing:
+            row = operations[key]
+            if row['status'] == 'reported_match':
+                return dict(step='check_read', operation=key,
+                            message='Check ' + READ_LABELS[key] + ' for this report with the confirmed account.')
+            if row['status'] in ('confirm_read', 'verify_identity') and row['route'] != 'api':
+                question = _question('sigma', {key: row, 'omni-read': operations['omni-read']})
+                break
+    if question['step'] == 'confirm_read':
+        # Combine only the reads on the same selected accounts, listing each requested scope.
+        primary = operations['source-read']
+        extra = [key for key in missing if key in SOURCE_READS and key != 'source-read'
+                 and operations[key]['status'] == 'confirm_read'
+                 and all(operations[key][k] == primary.get(k) for k in ('account', 'route'))]
+        if extra and 'source-read' in question['confirm']:
+            question['confirm'].extend(extra)
+            question['message'] = ('This report also needs ' + ', '.join(READ_LABELS[k] for k in extra)
+                                   + '. ' + question['message'])
+    if question['step'] != 'scope':
+        if question['step'] == 'prepare_api':
+            question['message'] += ' ' + result['execution']['message']
+        return question
+    if missing:
+        key = missing[0]
+        return dict(step='request_evidence', operation=key,
+                    message='I still need ' + READ_LABELS[key] +
+                    '. Can you provide one approved export covering the missing information?',
+                    choices=['Use an approved export', 'Ask an administrator', 'Pause here'])
+    if not {'custom_sql', 'hidden_dependencies', 'input_tables'} <= report.keys():
+        return dict(step='inspect_report',
+                    message='Check this report for hidden pages, custom SQL and manually entered tables.')
+    inputs = report['input_tables']
+    if inputs == 'unknown':
+        return dict(step='input_usage', message='Will people need to edit the table values after the move?',
+                    choices=['Only view them', 'Keep editing them'])
+    if inputs == 'read_only' and report.get('input_source', 'pending') == 'pending':
+        return dict(step='input_source', message='Where should these table values come from?',
+                    choices=['Existing managed data', 'An approved snapshot with someone to refresh it'])
+    return dict(step='assess_destination',
+                message='Compare the existing Omni model with this report and confirm the simplest matching '
+                        'destination before any build or model change.')
+
+
+def migration_interview(source, connections, needs, observed, route, overrides, *, guided=False, environment='auto'):
     """Plan one next question. Tool inventory comes from the agent's actual host registry."""
     result = {'authorizes_read':False, 'authorizes_write':False, 'verified_access':False}
     if source is None:
@@ -508,16 +680,43 @@ def migration_interview(source, connections, needs, observed, route, overrides):
     platform = platform_id(source)
     if connections is None:
         connections = {}
+    sigma = guided and platform == 'sigma'
+    report = None
+    if sigma:
+        result['execution'] = _execution_environment(environment)
+        if isinstance(connections, dict) and 'report' in connections:
+            connections = dict(connections)
+            report = connections.pop('report')
+            summary, required = _sigma_report(report)
+            result['resume'] = summary
+            needs = (*required, *needs)
     if not isinstance(connections, dict) or connections.keys() - {'source','omni'}:
         raise ValueError('expected separate source and Omni observations')
     accounts = {side:_side(report, side, platform) for side, report in connections.items()}
+    if report is not None:
+        for side, inventory in connections.items():
+            if 'declined_api' in inventory:
+                side_keys = set(SOURCE_READS) if side == 'source' else {'omni-read'}
+                summary['declined_api'] = sorted((set(summary['declined_api']) - side_keys)
+                                                 | set(inventory['declined_api']))
     operations = {}
     result.update(source=platform, operations=operations)
     evidence = list(observed)
     for key in dict.fromkeys(('source-read','omni-read', *(k for k in needs if k in READ_LABELS))):
         side = 'source' if key in SOURCE_READS else 'omni'
         method = overrides.get(key, route)
-        choice = _read_choice(key, method, platform, side, connections.get(side), accounts.get(side, []))
+        inventory = connections.get(side)
+        available = accounts.get(side, [])
+        failed = report is not None and report.get('checks', {}).get(key) == 'unavailable'
+        if report is not None and inventory is not None:
+            inventory = dict(inventory, declined_api=summary['declined_api'])
+        choice = _read_choice(key, method, platform, side, inventory, available,
+                              summary['scope_sha256'] if report is not None else None)
+        if failed and choice['status'] in ('reported_match', 'prepare_api'):
+            # A verified identity can still lack access to one definition.
+            alternative = (method != 'api' and (key in inventory.get('api_available', [])
+                           or any(a['route'] == 'api' and key in a['operations'] for a in available)))
+            choice = {'status': 'offer_api' if alternative and key not in summary['declined_api'] else 'deferred'}
         operations[key] = choice
         if side in connections:
             # An explicit account inventory supersedes coarse observations for that read.
@@ -526,7 +725,13 @@ def migration_interview(source, connections, needs, observed, route, overrides):
                 evidence.append(choice['route']+':'+key)
                 if 'runner:'+key in observed:
                     evidence.append('runner:'+key)
-    result.update(_question(platform, operations))
+    question = _question(platform, operations)
+    if report is not None:
+        question = _sigma_next(report, result, question)
+        _sigma_progress(result, question)
+    elif sigma and question['step'] == 'scope':
+        question['message'] = 'Which Sigma report should we move? Share its link or choose to plan several.'
+    result.update(question)
     return result, evidence
 
 

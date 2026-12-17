@@ -92,7 +92,9 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
     if inspect_root is None:
         overrides = module.operation_routes(route, source_route, omni_route, operation_route)
         if interview is not None and result['pair'] != 'entry_mismatch':
-            guidance, observed = module.migration_interview(*interview, need, observed, route, overrides)
+            source, connections, guided, environment = interview
+            guidance, observed = module.migration_interview(source, connections, need, observed, route, overrides,
+                                                           guided=guided, environment=environment)
             # Keep platform safeguards for every proposed read, even on a first
             # prompt where the host has yet to request an explicit operation.
             accounts = [key for key, step in guidance.get('operations', {}).items() if 'account' in step]
@@ -105,7 +107,7 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
 def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
           work_parent=None, need=(), observed=(), route='auto', release_manifest=None, project_manifest=None,
           saved_work=False, source=None, source_route=None, omni_route=None, operation_route=(),
-          connections=None, **options):
+          connections=None, environment='auto', **options):
     """Return the next host instruction without opening a project or contacting a service."""
     if intent not in INTENTS or focus not in (None, 'models', 'artifacts'):
         raise ValueError('Unknown work choice.')
@@ -125,7 +127,8 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     manifest = project_manifest if intent == 'resume' else release_manifest
     if intent == 'resume' and release_manifest is not None and project_manifest is None:
         raise SetupSelectionError('Resume with the original project pair. Keep the current default for new starts.')
-    interview = (source, connections) if intent in MIGRATIONS else None
+    guided = intent == 'migration' and focus != 'models'
+    interview = (source, connections, guided, environment) if intent in MIGRATIONS else None
     setup, guidance = _setup(options, workspace, inspect_root, work_parent, need, observed, route,
                              manifest=manifest, source_route=source_route, omni_route=omni_route,
                              operation_route=operation_route, interview=interview)
@@ -205,6 +208,8 @@ def main(argv=None):
     parser.add_argument('--intent', choices=INTENTS, default='welcome')
     parser.add_argument('--saved-work', action='store_true', help='Show Resume only for known prior work')
     parser.add_argument('--source', '--source-platform', help='Already named source platform. Never supply a URL or credential.')
+    parser.add_argument('--environment', choices=('auto', 'local', 'cloud', 'restricted', 'unknown'),
+                        default='auto', help='Where the tools execute, independent of the chat client')
     parser.add_argument('--connections-stdin', action='store_true',
                         help='Read nonsecret connector labels and observations as JSON from the host')
     parser.add_argument('--focus', choices=('models', 'artifacts'), help='Explicit limited scope only')

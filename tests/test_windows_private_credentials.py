@@ -15,6 +15,61 @@ W = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(W)
 
 
+spec = importlib.util.spec_from_file_location('profile_api_setup', SCRIPT.with_name('api_setup.py'))
+setup = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(setup)
+
+
+class WindowsSyncPaths(unittest.TestCase):
+    def test_expand_verified_ancestor_and_keep_missing_profile_leaf(self):
+        root = PureWindowsPath(r'C:\WORKIN~1\ONEDRI~1\private')
+        expanded = PureWindowsPath(r'C:\Working folder\OneDrive - Test\private')
+        api = Mock()
+        def final(handle, buffer, size, mode):
+            self.assertEqual(handle, 3)
+            buffer.value = '\\\\?\\' + str(expanded.parent)
+            return len(buffer.value)
+
+        def short(name, buffer, size):
+            self.assertEqual(name, '\\\\?\\' + str(expanded.parent))
+            buffer.value = '\\\\?\\' + str(root.parent)
+            return len(buffer.value)
+
+        api.GetFinalPathNameByHandleW.side_effect = final
+        api.GetShortPathNameW.side_effect = short
+        with patch.object(W, '_api', return_value=api), \
+                patch.object(W, 'canonical_path', return_value=root), \
+                patch.object(W, '_volume', return_value=nullcontext(1)), \
+                patch.object(W, '_child', side_effect=[nullcontext(2), nullcontext(3), FileNotFoundError]):
+            self.assertEqual(W.directory_spellings(root), (expanded, root))
+
+        # No declared sync variables. The expanded parent name alone must block.
+        with patch.object(setup, 'os') as platform, \
+                patch.object(setup, '_win', return_value=W), \
+                patch.object(W, 'directory_spellings', return_value=(expanded, root)), \
+                patch.object(PureWindowsPath, 'is_dir', return_value=True, create=True), \
+                patch.object(PureWindowsPath, 'is_symlink', return_value=False, create=True), \
+                patch.object(PureWindowsPath, 'exists', return_value=False, create=True):
+            platform.name, platform.environ = 'nt', {}
+            with self.assertRaisesRegex(setup.SetupError, 'local_unsynced_storage_required'):
+                setup._safe_location(root)
+
+    def test_declared_sync_ancestor_may_mix_long_short_and_case(self):
+        expanded = PureWindowsPath(r'C:\Working folder\Team library\Nested folder\private')
+        short = PureWindowsPath(r'C:\WORKIN~1\TEAMLI~1\NESTED~1\PRIVATE')
+        with patch.object(setup, '_win') as native:
+            inspect = native.return_value.directory_spellings
+            inspect.return_value = (expanded, short)
+            for declared in (expanded, expanded.parent.parent, short.parent,
+                             r'c:\Working FOLDER\TEAMLI~1', r'\\?\C:\WORKIN~1\Team library'):
+                with self.subTest(synced=declared), self.assertRaisesRegex(
+                        setup.SetupError, 'local_unsynced_storage_required'):
+                    setup._windows_profile_location(expanded, [str(declared)])
+            other = [r'D:\WORKIN~1', r'C:\WORKIN~1\TEAMLI~11', r'\\remote.invalid\sync']
+            self.assertEqual(setup._windows_profile_location(expanded, other), expanded)
+            self.assertTrue(all(item == call(expanded) for item in inspect.call_args_list))
+
+
 class WindowsPrivateReadPolicy(unittest.TestCase):
     def test_only_the_current_owner_can_have_one_full_control_ace(self):
         # Supply synthetic descriptor information to the real ACL verifier.
@@ -86,8 +141,7 @@ class WindowsPrivateReadPolicy(unittest.TestCase):
                                                     call(2, False, editor_save=True), call(1, True)])
 
 
-# The portable ACL checks above run everywhere. Register the four NTFS
-# integration tests only on Windows, where the paired runner requires all six.
+# Register the integration tests only where NTFS is available.
 if os.name == 'nt':
     class NativePrivateRead(unittest.TestCase):
         def setUp(self):
@@ -96,6 +150,24 @@ if os.name == 'nt':
             self.root = Path(folder.name) / 'private folder'
             W.mkdir_private(self.root)
             self.path = self.root / 'local.env'
+
+        def test_native_profile_and_declared_sync_ancestor_share_ntfs_aliases(self):
+            sync = self.root / 'Shared library with long names'
+            sync.mkdir()
+            folder = sync / 'User profile'
+            folder.mkdir()
+            short_name = C.create_unicode_buffer(32768)
+            length = W._api().GetShortPathNameW(str(folder), short_name, len(short_name))
+            self.assertTrue(0 < length < len(short_name))
+            # NTFS may disable 8.3 creation. Always run the real handle checks.
+            short = Path(short_name.value)
+            profile = folder.resolve(strict=True) / 'new profile'
+            aliases = W.directory_spellings(short / profile.name)
+            self.assertEqual(aliases, (profile, short / profile.name))
+            for target, synced in ((profile, short.parent), (short / profile.name, sync)):
+                with self.assertRaisesRegex(setup.SetupError, 'local_unsynced_storage_required'):
+                    setup._windows_profile_location(target, [str(synced)])
+            self.assertFalse(profile.exists())
 
         def test_create_once_read_and_editor_replacement(self):
             self.assertEqual(W.check_private_project(self.root), self.root)

@@ -1,5 +1,7 @@
 # Migration inventory and the first wave
 
+For a [single Sigma pilot](migration-routing.md) coordinated by OAA, keep its existing tracker choice. Defer inventory and batch planning to OAA until the review passes or the user asks for a batch.
+
 After the customer chooses a migration and the agent has read the previous platform’s inventory, offer to create a workbook, use the team’s tracker, or continue with the named assets. Use the accelerator’s normal setup entry to retain their choice. A retained, approved export can supply the same evidence. Identify the workspace and visible scope, especially when the connection can open only individual assets. Capture the inventory once for both teams. An Omni connection by itself says nothing about the previous platform.
 
 ## What the customer sees

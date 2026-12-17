@@ -1,5 +1,5 @@
 """Offline local-profile lifecycle. No real credentials, process launches or network."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 import importlib.util
 import io
 import json
@@ -39,6 +39,7 @@ class ProfileLifecycle(unittest.TestCase):
         self.path = self.root / 'sigma-test-profile.env'
         self.replace(patch.object(setup, '_directory', return_value=self.root))
         self.launch = self.replace(patch.object(setup.subprocess, 'Popen'))
+        self.visible = self.replace(patch.object(setup, '_visible_windows_station', return_value=True))
         self.launch.return_value.wait.return_value = 0
         self.masked = self.replace(patch.object(setup.getpass, 'getpass'))
         # No credentials from the machine or remote-session markers enter this fixture.
@@ -174,6 +175,93 @@ class ProfileLifecycle(unittest.TestCase):
         self.masked.assert_not_called()
         self.launch.assert_not_called()
 
+    def test_editor_failure_then_masked_prompt_fills_only_blank_template(self):
+        self.launch.side_effect = OSError(SECRET)
+        with patch.object(sys, 'platform', 'win32' if os.name == 'nt' else 'darwin'):
+            result = self.cli('prepare', '--open-local', ok=False)
+        self.assertEqual(result['status'], 'editor_unavailable')
+        self.assertIn('prompt', result['next_action'])
+        self.masked.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), setup._template('sigma', ORIGIN, False))
+        self.masked.side_effect = [CLIENT, SECRET]
+        self.assertEqual(self.cli('prepare', '--prompt-local', tty=True)['status'], 'template_filled')
+        self.assertEqual(self.masked.call_count, 2)
+        self.cli('check')
+        self.assertEqual(setup.credentials('sigma', PROFILE, ORIGIN)['SIGMA_CLIENT_SECRET'], SECRET)
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_notepad_failure_and_running_editor_do_not_imply_a_save(self):
+        with patch.object(sys, 'platform', 'win32'), patch.object(setup, '_editor', return_value=['notepad.exe']):
+            self.launch.return_value.wait.return_value = 1
+            self.assertEqual(self.cli('prepare', '--open-local', ok=False)['status'], 'editor_unavailable')
+            self.launch.return_value.wait.side_effect = setup.subprocess.TimeoutExpired('notepad', 0.5)
+            result = self.cli('prepare', '--open-local')
+            self.assertIn('confirm_editor_visible', result['next_action'])
+            self.launch.return_value.wait.assert_called_with(timeout=0.5)
+            self.cli('check', ok=False)
+            self.masked.assert_not_called()
+
+    def test_invisible_windows_station_blocks_editor(self):
+        self.visible.return_value = False
+        with patch.object(setup, 'os', SimpleNamespace(name='nt', environ={})):
+            with self.assertRaisesRegex(setup.SetupError, 'editor_unavailable'):
+                setup._open_editor(self.path)
+        self.launch.assert_not_called()
+
+    def test_prompt_retry_preserves_partial_input_and_custom_edits(self):
+        self.cli('prepare')
+        original = self.path.read_bytes()
+        for data in (original.replace(b'ID=', b'ID=' + CLIENT.encode()),
+                     original + b'# hand edited\n', RAW, RAW.replace(ORIGIN.encode(), OTHER.encode())):
+            self.save(data)
+            self.cli('prepare', '--prompt-local', tty=True, ok=data == RAW)
+            self.assertEqual(self.path.read_bytes(), data)
+        self.masked.assert_not_called()
+
+    def test_cancelled_or_unsafe_prompt_leaves_blank_template_recoverable(self):
+        self.cli('prepare')
+        blank = b'\xef\xbb\xbf' + self.path.read_bytes().replace(b'\n', b'\r\n')
+        self.save(blank)
+        self.cli('prepare', '--prompt-local', ok=False)
+        with patch.dict(os.environ, {'SSH_CONNECTION': 'test'}):
+            self.cli('prepare', '--prompt-local', ok=False, tty=True)
+        self.masked.assert_not_called()
+        for attempt in ([CLIENT, EOFError(SECRET)], [CLIENT, '']):
+            self.masked.side_effect = attempt
+            self.cli('prepare', '--prompt-local', ok=False, tty=True)
+            self.assertEqual(self.path.read_bytes(), blank)
+        self.masked.side_effect = [CLIENT, SECRET]
+        self.cli('prepare', '--prompt-local', tty=True)
+        self.cli('check')
+
+    def test_editor_save_during_prompt_wins(self):
+        self.cli('prepare')
+        def changed(prompt):
+            if 'CLIENT_ID' in prompt:
+                self.save(RAW)
+                return 'other-id'
+            return 'other-value'
+        self.masked.side_effect = changed
+        result = self.cli('prepare', '--prompt-local', ok=False, tty=True)
+        self.assertEqual(result['status'], 'profile_changed')
+        self.assertEqual(self.path.read_bytes(), RAW)
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_windows_competing_save_is_never_replaced(self):
+        win = setup._win()
+        path = PureWindowsPath(r'C:\fixture\private\local.env')
+        with patch.object(win, 'canonical_path', return_value=path), \
+                patch.object(win, 'pinned_directory', return_value=nullcontext(SimpleNamespace(handle=1))), \
+                patch.object(win, '_child', side_effect=[nullcontext(2), nullcontext(3)]) as child, \
+                patch.object(win, '_private'), patch.object(win, '_write'), \
+                patch.object(win, '_read_handle', return_value=b'edit'), \
+                patch.object(win, '_remove') as remove, patch.object(win, '_rename') as rename:
+            with self.assertRaises(win.ReadChanged):
+                win.fill_private_template(path, b'original', b'complete')
+            self.assertEqual(child.call_args.kwargs['share'], 0)
+            remove.assert_called_once_with(2)  # Only the staged file.
+            rename.assert_not_called()
+
     def test_malformed_arguments_never_echo_values(self):
         self.cli('plan', '--token', SECRET, ok=False)
         self.cli('prepare', provider=SECRET, ok=False)
@@ -191,7 +279,7 @@ class ProfileLifecycle(unittest.TestCase):
     def test_unc_is_rejected_before_any_volume_check(self):
         # Pure paths don't perform any I/O, even if this check regresses.
         unc = PureWindowsPath(r'\\fixture.invalid\storage\private')
-        with patch.object(setup, 'os', SimpleNamespace(name='nt')), patch.object(setup, '_win') as win:
+        with patch.object(setup, 'os', SimpleNamespace(name='nt', environ={})), patch.object(setup, '_win') as win:
             with self.assertRaises(setup.SetupError):
                 setup._safe_location(unc)
             win.assert_not_called()
