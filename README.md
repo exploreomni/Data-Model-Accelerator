@@ -1,6 +1,8 @@
 # Data Model Accelerator
 
-**Welcome to Omni Accelerators!** Open this folder in Claude Code, Codex or Cursor. To start the tour, send this message in chat.
+**Welcome to Omni Accelerators!** [Start the guided tour on Mac or Windows · Illustrated guide](docs/guided-tour.md)
+
+Open this folder in **Claude Desktop** (the **Code** tab), **Codex** or **Cursor** and send this in chat.
 
 > **Show me around**
 
@@ -17,6 +19,8 @@ Turn tangled analytics code into documented, testable warehouse models and an Om
 **Status: suitable for supervised pilots.** Local tests establish bounded development behavior. Each engagement still needs native target validation, independent data checks and business approval.
 
 ## Start here
+
+**Setting up your own project?** Follow the steps below. For the [sample tour](docs/guided-tour.md), one folder is enough.
 
 1. **Open a folder** in Claude Code, Codex or Cursor. For a migration or refactor, use both accelerators side by side. Open either folder if you already have them, or start in an empty local folder to get both. To continue a project, reopen its original workspace.
 2. **Start the guide.** If you already have the accelerators, say **“Start Omni”**. In an empty folder with Git, paste this once instead.
