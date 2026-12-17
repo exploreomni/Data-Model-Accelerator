@@ -162,7 +162,7 @@ def _tour_card(path):
         return ('review',
                 lead + ' The Data Model Accelerator checks the definition and access rules before reuse. '
                 'The Artifact Accelerator compares both reports with their originals.\n\n'
-                '| Sample report | Original | Corrected draft |\n|---|---:|---:|\n'
+                '| Report | Original | Corrected draft |\n|---|---:|---:|\n'
                 '| Weekly Sales | $800 | $800 |\n| Store Summary | $800 | $800 |\n\n'
                 'Both still show $520 for West and $800 after reset. What would you like to do next?',
                 dict(finish, own='Review my own reports'))
@@ -172,8 +172,12 @@ def _tour_card(path):
                     {'total': 'How much did we sell after refunds?', 'regions': 'Which region sold more?'})
         example = ('**Net sales · $800**\n\nA single number answers the question at a glance.'
                    if path[-1] == 'total' else
-                   '**West $520 · East $280**\n\nTwo bars make the difference easy to see. '
-                   'Together they account for $800.')
+                   '**Net sales by region**\n\n'
+                   '```text\n'
+                   'West $520  █████████████\n'
+                   'East $280  ███████\n'
+                   '```\n\n'
+                   'West led by **$240**. Net sales totaled **$800**.')
         return ('review', example + ' For a new build, start with the question and the people who '
                 'need the answer. What would you like to do next?', dict(finish, own='Start my own build'))
 
@@ -196,7 +200,7 @@ def _tour_card(path):
                 {'tracker': 'Preview the tracker here', 'check': 'Skip to checking Weekly Sales'})
     if path[-1] == 'tracker':
         return ('priority',
-                'Here’s a sample of the **Assets** sheet. I fill in the ID and title. Your team fills '
+                'Here’s the **Assets** sheet. I fill in the ID and title. Your team fills '
                 'the yellow columns and can add notes. Alex and Sam are fictional owners.\n\n'
                 '| Source ID | Report | 🟨 Owner | 🟨 Decision | 🟨 Priority |\n|---|---|---|---|---|\n'
                 '| 001 | Weekly Sales | Alex | Needs review | — |\n'
@@ -208,7 +212,7 @@ def _tour_card(path):
         scope = ('We’ll check Weekly Sales directly.' if path[-1] == 'check' else
                  f'**{report}** is marked Migrate, Tier 1, order 1. The other report is deferred. '
                  'In a real migration you confirm the list first. The agents track issues, fixes and links.')
-        return ('compare', scope + '\n\n**Sample check** · ' + report +
+        return ('compare', scope + '\n\n**Check** · ' + report +
                 '\n\n| Region filter | Original | Omni draft |\n|---|---:|---:|\n'
                 '| All | $800 | $800 |\n| West | $520 | $800 |\n| Reset | $800 | $800 |\n\n'
                 'What would you check first?',
@@ -220,7 +224,7 @@ def _tour_card(path):
     return ('review',
             lead + ' In this example the draft ignores the region filter, so West includes East’s $280. '
             'Connecting the filter to the chart fixes it.\n\n'
-            '**Sample retest** · Both reports show $800 at first, $520 for West and $800 after reset. '
+            '**Retest** · Both reports show $800 at first, $520 for West and $800 after reset. '
             'A totals-only check would have missed this.' + note + '\n\nWhat would you like to do next?', finish)
 
 
@@ -244,7 +248,7 @@ def _guided_tour(answers):
                 raise SetupSelectionError('The sample ended. Start again or describe your own goal.')
             if answer == 'stop':
                 return dict(result, next_action='end_tour', tour_step='end', choices={},
-                            message='Tour finished. No project was created. Say “Start Omni” any time.')
+                            message='Sample tour finished. No project was created. Say “Start Omni” any time.')
             intent, prompt = {
                 'migration': ('migration', 'Which tool is your report in, and what’s its name or link?'),
                 'refactor': ('refactor', 'Which reports should we review, and what needs to stay the same?'),
@@ -263,7 +267,7 @@ def _guided_tour(answers):
         step, message, choices = _tour_card(path)
     own = {'build': 'Use my own question', 'refactor': 'Review my own reports'}.get(
         path[0] if path else None, 'Use my own report')
-    return dict(result, tour_step=step, tour_choices=path, message=message, choices=choices,
+    return dict(result, tour_step=step, tour_choices=path, message='**Sample**\n\n' + message, choices=choices,
                 navigation={'back': 'Back', 'restart': 'Start over', 'stop': 'Stop', 'own': own})
 
 
