@@ -492,22 +492,21 @@ def _read_choice(key, route, platform, side, report, accounts, scope=None):
     if account.get('identity') == 'mismatch':
         return dict(result, status='identity_mismatch')
     # This is a stale-answer check only. The host owns consent, identity and grants.
-    pin = hashlib.sha256(json.dumps([side, platform, key, result, account.get('scope')],
-                                    sort_keys=True).encode()).hexdigest()
-    if scope is not None:
-        pin = hashlib.sha256((scope + pin).encode()).hexdigest()
+    account_pin = hashlib.sha256(json.dumps([side, platform, key, result, account.get('scope')],
+                                            sort_keys=True).encode()).hexdigest()
+    pin = hashlib.sha256((scope + account_pin).encode()).hexdigest() if scope is not None else account_pin
     status = 'confirm_read'
     if report.get('consent', {}).get(key) == pin:
         status = 'reported_match' if account.get('identity') == 'verified' else 'verify_identity'
-    return dict(result, status=status, consent_key=pin)
+    return dict(result, status=status, consent_key=pin, account_pin=account_pin)
 
 
-def _execution_environment(reported):
+def _api_helper():
     # Use only the selected entry's own reviewed helper, never an inspected candidate.
     spec = importlib.util.spec_from_file_location('_entry_api', Path(__file__).with_name('api_setup.py'))
     api = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(api)
-    return api.migration_environment(reported)
+    return api
 
 
 def _sigma_report(report):
@@ -682,14 +681,16 @@ def _migration_preferences(value):
     return value
 
 
-def _migration_configuration(result, saved, route, overrides, single):
+def _migration_configuration(result, saved, route, overrides, single, account_pins):
     """Offer optional help without introducing a required step or authorizing a connection."""
     reads = [result['operations'][key] for key in ('source-read', 'omni-read')]
     if any(row['status'] != 'reported_match' for row in reads):
         return None
-    # Includes the platform, selected accounts and their scopes. Sigma also binds the report revision.
-    key = hashlib.sha256(json.dumps([row['consent_key'] for row in reads]).encode()).hexdigest()
-    choices = saved.copy() if saved.get('key') == key else {'key': key}
+    # Only the two setup preferences follow the account pair across reports.
+    # Older clients bound them to this exact report's read keys instead.
+    key = hashlib.sha256(json.dumps(account_pins).encode()).hexdigest()
+    previous = hashlib.sha256(json.dumps([row['consent_key'] for row in reads]).encode()).hexdigest()
+    choices = dict(saved, key=key) if saved.get('key') in (key, previous) else {'key': key}
     platform = BI_SOURCES[result['source']]
     browser = choices.get('browser_qa')
     if any(overrides.get(side, route) in ('cli', 'api') for side in ('source-read', 'omni-read')):
@@ -749,8 +750,14 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
         connections = dict(connections)
         preferences = _migration_preferences(connections.pop('configuration'))
     report = None
+    selection = None
+    if configuration and isinstance(connections, dict) and 'selection' in connections:
+        connections = dict(connections)
+        selection = connections.pop('selection')
+        if selection not in ('single', 'batch', 'later') and not (selection == 'selected' and not sigma):
+            raise ValueError('invalid selection')
     if sigma:
-        result['execution'] = _execution_environment(environment)
+        result['execution'] = _api_helper().migration_environment(environment)
         if isinstance(connections, dict) and 'report' in connections:
             connections = dict(connections)
             report = connections.pop('report')
@@ -760,6 +767,15 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
     if not isinstance(connections, dict) or connections.keys() - {'source','omni'}:
         raise ValueError('expected separate source and Omni observations')
     accounts = {side:_side(report, side, platform) for side, report in connections.items()}
+    # Ask once, before broad account prompts. A supplied report always takes
+    # precedence. Preserve in-progress interviews from earlier clients.
+    new_sigma = (sigma and selection is None and not preferences
+                 and not any(side.get('consent') for side in connections.values()))
+    if report is None and (selection == 'single' or new_sigma):
+        return dict(result, source=platform, step='choose_report',
+                    message=f'Which {SOURCES[platform]} report would you like to move? Share its name or link, '
+                            'or tell me if you want to move several.',
+                    choices={'batch': 'Plan several reports', 'later': 'Set up connections first'}), observed
     if report is not None:
         for side, inventory in connections.items():
             if 'declined_api' in inventory:
@@ -767,6 +783,7 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
                 summary['declined_api'] = sorted((set(summary['declined_api']) - side_keys)
                                                  | set(inventory['declined_api']))
     operations = {}
+    account_pins = []
     result.update(source=platform, operations=operations)
     evidence = list(observed)
     for key in dict.fromkeys(('source-read','omni-read', *(k for k in needs if k in READ_LABELS))):
@@ -779,6 +796,9 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
             inventory = dict(inventory, declined_api=summary['declined_api'])
         choice = _read_choice(key, method, platform, side, inventory, available,
                               summary['scope_sha256'] if report is not None else None)
+        pin = choice.pop('account_pin', None)
+        if key in ('source-read', 'omni-read') and pin:
+            account_pins.append(pin)
         if failed and choice['status'] in ('reported_match', 'prepare_api'):
             # A verified identity can still lack access to one definition.
             alternative = (method != 'api' and (key in inventory.get('api_available', [])
@@ -793,17 +813,57 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
                 if 'runner:'+key in observed:
                     evidence.append('runner:'+key)
     question = _question(platform, operations)
+    if configuration and question['step'] in ('missing_capability', 'offer_api'):
+        question = _connection_help(platform, question, operations, route, overrides)
     if report is not None:
         question = _sigma_next(report, result, question)
         _sigma_progress(result, question)
     elif sigma and question['step'] == 'scope':
-        question['message'] = 'Which Sigma report should we move? Share its link or choose to plan several.'
+        question['message'] = ('Which Sigma folder or reports should we review?' if selection == 'batch' else
+                               'When you’re ready, share the name or link of the Sigma report you want to move.')
+    elif selection == 'selected' and question['step'] == 'scope':
+        question['message'] = 'Keep the review to the selected report and its dependencies.'
     result.update(question)
     if configuration and question['step'] in ('scope', 'assess_destination'):
-        options = _migration_configuration(result, preferences, route, overrides, report is not None)
+        single = report is not None or selection == 'selected'
+        options = _migration_configuration(result, preferences, route, overrides, single, account_pins)
         if options:
             result['configuration'] = options
     return result, evidence
+
+
+def _connection_help(platform, question, operations, route, overrides):
+    """Offer recovery for a missing primary connection, without changing the selected route."""
+    key = question['operation']
+    if key not in ('source-read', 'omni-read'):
+        return question
+    source = key == 'source-read'
+    provider = platform if source else 'omni'
+    name = SOURCES[platform] if source else 'Omni'
+    method = overrides.get(key, route)
+    available = question['step'] == 'offer_api'
+    # A profile format is evidence that setup can be checked, never that the
+    # requested operation or a connector is available on this machine.
+    can_check = method == 'auto' and provider in _api_helper().KEYS
+    if available and method != 'auto':
+        question = dict(question, step='missing_capability')
+        available = False
+    choices = ['Help me connect ' + name]
+    if available or can_check:
+        choices.append('Add API access' if available else 'Check API setup')
+    if source:
+        choices.append('Provide an approved export')
+    choices.append('Plan without connecting')
+    help_text = ('Open your assistant’s connection settings and look for ' + name + '. '
+                 'Sign in privately if it is available. I’ll check the account with you before reading anything.')
+    if method == 'cli':
+        help_text = 'I’ll check for an approved ' + name + ' command-line connection and guide you through sign-in.'
+    other = 'omni-read' if source else 'source-read'
+    if operations[other].get('account'):
+        help_text += ' We can keep the other account selected.'
+    return dict(question, message='I couldn’t find a working ' + name + ' connection for this step. '
+                'Would you like help connecting? Keep passwords and keys out of chat.',
+                choices=choices, guidance=help_text, reference='references/api-setup.md')
 
 
 def _question(platform, operations):

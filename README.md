@@ -6,18 +6,22 @@ Turn tangled analytics code into documented, testable warehouse models and an Om
 
 ## Start here
 
-1. **Open a workspace** in Claude Code, Codex or Cursor. If you already have a project, reopen its original workspace and copies.
-2. **Say “Start Omni”** if the accelerators are already available. For a first visit in an empty folder with Git, paste this once instead.
+1. **Open a folder** in Claude Code, Codex or Cursor. For a first visit, use an empty local folder. If you already have both accelerators side by side, open either one or their shared folder. To continue a project, reopen its original workspace.
+2. **Start the guide.** If you already have the accelerators, say **“Start Omni”**. In an empty folder with Git, paste this once instead.
 
    > Clone `https://github.com/exploreomni/Omni-Artifact-Accelerator.git` and `https://github.com/exploreomni/Data-Model-Accelerator.git` side by side here. Leave existing copies alone. Read either checkout’s AGENTS.md and follow the shared guide once. Start Omni.
 
-3. **Pick a sample tour or describe your goal.** Try “Migrate this report 1:1” or “Simplify these metrics and show which reports might change.” The guide checks model reuse and report behavior together. New builds keep their normal workflow. Resume keeps your prior decisions.
+3. **Choose a goal or say “I’m not sure.”** Try “Show me around” for a sample with no sign-in. Or say “Move one report,” “Clean up our numbers before we move” or “Build a new dashboard.” You can switch from the tour to your own report at any time.
+
+For one report, start with its name or link. The assistant will guide you through connecting the right accounts. Keep passwords and API keys out of chat.
 
 **Two optional migration choices** appear after account setup. You can sign in to your source tool and Omni for a read-only comparison of filters, layout and totals. You can also request a prefilled Excel template for the reports you select. Use the yellow cells to tell the team what to migrate first, who owns it and what matters. You can skip either or both.
 
-**Trying one Sigma report?** Say “Move this Sigma report into Omni so my team can edit it” and share the report link. Confirm the accounts, then review the suggested result before anything is built. You can start with one report and skip the Excel tracker.
+**Trying one Sigma report?** Say “Move my Monthly Revenue report from Sigma into Omni so my team can edit it.” The assistant will confirm the exact report and accounts before reading it. You can skip the Excel tracker.
 
-If the assistant misses the guide, say “Read AGENTS.md inside either accelerator checkout. Start Omni.” The tour uses fictional data. For real work the assistant checks the selected copies, explains any missing pieces and asks only for what it needs next. No global installation is required for the checkout route.
+**No access yet?** Say “Plan without connecting.” Start with what your team looks at first. The assistant can outline what to compare, including the main calculation, starting filters and displayed totals, using your description or an approved export.
+
+If “Start Omni” doesn’t bring up the guide, say “Read AGENTS.md inside either accelerator folder and follow its Start Omni guide.” The tour uses fictional data. No global installation is required.
 
 [How the shared guide works](skills/data-model-accelerator/references/start-omni.md) · [Local and Windows setup](skills/data-model-accelerator/references/local-setup.md)
 

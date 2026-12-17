@@ -20,6 +20,7 @@ class InterviewTests(unittest.TestCase):
 
     def accounts(self):
         return {
+            'selection': 'batch',
             'source': {'accounts':[dict(id='src', label='Retail · Analyst', route='mcp', platform='sigma',
                                         operations=['source-read'])]},
             'omni': {'accounts':[dict(id='dest', label='Sales sandbox · Builder', route='mcp', platform='omni',
@@ -42,9 +43,10 @@ class InterviewTests(unittest.TestCase):
             connections[side]['consent'] = {key:first['operations'][key]['consent_key']}
             connections[side]['accounts'][0]['identity'] = 'verified'
 
-    def test_four_goals_and_full_source_question_from_each_host(self):
-        expected = ['Take a guided tour with sample data', 'Lift and shift an existing BI environment to Omni',
-                    'Refactor your environment before migrating', 'Create a new Omni artifact']
+    def test_plain_language_goals_and_full_source_question_from_each_host(self):
+        expected = ['Show me around with sample data', 'Move my existing reports to Omni',
+                    'Clean up my data and reports before moving them', 'Build something new in Omni',
+                    "I'm not sure. Help me decide."]
         for host in ('claude_code','codex','cursor'):
             for role in self.entries:
                 with self.subTest(host=host, role=role):
@@ -58,6 +60,61 @@ class InterviewTests(unittest.TestCase):
                                         'periscope powerbi powerbi_paginated qlik sigma ssrs tableau thoughtspot '
                                         'webfocus other'.split()) <= set(question['choices']))
                     self.assertNotIn('operations', question)
+
+    def test_unsure_is_a_conversation_without_setup_or_access(self):
+        for role in self.entries:
+            first = self.cli(role, '--intent', 'unsure')
+            self.assertEqual(first['next_action'], 'clarify_goal')
+            self.assertEqual(set(first['choices']), {'tour', 'migration', 'pre-migration-refactor', 'net-new'})
+            self.assertFalse(first['authorizes_read'] or first['paired_assessment'])
+            self.assertNotIn('setup', first)
+            self.assertNotIn('interview', first)
+            self.assertEqual(self.cli(role, '--intent', 'tour')['next_action'], 'sample')
+            self.assertEqual(self.cli(role, '--intent', 'resume')['next_action'], 'resume_existing')
+
+    def test_missing_connection_has_a_useful_next_step_without_credentials(self):
+        data = dict(selection='later', source={'accounts':[]}, omni={'accounts':[]})
+        for side, name in (('source','Sigma'), ('omni','Omni')):
+            q = self.report(data)['interview']
+            self.assertEqual(q['step'], 'missing_capability')
+            self.assertIn('Help me connect ' + name, q['choices'])
+            self.assertIn('Check API setup', q['choices'])
+            self.assertIn('Plan without connecting', q['choices'])
+            self.assertNotIn('Continue with current access', q['choices'])
+            self.assertIn('privately', q['guidance'])
+            self.assertFalse(q['authorizes_read'] or q['authorizes_write'])
+            data[side]['api_available'] = [side+'-read']
+            self.assertIn('Add API access', self.report(data)['interview']['choices'])
+            limited = self.report(data, '--route', 'mcp')['interview']
+            self.assertFalse(any('API' in x for x in limited['choices']))
+            self.assertEqual(self.report(data, '--operation-route', side+'-read=api')['interview']['step'],
+                             'prepare_api')
+            data[side] = self.accounts()[side]
+        empty = dict(source={'accounts':[]}, omni={'accounts':[]})
+        export = S.migration_interview('crystal', empty, (), (), 'auto', {}, guided=True)[0]
+        self.assertNotIn('Check API setup', export['choices'])
+        offline = self.report(dict(empty, selection='later'), '--route','offline')['interview']
+        self.assertNotIn('guidance', offline)
+
+    def test_ask_for_single_report_before_account_approval(self):
+        data = self.accounts()
+        del data['selection']
+        for role in self.entries:
+            for inputs in ({}, data):
+                prompt = self.report(inputs, role=role)['interview']
+                self.assertEqual(prompt['step'], 'choose_report')
+                self.assertIn('name or link', prompt['message'])
+                self.assertNotIn('confirm', prompt)
+                self.assertNotIn('configuration', prompt)
+            for selection in ('batch','later'):
+                self.assertEqual(self.report(dict(data, selection=selection), role=role)['interview']['step'],
+                                 'confirm_read')
+        for source in S.BI_SOURCES:
+            first = S.migration_interview(source, {'selection':'single'}, (), (), 'auto', {}, guided=True)[0]
+            self.assertEqual(first['step'], 'choose_report')
+            self.assertIn(S.BI_SOURCES[source], first['message'])
+        bad = self.report({'selection':'https://private.invalid/link'}, expected=2)
+        self.assertNotIn('private.invalid', json.dumps(bad))
 
     def test_known_or_free_text_source_skips_question_without_implying_access(self):
         for name, key in [('Power BI','powerbi'), ('Tableau','tableau'), ('Qlik Sense','qlik'),
@@ -208,10 +265,14 @@ class InterviewTests(unittest.TestCase):
             self.assertNotIn('SYNTHETIC_PRIVATE_VALUE', json.dumps(result))
 
     def test_offers_only_for_ready_bi_migrations_and_respect_restricted_routes(self):
-        def ready(platform, route='auto', guided=True):
+        def ready(platform, route='auto', guided=True, selection=None):
             data = self.accounts()
+            if platform != 'sigma' or not guided:
+                del data['selection']
+            if selection:
+                data['selection'] = selection
             data['source']['accounts'][0]['platform'] = platform
-            for side in data.values():
+            for side in (data['source'], data['omni']):
                 side['accounts'][0]['route'] = 'mcp' if route == 'auto' else route
             def ask():
                 return S.migration_interview(platform, data, (), (), route, {}, guided=guided)[0]
@@ -223,6 +284,10 @@ class InterviewTests(unittest.TestCase):
             return ask()
         for source in S.BI_SOURCES:
             self.assertEqual(ready(source)['configuration']['offer']['step'], 'browser_qa')
+            if source != 'sigma':
+                selected = ready(source, selection='selected')
+                self.assertIn('selected report', selected['message'])
+                self.assertEqual(selected['configuration']['offer']['step'], 'browser_qa')
         self.assertNotIn('configuration', ready('snowflake'))
         self.assertNotIn('configuration', ready('sigma', guided=False))
         self.assertNotIn('configuration', self.report({}, '--route', 'offline')['interview'])

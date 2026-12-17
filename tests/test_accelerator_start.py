@@ -31,14 +31,15 @@ class StartTests(unittest.TestCase):
         for role, name in START.NAMES.items():
             skills = self.folder / START.CHECKOUTS[role] / 'skills'
             FIXTURES.bundle(skills, name)
+            FIXTURES.put(skills.parent / 'AGENTS.md', '# Start Omni\n')
             scripts = skills / name / 'scripts'
             for filename in ('accelerator_start.py', 'accelerator_setup.py', 'windows_files.py', 'api_setup.py'):
                 shutil.copyfile(SCRIPTS / filename, scripts / filename)
             self.entries[role] = scripts / 'accelerator_start.py'
 
-    def cli(self, role, *args, expected=0):
+    def cli(self, role, *args, expected=0, cwd=None):
         run = subprocess.run([sys.executable, '-I', '-S', '-B', str(self.entries[role]), *map(str, args)],
-                             capture_output=True, text=True, cwd=self.folder)
+                             capture_output=True, text=True, cwd=cwd or self.folder)
         self.assertEqual(run.returncode, expected, run.stderr)
         result = json.loads(run.stdout)
         self.assertFalse(result['authorizes_write'])
@@ -50,7 +51,7 @@ class StartTests(unittest.TestCase):
         result = START.start()
         name = SCRIPTS.parent.name
         self.assertIn(name, [START.NAMES[key] for key in result['ready_skills']])
-        self.assertEqual(list(result['choices']), ['tour', 'migration', 'pre-migration-refactor', 'net-new'])
+        self.assertEqual(list(result['choices']), ['tour', 'migration', 'pre-migration-refactor', 'net-new', 'unsure'])
         saved = self.cli('oaa', '--saved-work')
         self.assertEqual(list(saved['choices']), [*result['choices'], 'resume'])
         root = SCRIPTS.parents[2]
@@ -83,6 +84,84 @@ class StartTests(unittest.TestCase):
             self.assertEqual(result['next_action'], 'assess_together')
             error = self.cli(role, '--workspace', self.folder / 'other', expected=2)
             self.assertIn('--companion-root', error['message'])
+
+    def test_discovery_from_either_checkout_or_primary_skill_is_read_only(self):
+        flags = ('--host', 'codex', '--intent', 'migration')
+        before = {p: p.read_bytes() for p in self.folder.rglob('*') if p.is_file()}
+        for role, entry in self.entries.items():
+            expected = self.cli(role, *flags, '--workspace', self.folder)
+            for cwd in (entry.parents[3], entry.parents[1]):
+                with self.subTest(role=role, cwd=cwd.name):
+                    result = self.cli(role, *flags, cwd=cwd)
+                    self.assertEqual(result, expected)
+                    self.assertEqual(result['next_action'], 'assess_together')
+                    task = result['setup']['task']
+                    self.assertEqual(Path(task['work_parent']), self.folder)
+                    self.assertFalse(task['verified_access'] or task['workspace_created'] or task['authorizes_write'])
+        self.assertEqual(before, {p: p.read_bytes() for p in self.folder.rglob('*') if p.is_file()})
+        peer = self.entries['dma'].with_name('accelerator_setup.py')
+        peer.write_bytes(b'raise RuntimeError("never load a discovered peer")\n')
+        blocked = self.cli('oaa', *flags, cwd=self.entries['oaa'].parents[3])
+        self.assertEqual(blocked['setup']['pair'], 'entry_mismatch')
+        self.assertEqual(blocked['next_action'], 'recover')
+
+    def test_discovery_respects_explicit_roots_and_resume(self):
+        cwd = self.entries['oaa'].parents[3]
+        alternate = self.folder / 'selected' / 'skills'
+        shutil.copytree(self.entries['dma'].parents[2], alternate)
+        result = self.cli('oaa', '--intent', 'resume', '--companion-root', alternate,
+                          '--work-parent', alternate.parent, cwd=cwd)
+        self.assertEqual(result['next_action'], 'resume_existing')
+        self.assertEqual(Path(result['setup']['dma']['root']), alternate)
+        self.assertEqual(Path(result['setup']['task']['work_parent']), alternate.parent)
+        self.cli('oaa', '--workspace', alternate.parent, expected=2, cwd=cwd)
+        inspected = self.cli('oaa', '--inspect-root', alternate, cwd=cwd)
+        self.assertEqual(inspected['next_action'], 'review_installation')
+        self.assertEqual(inspected['setup']['oaa']['status'], 'missing')
+
+    def test_discovery_excludes_unsafe_or_unrecognized_locations(self):
+        entry = self.entries['oaa']
+        checkout = entry.parents[3]
+        with patch.object(Path, 'cwd', return_value=entry.parent):
+            self.assertIsNone(START._checkout_workspace(entry))
+        with patch.object(Path, 'cwd', return_value=checkout):
+            with patch.object(Path, 'home', return_value=self.folder):
+                self.assertIsNone(START._checkout_workspace(entry))
+            with patch.object(Path, 'lstat', side_effect=PermissionError):
+                self.assertIsNone(START._checkout_workspace(entry))
+            (checkout / 'AGENTS.md').unlink()
+            self.assertIsNone(START._checkout_workspace(entry))
+            FIXTURES.put(checkout / 'AGENTS.md', '# Start Omni\n')
+            peer = self.entries['dma'].parents[3]
+            moved = peer.rename(self.folder / 'outside')
+            try:
+                peer.symlink_to(moved, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                # Windows hosts without symlink privileges still test the reparse check.
+                info = unittest.mock.Mock(st_mode=START.stat.S_IFDIR,
+                                          st_file_attributes=START.stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                with patch.object(Path, 'lstat', return_value=info):
+                    self.assertIsNone(START._checkout_workspace(entry))
+            else:
+                self.assertIsNone(START._checkout_workspace(entry))
+        root = Path(entry.anchor)
+        with patch.object(Path, 'cwd', return_value=root):
+            self.assertIsNone(START._checkout_workspace(root / entry.relative_to(self.folder)))
+
+    def test_discovery_keeps_standalone_work_and_explains_a_missing_peer(self):
+        self.entries['oaa'].parents[3].rename(self.folder / 'renamed')
+        cwd = self.entries['dma'].parents[3]
+        for intent, action in [('migration', 'recover'), ('refactor', 'partial_assessment')]:
+            result = self.cli('dma', '--intent', intent, cwd=cwd)
+            self.assertEqual(result['next_action'], action)
+            self.assertEqual(result['pending_setup'], ['oaa'])
+            self.assertIn('Omni-Artifact-Accelerator', result['message'])
+            self.assertIn('side by side', result['message'])
+        for focus, action in [('models', 'existing_workflow'), ('artifacts', 'recover')]:
+            result = self.cli('dma', '--intent', 'net-new', '--focus', focus, cwd=cwd)
+            self.assertEqual(result['next_action'], action)
+            if action == 'recover':
+                self.assertIn('Omni-Artifact-Accelerator', result['message'])
 
     def test_explicit_scopes_only_restrict_delivery(self):
         model = self.cli('oaa', '--intent', 'migration', '--focus', 'models', '--companion-root',

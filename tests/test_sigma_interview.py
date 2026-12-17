@@ -16,6 +16,7 @@ class GuidedReport(unittest.TestCase):
     def setUp(self):
         fixture.InterviewTests.setUp(self)
         self.data = fixture.InterviewTests.accounts(self)
+        del self.data['selection']
         self.sigma = self.data['source']
         self.sigma['accounts'][0]['operations'].append('source-definition')
         self.asset = dict(scope_sha256='a'*64, preference='workbook', checks={})
@@ -58,8 +59,37 @@ class GuidedReport(unittest.TestCase):
         self.assertIn('Excel', next_step['configuration']['template_note'])
         self.assertFalse(next_step['configuration']['starts_work'])
         self.asset['scope_sha256'] = 'b' * 64
-        self.confirm()
-        self.assertEqual(self.question()['configuration']['offer']['step'], 'browser_qa')
+        self.asset.pop('checks')
+        self.assertEqual(self.confirm()['confirm'], ['source-read','omni-read','source-definition'])
+        self.assertEqual(self.question()['step'], 'check_read')
+        self.asset['checks'] = {k:'checked' for k in ('source-read', 'omni-read', 'source-definition')}
+        again = self.question()['configuration']
+        self.assertNotIn('offer', again)
+        self.assertEqual(again['qa_handoff']['mode'], 'existing')
+        self.assertTrue(again['qa_handoff']['requires_host_confirmation'])
+        self.assertEqual(again['qa_handoff']['status'], 'unverified')
+
+    def test_late_report_keeps_skips_but_never_account_grants(self):
+        del self.data['report']
+        self.data['selection'] = 'later'
+        before = self.confirm()
+        initial = self.question()['configuration']
+        self.data['configuration'] = dict(initial['preferences'], browser_qa='skip', template='continue')
+        self.data['report'] = self.asset
+        q = self.confirm()
+        self.assertEqual(q['confirm'], ['source-read', 'omni-read', 'source-definition'])
+        for key in before['confirm']:
+            self.assertNotEqual(q['operations'][key]['consent_key'], before['operations'][key]['consent_key'])
+        self.assertEqual(self.question()['step'], 'check_read')
+        self.asset['checks'] = {key:'checked' for key in q['confirm']}
+        self.asset.update(custom_sql=False, hidden_dependencies=False, input_tables='none')
+        review = self.question(role='dma')
+        self.assertEqual(review['step'], 'assess_destination')
+        config = review['configuration']
+        self.assertEqual(config['preferences'], self.data['configuration'])
+        for reminder in ('offer', 'template_next', 'template_note'):
+            self.assertNotIn(reminder, config)
+        self.assertFalse(config['starts_work'] or config['authorizes_read'] or config['authorizes_write'])
 
     def test_failed_probe_offers_only_the_missing_operation_then_export(self):
         self.ready()
