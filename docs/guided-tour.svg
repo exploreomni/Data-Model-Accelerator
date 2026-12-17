@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="1080" viewBox="0 0 880 1080" role="img" aria-labelledby="title desc">
+  <title id="title">Start the Omni guided tour on Mac or Windows</title>
+  <desc id="desc">Extract the ZIP and locate Data-Model-Accelerator-main containing README and skills. Open that folder in Claude Code, Codex or Cursor and send Show me around. Look for the Weekly Sales sample with 800 dollars in net sales.</desc>
+  <rect width="880" height="1080" fill="#f3f7fb"/>
+  <path fill="#142f4e" d="M0 0H880V110H0Z"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="32" fill="white" font-weight="700" x="36" y="49">Start the Omni guided tour</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#d8efff" x="36" y="82">One folder. One desktop app. Fictional sales data.</text>
+  <g transform="translate(755 21)">
+    <path d="M0 20Q0 8 12 8H56Q68 8 68 20V45Q68 57 56 57H31L14 69V57H12Q0 57 0 45Z" fill="#9af1dc"/>
+    <circle cx="20" cy="33" r="3.6" fill="#142f4e"/>
+    <circle cx="34" cy="33" r="3.6" fill="#142f4e"/>
+    <circle cx="48" cy="33" r="3.6" fill="#142f4e"/>
+  </g>
+
+  <!-- Download and visually identify the folder. -->
+  <circle cx="51" cy="154" r="20" fill="#2355c9"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="22" fill="white" font-weight="700" text-anchor="middle" x="51" y="162">1</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="25" fill="#182f46" font-weight="700" x="88" y="162">Find the accelerator folder</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="34" y="202">On GitHub, choose <tspan font-weight="700">Code → Download ZIP</tspan>. Skip this if you have the folder.</text>
+  <rect fill="white" stroke="#cedae8" stroke-width="1.5" x="34" y="224" width="396" height="108" rx="12"/>
+  <rect fill="white" stroke="#cedae8" stroke-width="1.5" x="450" y="224" width="396" height="108" rx="12"/>
+  <g transform="translate(51 243)">
+    <rect width="32" height="32" rx="7" fill="#c5eaff"/>
+    <path d="M7 0H19L14 18H19L17 32H7Q0 32 0 25V7Q0 0 7 0" fill="#46aaf3"/>
+    <path d="M9 8V12M24 8V12M7 21Q16 28 25 21" fill="none" stroke="#123c75" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" font-weight="700" x="96" y="266">Mac · Finder</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="53" y="306">In Downloads, double-click the ZIP.</text>
+  <g transform="translate(469 244)">
+    <path d="M0 3H13L17 7H34V29H0Z" fill="#e4a526"/>
+    <path d="M3 10H31V25H3Z" fill="#fff2bf"/>
+    <path d="M0 13H34L32 29H2Z" fill="#ffcf55"/>
+    <path d="M10 21H24V25H10Z" fill="#2152ae"/>
+  </g>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" font-weight="700" x="516" y="266">Windows · File Explorer</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="469" y="296">In Downloads, right-click the ZIP.</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#194bbb" font-weight="700" x="469" y="320">Extract All → Extract</text>
+  <rect x="34" y="348" width="812" height="85" rx="12" fill="#e1ecff"/>
+  <g transform="translate(53 366)">
+    <path d="M0 5Q0 0 5 0H23L29 7H52Q57 7 57 12V42Q57 46 52 46H5Q0 46 0 42Z" fill="#2d67c6"/>
+    <path d="M0 16H57V41Q57 46 52 46H5Q0 46 0 41Z" fill="#639cf6"/>
+    <circle cx="50" cy="40" r="13" fill="#09715d" stroke="#e1ecff" stroke-width="3"/>
+    <path d="M44 40L48 44L56 36" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#194bbb" font-weight="700" x="136" y="382">Data-Model-Accelerator-main</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="136" y="412">Choose the folder that contains both <tspan font-weight="700">README</tspan> and <tspan font-weight="700">skills</tspan>.</text>
+
+  <!-- Read just the row for the assistant in use. -->
+  <circle cx="51" cy="478" r="20" fill="#2355c9"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="22" fill="white" font-weight="700" text-anchor="middle" x="51" y="486">2</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="25" fill="#182f46" font-weight="700" x="88" y="486">Open that folder in one desktop app</text>
+  <rect fill="white" stroke="#cedae8" stroke-width="1.5" x="34" y="510" width="812" height="288" rx="12"/>
+  <path fill="none" stroke="#cddae8" stroke-width="1.5" d="M34 606H846M34 702H846M213 510V798"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" font-weight="700" x="54" y="554">Claude Code</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="17" fill="#405975" x="54" y="580">Claude desktop</text>
+  <rect x="234" y="526" width="85" height="34" rx="7" fill="#e1ecff"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#194bbb" font-weight="700" x="252" y="549">Code</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="328" y="549">→</text>
+  <rect fill="#f6f8fc" stroke="#a7b8ce" stroke-width="1.5" x="359" y="526" width="108" height="34" rx="7"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="373" y="549">Local</text>
+  <path d="M440 540L446 546L452 540" stroke="#173359" stroke-width="2" fill="none"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="476" y="549">→</text>
+  <rect fill="#f6f8fc" stroke="#a7b8ce" stroke-width="1.5" x="507" y="526" width="198" height="34" rx="7"/>
+  <path d="M521 535H529L532 538H542V551H521Z" fill="#3975cf"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="551" y="549">Open folder…</text>
+  <path d="M683 548L686 575L693 568L700 580L706 576L699 564L710 562Z" fill="#172e47" stroke="white" stroke-width="2" stroke-linejoin="round"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="234" y="588">Use the folder menu by the message box.</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" font-weight="700" x="54" y="650">Codex</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="17" fill="#405975" x="54" y="676">Desktop app</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="234" y="646">Mac</text>
+  <rect fill="#f6f8fc" stroke="#a7b8ce" stroke-width="1.5" x="286" y="622" width="151" height="34" rx="7"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" font-weight="700" x="298" y="645">Command + O</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="470" y="646">Windows</text>
+  <rect fill="#f6f8fc" stroke="#a7b8ce" stroke-width="1.5" x="564" y="622" width="98" height="34" rx="7"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" font-weight="700" x="578" y="645">Ctrl + O</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="234" y="684">Select the folder, then start a new chat in that project.</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" font-weight="700" x="54" y="746">Cursor</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="17" fill="#405975" x="54" y="772">Editor window</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#194bbb" font-weight="700" x="234" y="737">File → Open Folder</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="421" y="737">then open Agent chat.</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="234" y="777">Mac</text>
+  <rect fill="#f6f8fc" stroke="#a7b8ce" stroke-width="1.5" x="286" y="753" width="151" height="34" rx="7"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" font-weight="700" x="298" y="776">Command + I</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="470" y="777">Windows</text>
+  <rect fill="#f6f8fc" stroke="#a7b8ce" stroke-width="1.5" x="564" y="753" width="98" height="34" rx="7"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" font-weight="700" x="578" y="776">Ctrl + I</text>
+
+  <!-- Only the user's message is an instruction to type. -->
+  <circle cx="51" cy="843" r="20" fill="#2355c9"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="22" fill="white" font-weight="700" text-anchor="middle" x="51" y="851">3</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="25" fill="#182f46" font-weight="700" x="88" y="851">Send this in chat</text>
+  <rect fill="white" stroke="#cedae8" stroke-width="1.5" x="34" y="876" width="812" height="63" rx="16"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" font-weight="700" x="57" y="915">Show me around</text>
+  <circle cx="811" cy="907" r="20" fill="#2355c9"/>
+  <path d="M811 917V897M803 905L811 897L819 905" fill="none" stroke="white" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M60 962L74 947L88 962H830Q846 962 846 978V1035Q846 1051 830 1051H50Q34 1051 34 1035V978Q34 962 50 962Z" fill="#d9f4eb"/>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#086257" font-weight="700" x="57" y="996">Sample · Weekly Sales</text>
+  <text font-family="Arial, Helvetica, sans-serif" font-size="19" fill="#182f46" x="57" y="1028">Look for <tspan font-weight="700">$800 in net sales</tspan>. Pick one of three choices or say <tspan font-weight="700">Stop</tspan>.</text>
+</svg>
