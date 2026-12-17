@@ -142,10 +142,135 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
     return result, guidance
 
 
+def _tour_card(path):
+    """One fictional scene and its possible replies. Never accept a source or project here."""
+    finish = {'own': 'Try my own report', 'restart': 'Try another example', 'stop': 'Finish'}
+    if not path:
+        return ('start',
+                'Let’s try a fictional report, **Weekly Sales**. $900 in sales minus $100 in refunds '
+                'gives us **$800 in net sales**. No sign-in needed.\n\nWhat would you like to try?',
+                {'migration': 'Move this report to Omni', 'refactor': 'Make two reports agree',
+                 'build': 'Answer a new question'})
+    if path[0] == 'refactor':
+        if len(path) == 1:
+            return ('definitions',
+                    'Both original reports show $800 in net sales. In a draft, Store Summary drops '
+                    'the $100 refund and shows $900. Weekly Sales still shows $800. How would you fix it?',
+                    {'reuse': 'Share one net sales calculation', 'copies': 'Fix just the Store Summary copy'})
+        lead = ('One shared definition subtracts refunds for both reports.' if path[-1] == 'reuse' else
+                'Restoring the refund fixes this copy. Separate formulas can drift again.')
+        return ('review',
+                lead + ' The Data Model Accelerator checks the definition and access rules before reuse. '
+                'The Artifact Accelerator compares both reports with their originals.\n\n'
+                '| Sample report | Original | Corrected draft |\n|---|---:|---:|\n'
+                '| Weekly Sales | $800 | $800 |\n| Store Summary | $800 | $800 |\n\n'
+                'Both still show $520 for West and $800 after reset. What would you like to do next?',
+                dict(finish, own='Review my own reports'))
+    if path[0] == 'build':
+        if len(path) == 1:
+            return ('question', 'Start with a question. What should the sales team see first?',
+                    {'total': 'How much did we sell after refunds?', 'regions': 'Which region sold more?'})
+        example = ('**Net sales · $800**\n\nA single number answers the question at a glance.'
+                   if path[-1] == 'total' else
+                   '**West $520 · East $280**\n\nTwo bars make the difference easy to see. '
+                   'Together they account for $800.')
+        return ('review', example + ' For a new build, start with the question and the people who '
+                'need the answer. What would you like to do next?', dict(finish, own='Start my own build'))
+
+    if len(path) == 1:
+        return ('audience',
+                'The Data Model Accelerator looks for a matching net sales calculation and checks who can see it. '
+                'The Artifact Accelerator uses it to recreate the report and check its region filter.\n\n'
+                'What does your team need to do?',
+                {'edit': 'Edit the analysis', 'share': 'Monitor the same numbers together',
+                 'guide': 'Follow a guided investigation'})
+    destination = {
+        'edit': '**Omni workbook** so analysts can change fields and explore the numbers.',
+        'share': '**Omni dashboard** so everyone can follow the same measures and filter by region.',
+        'guide': '**Omni App** to guide someone from a regional change to its causes.',
+    }[path[1]]
+    if len(path) == 2:
+        return ('destination',
+                'For this example I’d use an ' + destination + '\n\nThe optional Excel tracker helps '
+                'prioritize reports. It’s separate from the analysis in Omni. Want to try it?',
+                {'tracker': 'Preview the tracker here', 'check': 'Skip to checking Weekly Sales'})
+    if path[-1] == 'tracker':
+        return ('priority',
+                'Here’s a sample of the **Assets** sheet. I fill in the ID and title. Your team fills '
+                'the yellow columns and can add notes. Alex and Sam are fictional owners.\n\n'
+                '| Source ID | Report | 🟨 Owner | 🟨 Decision | 🟨 Priority |\n|---|---|---|---|---|\n'
+                '| 001 | Weekly Sales | Alex | Needs review | — |\n'
+                '| 002 | Store Summary | Sam | Needs review | — |\n\n'
+                'Which report should we put first? We’ll defer the other one.',
+                {'weekly': 'Weekly Sales', 'store': 'Store Summary'})
+    if path[-1] in ('check', 'weekly', 'store'):
+        report = 'Store Summary' if path[-1] == 'store' else 'Weekly Sales'
+        scope = ('We’ll check Weekly Sales directly.' if path[-1] == 'check' else
+                 f'**{report}** is marked Migrate, Tier 1, order 1. The other report is deferred. '
+                 'In a real migration you confirm the list first. The agents track issues, fixes and links.')
+        return ('compare', scope + '\n\n**Sample check** · ' + report +
+                '\n\n| Region filter | Original | Omni draft |\n|---|---:|---:|\n'
+                '| All | $800 | $800 |\n| West | $520 | $800 |\n| Reset | $800 | $800 |\n\n'
+                'What would you check first?',
+                {'filter': 'The region filter', 'math': 'The net sales formula', 'help': 'Show me the issue'})
+    lead = {'filter': 'You caught it.', 'math': 'The formula gives the right total across all regions.',
+            'help': 'Look at the West row.'}[path[-1]]
+    note = ('\n\n**Tracker update** · West filter fixed and retested. Ready for owner review.'
+            if 'tracker' in path else '')
+    return ('review',
+            lead + ' In this example the draft ignores the region filter, so West includes East’s $280. '
+            'Connecting the filter to the chart fixes it.\n\n'
+            '**Sample retest** · Both reports show $800 at first, $520 for West and $800 after reset. '
+            'A totals-only check would have missed this.' + note + '\n\nWhat would you like to do next?', finish)
+
+
+def _guided_tour(answers):
+    """Replay only the short list of choices in this chat. Never advance a real workflow."""
+    if not isinstance(answers, (list, tuple)) or len(answers) > 16:
+        raise SetupSelectionError('Restart the sample or use the last step’s choices.')
+    path = []
+    step, message, choices = _tour_card(path)
+    result = dict(protocol=START_PROTOCOL, intent='tour', next_action='sample', sample_only=True,
+                  paired_assessment=False, agents_dispatched=False, authorizes_read=False,
+                  authorizes_write=False, created_project=False, starts_work=False)
+    for index, answer in enumerate(answers):
+        if not isinstance(answer, str):
+            raise SetupSelectionError('Choose one of the sample options.')
+        # Numbers refer only to the choices on this screen, never the welcome menu.
+        if answer in ('1', '2', '3') and int(answer) <= len(choices):
+            answer = list(choices)[int(answer) - 1]
+        if answer in ('own', 'stop'):
+            if index != len(answers) - 1:
+                raise SetupSelectionError('The sample ended. Start again or describe your own goal.')
+            if answer == 'stop':
+                return dict(result, next_action='end_tour', tour_step='end', choices={},
+                            message='Tour finished. No project was created. Say “Start Omni” any time.')
+            intent, prompt = {
+                'migration': ('migration', 'Which tool is your report in, and what’s its name or link?'),
+                'refactor': ('refactor', 'Which reports should we review, and what needs to stay the same?'),
+                'build': ('net-new', 'What question should your new Omni experience answer?'),
+            }[path[0] if path else 'migration']
+            return dict(result, next_action='handoff', tour_step='end', choices={}, message=prompt,
+                        handoff={'intent': intent})
+        if answer == 'restart':
+            path.clear()
+        elif answer == 'back':
+            path = path[:-1]
+        elif answer in choices:
+            path.append(answer)
+        else:
+            raise SetupSelectionError('Use a choice from the current sample step, go back or restart.')
+        step, message, choices = _tour_card(path)
+    own = {'build': 'Use my own question', 'refactor': 'Review my own reports'}.get(
+        path[0] if path else None, 'Use my own report')
+    return dict(result, tour_step=step, tour_choices=path, message=message, choices=choices,
+                navigation={'back': 'Back', 'restart': 'Start over', 'stop': 'Stop', 'own': own})
+
+
 def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
           work_parent=None, need=(), observed=(), route='auto', release_manifest=None, project_manifest=None,
           saved_work=False, source=None, source_route=None, omni_route=None, operation_route=(),
-          connections=None, environment='auto', **options):
+          connections=None, environment='auto', tour_choices=(), **options):
     """Return the next host instruction without opening a project or contacting a service."""
     if intent not in INTENTS or focus not in (None, 'models', 'artifacts'):
         raise ValueError('Unknown work choice.')
@@ -153,6 +278,10 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         raise SetupSelectionError('Use the saved scope on resume. Select a focus only for a work request.')
     if inspect_root is not None and (intent != 'welcome' or focus):
         raise SetupSelectionError('Use --inspect-root by itself to check an installation before starting work.')
+    if intent == 'tour':
+        return _guided_tour(tour_choices)
+    if tour_choices:
+        raise SetupSelectionError('Keep sample choices in the tour. Start real work separately.')
     if intent == 'unsure':
         return {'protocol': START_PROTOCOL, 'intent': intent, 'next_action': 'clarify_goal',
                 'paired_assessment': False, 'agents_dispatched': False, 'authorizes_read': False,
@@ -162,12 +291,6 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                             'pre-migration-refactor': 'Get our numbers to agree before a move',
                             'net-new': 'Answer a new question with our data',
                             'tour': 'Just exploring. Show me an example.'}}
-    if intent == 'tour':
-        return {'protocol': START_PROTOCOL, 'intent': intent, 'next_action': 'sample', 'sample_only': True,
-                'paired_assessment': False, 'agents_dispatched': False, 'authorizes_write': False,
-                'created_project': False,
-                'message': 'Try a sample migration or refactor. Which would you like to see?',
-                'choices': {'migration': 'Move a sales analysis', 'refactor': 'Simplify two sales calculations'}}
     if project_manifest is not None and intent != 'resume':
         raise SetupSelectionError('Use the saved pair only to resume its project.')
     # Rollback affects new starts only. Never redirect an old journal to the new default.
@@ -274,6 +397,8 @@ def diagnostic(result):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--intent', choices=INTENTS, default='welcome')
+    parser.add_argument('--tour-choice', dest='tour_choices', action='append', default=[],
+                        help='Replay a sample choice by key or number. Repeat in order for --intent tour only.')
     parser.add_argument('--saved-work', action='store_true', help='Show Resume only for known prior work')
     parser.add_argument('--source', '--source-platform', help='Already named source platform. Never supply a URL or credential.')
     parser.add_argument('--environment', choices=('auto', 'local', 'cloud', 'restricted', 'unknown'),
@@ -299,7 +424,7 @@ def main(argv=None):
         parser.add_argument('--diagnostic', action='store_true', help='Print only redacted setup state')
         args = vars(parser.parse_args(argv))
         redacted = args.pop('diagnostic')
-        if args.pop('connections_stdin') and args['intent'] in MIGRATIONS and args['source']:
+        if args.pop('connections_stdin') and not args['tour_choices'] and args['intent'] in MIGRATIONS and args['source']:
             raw = sys.stdin.buffer.read(65537)
             if len(raw) > 65536:
                 raise SetupSelectionError('Use a smaller nonsecret account summary.')
