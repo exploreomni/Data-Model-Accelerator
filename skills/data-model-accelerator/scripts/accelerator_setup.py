@@ -671,6 +671,68 @@ def _sigma_next(report, result, question):
                         'destination before any build or model change.')
 
 
+def _migration_preferences(value):
+    """Only short choices can cross hosts. Browser handles, scope data and grants stay with the host."""
+    if (not isinstance(value, dict) or value.keys() - {'key', 'browser_qa', 'template'}
+            or ('browser_qa' in value and value['browser_qa'] not in ('setup', 'existing', 'skip', 'unavailable'))
+            or ('template' in value and value['template'] not in ('create', 'use_existing', 'continue'))
+            or (value and (not isinstance(value.get('key'), str)
+                           or not re.fullmatch('[0-9a-f]{64}', value['key'])))):
+        raise ValueError('invalid migration setup choices')
+    return value
+
+
+def _migration_configuration(result, saved, route, overrides, single):
+    """Offer optional help without introducing a required step or authorizing a connection."""
+    reads = [result['operations'][key] for key in ('source-read', 'omni-read')]
+    if any(row['status'] != 'reported_match' for row in reads):
+        return None
+    # Includes the platform, selected accounts and their scopes. Sigma also binds the report revision.
+    key = hashlib.sha256(json.dumps([row['consent_key'] for row in reads]).encode()).hexdigest()
+    choices = saved.copy() if saved.get('key') == key else {'key': key}
+    platform = BI_SOURCES[result['source']]
+    browser = choices.get('browser_qa')
+    if any(overrides.get(side, route) in ('cli', 'api') for side in ('source-read', 'omni-read')):
+        browser = 'unavailable'
+    tracker = choices.get('template')
+    qa = dict(mode=browser, status='unverified', read_only=True, requires_host_confirmation=True,
+              checks=['layout', 'filters', 'displayed_totals', 'tooltips', 'interactions', 'reset'])
+    if browser in ('existing', 'setup'):
+        qa['next_action'] = ('Confirm the selected tabs in ' + platform + ' and Omni.'
+                             if browser == 'existing' else
+                             'Help the user open ' + platform + ' and Omni and sign in privately.')
+        qa['next_action'] += (' Verify the accounts and report scope on each side. Ask before QA uses either tab.'
+                              ' Keep missing browser checks unverified.')
+    else:
+        qa['next_action'] = 'Continue with authorized evidence. Keep unobserved browser checks unverified.'
+    plan = dict(preferences=choices, qa_handoff=qa, authorizes_read=False, authorizes_write=False,
+                starts_work=False, template=tracker)
+    if tracker == 'create':
+        plan['template_next'] = ('May I use the selected report’s metadata to prefill the Excel template?'
+                                 if single else
+                                 f'Which {platform} folder or reports should I include? I’ll confirm the scope '
+                                 'with you before reading the inventory.')
+    elif tracker == 'use_existing':
+        plan['template_next'] = ('Which tracker should I use? I’ll review the column mapping with you '
+                                 'before matching it to the approved inventory.')
+    if browser is None:
+        plan['offer'] = dict(
+            step='browser_qa',
+            message=f'Would you like the QA agent to run a read-only comparison of {platform} and Omni '
+                    'in your browser? It can check layouts, filters and displayed totals. You sign in privately.',
+            choices={'setup': 'Help me set up both', 'existing': 'Use existing tabs', 'skip': 'Skip for now'})
+    elif tracker is None and not single:
+        plan['offer'] = dict(
+            step='template',
+            message=f'Would you like me to prefill an Excel migration template with your {platform} reports? '
+                    'You can set priorities, name owners and add business context in the yellow cells.',
+            choices={'create': 'Prefill the template', 'use_existing': 'Use my tracker', 'continue': 'Continue without one'})
+    if single and tracker is None and browser is not None:
+        plan['template_note'] = ('I can also prefill an optional Excel template for priorities and business '
+                                 'context. We can keep this to one report.')
+    return plan
+
+
 def migration_interview(source, connections, needs, observed, route, overrides, *, guided=False, environment='auto'):
     """Plan one next question. Tool inventory comes from the agent's actual host registry."""
     result = {'authorizes_read':False, 'authorizes_write':False, 'verified_access':False}
@@ -681,6 +743,11 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
     if connections is None:
         connections = {}
     sigma = guided and platform == 'sigma'
+    configuration = guided and platform in BI_SOURCES
+    preferences = {}
+    if configuration and isinstance(connections, dict) and 'configuration' in connections:
+        connections = dict(connections)
+        preferences = _migration_preferences(connections.pop('configuration'))
     report = None
     if sigma:
         result['execution'] = _execution_environment(environment)
@@ -732,6 +799,10 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
     elif sigma and question['step'] == 'scope':
         question['message'] = 'Which Sigma report should we move? Share its link or choose to plan several.'
     result.update(question)
+    if configuration and question['step'] in ('scope', 'assess_destination'):
+        options = _migration_configuration(result, preferences, route, overrides, report is not None)
+        if options:
+            result['configuration'] = options
     return result, evidence
 
 

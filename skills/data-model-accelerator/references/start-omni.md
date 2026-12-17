@@ -100,7 +100,33 @@ The list identifies source types. Some paths require supplied exports or model e
 5. Keep `--route` as the default. Use `--source-route` or `--omni-route` for one side and repeat `--operation-route OPERATION=ROUTE` for exact exceptions. Global offline mode stays offline. Request `--need source-definition`, `--need source-lineage` or `--need source-sql` only when required. SQL here means obtaining existing text. Query execution requires its own approval. Record only confirmed alternatives in `api_available`. When MCP covers the requested operation, skip API setup.
 6. Explain a missing operation and its impact before offering an API. For example, “I can list these workbooks, but this connection doesn’t expose their underlying SQL. Would you like to add API access for this step, continue with current access, or provide an approved export?” After explicit opt-in, use `--operation-route source-sql=api` and follow [API setup](api-setup.md). Keep the source and Omni MCP selections in place for other reads. If declined, carry `"declined_api":["source-sql"]` on the affected side. Retain the gap and continue independent work. Recheck only after a relevant change.
 
-Once access is confirmed, use the coordinator's inventory and prioritization workflow. Ask separately **before** listing assets or prefilling a tracker. A known asset, an existing tracker or a prior scope decision should not trigger a second interview.
+### Optional migration setup
+
+For a new BI report migration, after confirming both accounts and resolving required reads, offer these two choices once, independently. Use the coordinator's conversation across both accelerators. Skip them on tours, model-only work, refactors, repairs and new builds. Resume saved decisions without another interview. Keep offline or restricted work within its approved route.
+
+**1. Browser QA**
+
+> Would you like the QA agent to run a read-only comparison of your source report and Omni in your browser? It can check layout, filters and displayed totals. You sign in privately.
+>
+> Help me set up both · Use existing tabs · Skip for now
+
+- Use the actual BI tool name. Check the host's available browser capability without opening content. Respect CLI/API-only requests and platform restrictions. If unavailable, explain which checks will remain unverified and continue. Never install browser software or switch connection methods to work around a restriction.
+- After opt-in, help the user open the two selected sites or identify existing tabs. Let them sign in and complete MFA themselves. Use the host's supported sign-in handoff. Never collect passwords, cookies, browser profiles, tokens or session links. Keep tabs and access inside the authorized host.
+- Confirm the source workspace, Omni organization, effective roles and exact report and target with the user. A pending target can wait until a draft exists. Request read-only QA access to each selected tab separately from connector access. Stop on a mismatch or changed session and reconfirm only the affected side. Leave unrelated tabs alone.
+- Give QA the scoped report and revision identifiers, intended roles, control states, checks and any missing access. The host must confirm access at use time. When a worker cannot access a tab, the authorized coordinator can observe it or request approved captures. Compare the same population and dates on both sides, including defaults, changed filters, visible totals, tooltips, layout, interactions and reset. Only exercise reversible viewing controls within the approved scope. Never edit, save or publish. Record each result as matched, different or unverified with its evidence. A saved query or a sum of detail rows cannot prove a displayed total.
+
+**2. Excel migration template**
+
+> Would you like me to prefill an Excel migration template from your source reports? Your team can use the yellow cells to set priorities, assign owners and explain business needs.
+>
+> Prefill the template · Use my tracker · Continue without one
+
+- For a named single report, mention the optional template briefly and keep moving. Only plan a batch on request or after pilot review. A request for a template for one report stays scoped to that report. The Excel tracker is separate from an editable Omni workbook.
+- For prefill, confirm the exact folder, project or assets and ask permission to list their metadata read-only. Reuse a current approved listing or export when available. A connection or setup choice alone grants no listing, query, file transfer or migration authority. State any limits on coverage.
+- Use the coordinator's [migration workbook workflow](migration-workbook.md) to observe the inventory once, then create a private XLSX or map the supplied tracker. Return the file to the user with the scope and any gaps. In the generated template A–F hold available source details. Yellow G–K are for the customer's decision, tier, order, owner and notes. Leave L–S for delivery and QA. Carry relevant constraints to the assigned agents. Preview the first wave and held rows, then get explicit confirmation before starting any work from the tracker.
+- A skip requires no listing, file or workbook command. If an inventory is already registered, record the skip through the existing workflow. Preserve prior decisions, including a confirmed handoff. Avoid duplicate offers.
+
+**Host steps.** Resolve setup holds first. At `scope` or `assess_destination`, present `interview.configuration.offer` when present before the underlying interview question. Ask one at a time. Use `template_note` once for a single pilot. Use `template_next` only for missing scope or file decisions, then continue to the owning workflow. Never repeat a known answer or delay a progress update. The required step stays available if the user prefers to move on. Reuse explicit answers. Copy `configuration.preferences` into the top-level `configuration` of the next connections summary and set the answered field to its choice key. For example, set `browser_qa` to `setup`, `existing`, `skip` or `unavailable` and `template` to `create`, `use_existing` or `continue`. If the host cannot offer browser access, set `unavailable` before presenting any offer. Retain just these preferences and their returned key in private host context. Refresh on account or scope changes. Use `qa_handoff` as instructions only. Never pass browser handles or grants. If the helper is unavailable, ask the same questions in chat within these boundaries.
 
 ### One Sigma report
 

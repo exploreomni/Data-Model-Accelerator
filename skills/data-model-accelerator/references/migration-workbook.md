@@ -1,8 +1,10 @@
 # Migration inventory and the first wave
 
-For a [single Sigma pilot](migration-routing.md) coordinated by OAA, keep its existing tracker choice. Defer inventory and batch planning to OAA until the review passes or the user asks for a batch.
+For a [single Sigma pilot](migration-routing.md) coordinated by OAA, keep its existing tracker choice. Let OAA prefill one report on request. Defer any broader inventory and batch planning until review passes or the user asks for a batch.
 
-After the customer chooses a migration and the agent has read the previous platform’s inventory, offer to create a workbook, use the team’s tracker, or continue with the named assets. Use the accelerator’s normal setup entry to retain their choice. A retained, approved export can supply the same evidence. Identify the workspace and visible scope, especially when the connection can open only individual assets. Capture the inventory once for both teams. An Omni connection by itself says nothing about the previous platform.
+Reuse the [optional setup choice](start-omni.md#optional-migration-setup). Ask once if the choice is missing. A skip before inventory needs no listing or file. For prefill or an existing tracker, confirm the workspace and approved scope before a read-only source listing or use an approved retained inventory. Capture it once for both teams. Use the coordinator’s normal workbook entry to record the observation and apply the chosen action. Report partial coverage when a connection can open only individual assets.
+
+For a DMA-coordinated run, use `guided_workflow.py migration-workbook --run RUN --action observe` with `--inventory`, `--source-ref` and `--source-evidence read_only_listing` or `approved_retained_inventory`. Then use `--action create --tracker NEW.xlsx` to prefill a new file or `--action use_existing --tracker EXISTING.xlsx` with the approved mapping. Record `--action continue` only if an inventory was already observed. Use `adopt` with the original inputs for a confirmed OAA wave. Send workers only the relevant customer notes for their assigned IDs alongside their reviewed scope.
 
 ## What the customer sees
 

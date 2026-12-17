@@ -49,6 +49,17 @@ class GuidedReport(unittest.TestCase):
         self.assertEqual(next_step['step'], 'assess_destination')
         self.assertEqual(next_step['pending_reads'], [])
         self.assertNotIn('source-sql', next_step['operations'])
+        config = next_step['configuration']
+        self.assertEqual(config['offer']['step'], 'browser_qa')
+        self.data['configuration'] = dict(config['preferences'], browser_qa='existing')
+        next_step = self.question(role='dma')
+        self.assertEqual(next_step['step'], 'assess_destination')
+        self.assertNotIn('offer', next_step['configuration'])
+        self.assertIn('Excel', next_step['configuration']['template_note'])
+        self.assertFalse(next_step['configuration']['starts_work'])
+        self.asset['scope_sha256'] = 'b' * 64
+        self.confirm()
+        self.assertEqual(self.question()['configuration']['offer']['step'], 'browser_qa')
 
     def test_failed_probe_offers_only_the_missing_operation_then_export(self):
         self.ready()

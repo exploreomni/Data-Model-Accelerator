@@ -181,6 +181,15 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     elif guidance is not None:
         result['interview'] = guidance
         message = guidance['message']
+        # Optional prompts do not replace the required workflow step or a setup recovery.
+        config = guidance.get('configuration', {})
+        if config and not setup['task']['first_hold']:
+            if 'offer' in config:
+                message = config['offer']['message']
+            elif 'template_next' in config:
+                message = config['template_next']
+            elif 'template_note' in config:
+                message += ' ' + config['template_note']
         if intent == 'pre-migration-refactor':
             review['follow_up'] = 'Carry approved findings into migration in this project with the same coordinator.'
     return dict(result, coordinator=owner, joint_assessment=review, next_action=next_action,
