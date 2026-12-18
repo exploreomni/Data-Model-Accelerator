@@ -55,13 +55,17 @@ def _pin(value):
     return type(value) is str and re.fullmatch('[a-f0-9]{64}', value) is not None
 
 
-def _context(context, inventory):
+def _active(context):
     require(type(context) is dict and set(context) == {
         'mode', 'method', 'source_platform', 'engagement_id', 'coordinator', 'destination',
         'instance', 'project_id', 'model_id'} and context['mode'] == 'migration'
         and context['method'] == 'accelerator' and context['source_platform'] == 'lightdash'
         and context['coordinator'] in ('oaa', 'dma') and context['destination'] in ('app', 'dashboard', 'multiple')
         and all(map(_text, context.values())), 'lightdash.active_migration_required')
+
+
+def _context(context, inventory):
+    _active(context)
     register.validate_inventory(inventory)
     require(inventory.get('schema') == 'lightdash-inventory.v1' and inventory['platform'] == 'lightdash'
             and inventory['instance'] == context['instance'] and inventory.get('project_id') == context['project_id']
@@ -159,3 +163,18 @@ def reopen(path, expected_sha256):
     value = register.P.load_json(path)
     require(digest(value) == expected_sha256, 'lightdash.changed_checkpoint')
     return value
+
+
+def review_actions(context, host):
+    """Mount only on an authenticated, Lightdash-specific migration session."""
+    if not callable(getattr(host, 'read_lightdash_review', None)):
+        return {}
+    try:
+        _active(context)
+    except ValueError:
+        return {}
+    active = deepcopy(context)
+    flow = _sibling('lightdash_review')
+    return {'lightdash_review_status': lambda: flow.review_status(host, active),
+            'lightdash_resume_review': lambda: flow.resume_review(host, active),
+            'lightdash_review_proposal': lambda: flow.review_proposal(host, active)}

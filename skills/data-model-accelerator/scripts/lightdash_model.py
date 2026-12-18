@@ -83,7 +83,10 @@ def _field_ids(node):
             yield from _field_ids(item)
 
 
-def _dependencies(assets, selected, blockers):
+def _dependencies(assets, selected, blockers, sql_charts):
+    # Bind SQL charts to an independently reviewed Explore. SQL stays in capture.
+    _require(type(sql_charts) is dict, 'invalid_sql_bindings')
+    bound_sql = {}
     owners, references = defaultdict(set), defaultdict(set)
     for root in selected:
         pending, seen = [root], set()
@@ -121,8 +124,25 @@ def _dependencies(assets, selected, blockers):
                     blockers.add('unresolved_filter_or_sort:' + key)
             if item['asset_type'] != 'chart':
                 continue
+            if item.get('source_type') == 'sqlCharts':
+                uid = item['asset_id']
+                binding = sql_charts.get(uid)
+                sql = definition.get('sql') if type(definition) is dict else None
+                if (type(binding) is not dict or not text(binding.get('explore'))
+                        or not isinstance(sql, str) or not sql.strip()
+                        or binding.get('sql_sha256') != digest(sql)
+                        or binding.get('content_sha256') != digest(definition)
+                        or item.get('content_sha256') != digest(definition)
+                        or not set(names) <= {binding['explore']}):
+                    blockers.add('unresolved_sql_chart:' + key)
+                    continue
+                owners[binding['explore']].add(root)
+                record = bound_sql.setdefault(uid, dict(assets=set(), native={
+                    k: binding[k] for k in ('explore', 'sql_sha256', 'content_sha256')}))
+                record['assets'].add(root)
+                continue
             query = definition.get('metricQuery') if type(definition) is dict else None
-            if type(query) is not dict or len(set(names)) != 1 or item.get('source_type') == 'sqlCharts':
+            if type(query) is not dict or len(set(names)) != 1:
                 blockers.add('unresolved_query:' + key)
                 continue
             name = names[0]
@@ -139,7 +159,7 @@ def _dependencies(assets, selected, blockers):
                 blockers.add('unresolved_query:' + key)
         if not any(root in keys for keys in owners.values()):
             blockers.add('missing_model_dependency:' + root)
-    return owners, references
+    return owners, references, bound_sql
 
 
 def _warehouse(semantic, blockers):
@@ -196,6 +216,9 @@ def _match(record, indexed, revision_ok, blockers, proposals):
     section = 'access' if kind == 'access' else 'definitions'
     matches = indexed.get((section, sid), [])
     if not matches:
+        if kind == 'sql_chart':
+            blockers.add('governed_query_required:' + sid)
+            return 'blocked'
         if kind != 'access':
             proposals.append(dict(source_id=sid, kind=kind, assets=record['assets'],
                                   action='propose_shared_' + {'table': 'view', 'join': 'relationship'}.get(kind, kind),
@@ -224,6 +247,12 @@ def _match(record, indexed, revision_ok, blockers, proposals):
     if kind == 'access' and not _proof(match):
         blockers.add('access_evidence_required:' + sid)
         return 'blocked'
+    if kind == 'sql_chart':
+        parity = match.get('row_comparison')
+        if (type(parity) is not dict or not _pin(parity.get('source_sha256'))
+                or parity['source_sha256'] != parity.get('target_sha256') or not _proof(match)):
+            blockers.add('sql_chart_evidence_required:' + sid)
+            return 'blocked'
     if kind == 'join' and not _pin(match.get('fanout_sha256')):
         blockers.add('fanout_evidence_required:' + sid)
         return 'blocked'
@@ -241,7 +270,8 @@ def plan(inventory, wave, semantic, target):
     # Retained evidence must never mutate if the caller later edits a snapshot.
     semantic = deepcopy(semantic)
     blockers, mappings, proposals = set(), [], []
-    owners, references = _dependencies(assets, selected, blockers)
+    owners, references, bound_sql = _dependencies(
+        assets, selected, blockers, semantic.get('sql_charts', {}))
     if inventory.get('coverage') != 'complete' or inventory.get('issues'):
         blockers.add('partial_inventory')
     revision_ok = text(target.get('model_id')) and text(target.get('revision')) and _pin(target.get('revision_sha256'))
@@ -291,8 +321,12 @@ def plan(inventory, wave, semantic, target):
         entries.append(dict(source_id=quote(name, safe='') + '/access', kind='access',
                             definition=dict(project=access, row_and_field_rules=policies,
                                             join_conditions=paths, assets=sorted(owners[name]))))
+        for uid, record in sorted(bound_sql.items()):
+            if record['native']['explore'] == name:
+                entries.append(dict(source_id='sql_chart/' + quote(uid, safe=''), kind='sql_chart',
+                                    definition=record['native'], assets=sorted(record['assets'])))
         for entry in entries:
-            item = dict(source_id=entry['source_id'], kind=entry['kind'], assets=sorted(owners[name]),
+            item = dict(source_id=entry['source_id'], kind=entry['kind'], assets=entry.get('assets', sorted(owners[name])),
                         definition=dict(context=context, native=entry['definition']), origin='lightdash')
             if entry['kind'] == 'access':
                 item['review_controls'] = dict(row_filters='topic_filters', user_attributes='access_filters_or_grants',
