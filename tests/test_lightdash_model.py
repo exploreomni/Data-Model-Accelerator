@@ -188,6 +188,106 @@ class LightdashModel(unittest.TestCase):
         del self.semantic['access']
         self.assertIn('source_access_unknown', self.run_plan()['blockers'])
 
+    def test_malformed_source_access_is_not_evidence_even_with_an_identical_target(self):
+        for item in (dict(user_attributes=[None]), dict(user_attributes=[True]), dict(user_attributes=[' ']),
+                     dict(content_permissions=[True]), dict(content_permissions=[{}]),
+                     dict(content_permissions=[dict(space='s1', role=False)])):
+            with self.subTest(item=item):
+                self.semantic['access'] = dict(dict(content_permissions=[], user_attributes=[]), **item)
+                self.target.update(definitions=[], access=[])
+                self.equivalent()
+                self.assertIn('source_access_unknown', self.run_plan()['blockers'])
+
+    def test_legacy_pairs_reject_extra_failed_unknown_or_copied_checks(self):
+        self.equivalent()
+        access = self.target['access'][0]
+        checks = access['checks']
+        restricted = dict(source_sha256=digest('r'), target_sha256=digest('r'))
+        access['checks'] = dict(checks, restricted=restricted)
+        self.assertFalse(self.run_plan()['blockers'])
+        for change in (dict(denied=checks['allowed']), dict(restricted=dict(restricted, target_sha256='d'*64)),
+                       dict(restricted_user={'status':'failed'}), dict(unknown=restricted),
+                       dict(missing_attribute=dict(checks['missing_attribute'], ran=False)),
+                       dict(denied=dict(checks['denied'], status='failed', target_rows=900, expected_rows=0)),
+                       dict(allowed=dict(checks['allowed'], source_subject='staff', target_subject='admin'))):
+            with self.subTest(change=change):
+                access['checks'] = dict(checks, **change)
+                self.assertIn('access_evidence_required:orders/access', self.run_plan()['blockers'])
+
+    def observations(self, row):
+        def observation(case, n):
+            subject = 'private-' + case
+            pin = digest([row['source_id'], case, n])
+            check = dict(case=case, status='passed', ran=True, passed=True,
+                         source_subject=subject, target_subject=subject,
+                         source_sha256=pin, target_sha256=pin,
+                         expected_rows=n, source_rows=n, target_rows=n)
+            check['scope_sha256'] = model.evidence.comparison_scope(self.wave(), self.target, row, check)
+            return check
+        row['checks'] = {k: observation(k, n) for k, n in
+                         [('allowed', 4), ('restricted', 2), ('denied', 0), ('missing_attribute', 0)]}
+        if row['kind'] == 'sql_chart':
+            row['row_comparison'] = observation('rows', 4)
+
+    def test_bound_checks_validate_execution_outcome_identity_counts_and_revision(self):
+        self.equivalent()
+        access = self.target['access'][0]
+        self.observations(access)
+        self.assertFalse(self.run_plan()['blockers'])
+        checks = access['checks']
+        error = 'access_evidence_required:orders/access'
+        for key, value in (('status', 'failed'), ('passed', False), ('ran', False), ('issues', ['partial'])):
+            access[key] = value
+            self.assertIn(error, self.run_plan()['blockers'])
+            del access[key]
+        for case in checks:
+            for fault in (dict(case='wrong'), dict(scope_sha256='b'*64), dict(target_subject='other'),
+                          dict(ran=False), dict(ran=1), dict(status='skipped'), dict(passed=False),
+                          dict(target_rows=999), dict(source_rows=True), dict(expected_rows=-1),
+                          dict(source_rows=777, target_rows=777, expected_rows=777),
+                          dict(source_sha256='3'*64, target_sha256='3'*64),
+                          dict(error='ignored'), dict(source_subject='', target_subject='')):
+                with self.subTest(case=case, fault=fault):
+                    access['checks'] = dict(checks, **{case: dict(checks[case], **fault)})
+                    self.assertIn(error, self.run_plan()['blockers'])
+        for case, n in (('denied', 1), ('missing_attribute', 1), ('allowed', 0), ('restricted', 0)):
+            bad = dict(checks[case], source_rows=n, target_rows=n, expected_rows=n)
+            bad['scope_sha256'] = model.evidence.comparison_scope(self.wave(), self.target, access, bad)
+            access['checks'] = dict(checks, **{case:bad})
+            self.assertIn(error, self.run_plan()['blockers'])
+        same = checks['allowed']['source_subject']
+        duplicate = dict(checks['restricted'], source_subject=same, target_subject=same)
+        duplicate['scope_sha256'] = model.evidence.comparison_scope(self.wave(), self.target, access, duplicate)
+        access['checks'] = dict(checks, restricted=duplicate)
+        self.assertIn(error, self.run_plan()['blockers'])
+        access['checks'] = {k:v for k,v in checks.items() if k != 'restricted'}
+        self.assertIn(error, self.run_plan()['blockers'])
+        access['checks'] = checks
+        access['evidence_sha256'] = '2'*64
+        self.assertIn(error, self.run_plan()['blockers'])
+        access['evidence_sha256'] = 'c'*64
+        self.target['revision'] = 'new'
+        self.assertIn(error, self.run_plan()['blockers'])
+
+    def test_sql_rows_and_role_checks_cannot_contradict_or_replay_another_scope(self):
+        self.bind_sql_chart()
+        self.equivalent()
+        access = self.target['access'][0]
+        candidate = next(x for x in self.target['definitions'] if x['kind'] == 'sql_chart')
+        self.observations(access)
+        self.observations(candidate)
+        self.assertFalse(self.run_plan()['blockers'])
+        error = 'sql_chart_evidence_required:sql_chart/c1'
+        original = candidate['row_comparison']
+        for fault in (dict(target_rows=23), dict(status='failed'), dict(ran=False), dict(passed=1),
+                      dict(source_subject='other'), dict(case='allowed'), dict(unrecognized=True)):
+            with self.subTest(fault=fault):
+                candidate['row_comparison'] = dict(original, **fault)
+                self.assertIn(error, self.run_plan()['blockers'])
+        candidate['row_comparison'] = original
+        candidate['checks'] = access['checks']
+        self.assertIn(error, self.run_plan()['blockers'])
+
     def test_stale_pins_mixed_revisions_and_invalid_scopes_fail_closed(self):
         for k in ('source_sha256', 'inventory_sha256', 'semantic_sha256', 'target_sha256'):
             with self.subTest(pin=k), self.assertRaisesRegex(ValueError, 'stale_snapshot'):
