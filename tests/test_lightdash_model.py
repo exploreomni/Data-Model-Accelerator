@@ -249,6 +249,39 @@ class LightdashModel(unittest.TestCase):
         self.orders['requiredAttributes'] = {'region': None}
         self.assertIn('invalid_attribute_rule:orders', self.run_plan()['blockers'])
 
+    def bind_sql_chart(self):
+        raw = dict(sql='select revenue from orders', chartConfig={'type': 'table'})
+        self.chart.update(source_type='sqlCharts', definition=raw, content_sha256=digest(raw),
+                          tables=[], dependencies=[])
+        self.semantic['sql_charts'] = {'c1': dict(explore='orders', sql_sha256=digest(raw['sql']),
+                                                   content_sha256=digest(raw))}
+
+    def test_sql_chart_requires_shared_query_role_checks_and_matching_rows(self):
+        self.bind_sql_chart()
+        self.assertIn('governed_query_required:sql_chart/c1', self.run_plan()['blockers'])
+        self.equivalent()
+        candidate = next(x for x in self.target['definitions'] if x['kind'] == 'sql_chart')
+        self.assertNotIn('select revenue', json.dumps(candidate))
+        error = 'sql_chart_evidence_required:sql_chart/c1'
+        self.assertIn(error, self.run_plan()['blockers'])
+        candidate['checks'] = self.target['access'][0]['checks'].copy()
+        candidate['row_comparison'] = dict(source_sha256='a'*64, target_sha256='b'*64)
+        self.assertIn(error, self.run_plan()['blockers'])
+        candidate['row_comparison']['target_sha256'] = 'a'*64
+        self.assertFalse(self.run_plan()['blockers'])
+        candidate['checks'].pop('missing_attribute')
+        self.assertIn(error, self.run_plan()['blockers'])
+
+    def test_sql_chart_requires_exact_definition_and_source_binding(self):
+        self.bind_sql_chart()
+        record = self.semantic['sql_charts']['c1']
+        for change in ({'sql_sha256': 'f'*64}, {'content_sha256': 'f'*64}, {'explore': ''}):
+            self.semantic['sql_charts']['c1'] = dict(record, **change)
+            self.assertIn('unresolved_sql_chart:chart:c1', self.run_plan()['blockers'])
+        self.semantic['sql_charts']['c1'] = record
+        self.chart['definition']['sql'] += ' limit 1'
+        self.assertIn('unresolved_sql_chart:chart:c1', self.run_plan()['blockers'])
+
     def test_dbt_manifest_reconciles_by_id_and_physical_relation_only(self):
         uid = self.orders['dbtModelUniqueId'] = 'model.shop.orders'
         data = dict(metadata={'dbt_schema_version': 'https://schemas.getdbt.com/dbt/manifest/v12.json'},

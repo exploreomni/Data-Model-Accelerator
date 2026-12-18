@@ -544,6 +544,17 @@ def _api_helper():
     return api
 
 
+def migration_review_actions(context, host):
+    """Opt-in host surface after scope confirmation. Never register tools during discovery."""
+    if (type(context) is not dict or context.get('mode') != 'migration' or context.get('method') != 'accelerator'
+            or context.get('source_platform') != 'lightdash'):
+        return {}
+    spec = importlib.util.spec_from_file_location('_entry_lightdash', Path(__file__).with_name('lightdash_migration.py'))
+    pilot = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pilot)
+    return pilot.review_actions(context, host)
+
+
 def _sigma_report(report):
     """A host summary of one selection. No URLs, credentials, saved grants or customer content."""
     fields = {'scope_sha256', 'custom_sql', 'hidden_dependencies', 'input_tables', 'preference',
@@ -812,7 +823,8 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
                  and not any(side.get('consent') for side in connections.values()))
     if guided and platform == 'lightdash':
         result['pilot'] = dict(source='lightdash', read_only=True, guide='references/lightdash-migration.md',
-                               stages=['inventory', 'confirmed_scope', 'model_review'], target_write_authority=False)
+                               stages=['inventory', 'confirmed_scope', 'model_review', 'content_proposal', 'private_review'],
+                               target_write_authority=False)
         if not connections and selection is None:
             selection = 'single'
     if report is None and (selection == 'single' or new_sigma):

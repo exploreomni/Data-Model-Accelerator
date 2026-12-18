@@ -94,7 +94,7 @@ Only use this section for migrations, including refactoring before migration. Re
 
 The list identifies source types. Some paths require supplied exports or model evidence. Do not limit it to installed connectors, special destination rules or example platforms. Naming a source never selects an importer or destination.
 
-For a **new Lightdash migration** use the [read-only Lightdash pilot](lightdash-migration.md). Ask which report or project first. Confirm the selected accounts and scope, offer optional browser QA and a prefilled tracker, and keep one coordinator. Hand the confirmed selection to DMA for model and access review. Stop before building or publishing. Keep any earlier “Other” project on its saved path.
+For a **new Lightdash migration** use the [read-only Lightdash pilot](lightdash-migration.md). Ask which report or project first. Confirm the selected accounts and scope, offer optional browser QA and a prefilled tracker, and keep one coordinator. Have DMA check model and access evidence. Have OAA prepare a private content proposal and check for analyst edits. Offer one authenticated review in chat when ready. Resume the same decision from either accelerator. Stop before building or publishing. Keep any earlier “Other” project on its saved path.
 
 ### Start with the report
 
