@@ -257,6 +257,10 @@ def _inspect(main, supplied, references):
         # Both releases must carry the exact same first-party startup code.
         result['entry_hashes'] = [files.get(main + '/scripts/' + f)
                                   for f in ('accelerator_start.py', 'accelerator_setup.py')]
+        # Compare the migration setup pair separately. Other workflows and
+        # pinned projects don't acquire a new credential prerequisite.
+        result['profile_hashes'] = [files.get(main + '/' + name)
+                                    for name in ('scripts/api_setup.py', 'references/api-setup.md')]
         for root in roots[1:]:
             other, alternate = _snapshot(root, main)
             conflict = files != alternate or _version_differs(info, other)
@@ -419,7 +423,7 @@ def operation_routes(route, source_route=None, omni_route=None, operation_route=
 def _account(value, allowed):
     """Parse host-reported public metadata only. Never read connector data or credentials."""
     if (not isinstance(value, dict) or not {'id','route','platform','operations'} <= value.keys()
-            or value.keys() - {'id','route','platform','operations','label','identity','scope'}
+            or value.keys() - {'id','route','platform','operations','label','identity','scope','api_profile'}
             or value['route'] not in ('mcp','cli','api')
             or value.get('identity', 'unknown') not in ('unknown','verified','mismatch')
             or not isinstance(value['operations'], list)
@@ -433,6 +437,14 @@ def _account(value, allowed):
                 or not re.fullmatch(r'[\w .(),·/-]+', text)
                 or re.search(r'(?i)\b(bearer|password|token|secret|api[_ -]?key)\b|[A-Za-z0-9_-]{40}', text)):
             raise ValueError('use short public aliases only')
+    if 'api_profile' in value:
+        # Only the public, origin-bound reference returned by a local check.
+        ref = value['api_profile']
+        provider = 'omni' if value['platform'].casefold() == 'omni' else platform_id(value['platform'])
+        if (value['route'] != 'api' or type(ref) is not dict or set(ref) != {'provider','profile','origin'}
+                or ref['provider'] != provider):
+            raise ValueError('invalid profile binding')
+        _api_helper().public_profile_reference(provider, ref['profile'], ref['origin'])
     return value
 
 
@@ -456,7 +468,7 @@ def _side(report, side, platform):
             platform != 'other' and platform_id(a['platform']) == platform)]
 
 
-def _read_choice(key, route, platform, side, report, accounts, scope=None):
+def _read_choice(key, route, platform, side, report, accounts, scope=None, *, observed=(), environment='auto'):
     if route == 'offline':
         return {'status':'retained_evidence'}
     if report is None:
@@ -468,6 +480,20 @@ def _read_choice(key, route, platform, side, report, accounts, scope=None):
     # Never change a selected account or default to a new API integration.
     if requested is not None:
         available = [a for a in available if a['id'] == requested]
+    # A CLI listing alone is insufficient on Windows. Exclude unavailable
+    # operations before selecting an account or generating a consent key.
+    blocked_cli = (_windows() is not None and 'runner:' + key not in observed
+                   and any(a['route'] == 'cli' for a in available))
+    if blocked_cli:
+        available = [a for a in available if a['route'] != 'cli']
+        if route == 'cli' or (route == 'auto' and requested is not None):
+            return {'status':'connection_unavailable'}
+    # A previously selected private profile follows this operation only.
+    # Seeing an API in an inventory is never consent to switch methods.
+    if (route == 'auto' and requested is not None and available and 'api_profile' in available[0]):
+        if key in report.get('declined_api', []):
+            return {'status':'deferred'}
+        route = 'api'
     methods = ('mcp','cli') if route == 'auto' else (route,)
     matches = []
     for method in methods:
@@ -479,10 +505,13 @@ def _read_choice(key, route, platform, side, report, accounts, scope=None):
             return {'status':'selection_unavailable'}
         if key in report.get('declined_api', []):
             return {'status':'deferred'}
-        if route == 'api':
+        if route == 'api' and key in report.get('api_available', []):
             return {'status':'prepare_api'}
-        if key in report.get('api_available', []) or any(a['route'] == 'api' for a in available):
+        if route == 'auto' and (key in report.get('api_available', [])
+                               or any(a['route'] == 'api' for a in available)):
             return {'status':'offer_api'}
+        if blocked_cli and route == 'auto':
+            return {'status':'connection_unavailable'}
         return {'status':'missing_capability'}
     if len(matches) > 1:
         return {'status':'select_account', 'choices':{a['id']:a.get('label') or 'Unlabelled account' for a in matches}}
@@ -491,6 +520,12 @@ def _read_choice(key, route, platform, side, report, accounts, scope=None):
               'route':account['route']}
     if account.get('identity') == 'mismatch':
         return dict(result, status='identity_mismatch')
+    if 'api_profile' in account:
+        if _api_helper().migration_environment(environment)['environment'] != 'local':
+            return {'status':'connection_unavailable'}
+        # Include the binding in the consent digest. A different provider,
+        # nickname or origin invalidates stale answers in both accelerators.
+        result['api_profile'] = dict(account['api_profile'])
     # This is a stale-answer check only. The host owns consent, identity and grants.
     account_pin = hashlib.sha256(json.dumps([side, platform, key, result, account.get('scope')],
                                             sort_keys=True).encode()).hexdigest()
@@ -646,8 +681,6 @@ def _sigma_next(report, result, question):
             question['message'] = ('This report also needs ' + ', '.join(READ_LABELS[k] for k in extra)
                                    + '. ' + question['message'])
     if question['step'] != 'scope':
-        if question['step'] == 'prepare_api':
-            question['message'] += ' ' + result['execution']['message']
         return question
     if missing:
         key = missing[0]
@@ -795,13 +828,16 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
         if report is not None and inventory is not None:
             inventory = dict(inventory, declined_api=summary['declined_api'])
         choice = _read_choice(key, method, platform, side, inventory, available,
-                              summary['scope_sha256'] if report is not None else None)
+                              summary['scope_sha256'] if report is not None else None,
+                              observed=observed, environment=environment)
         pin = choice.pop('account_pin', None)
         if key in ('source-read', 'omni-read') and pin:
             account_pins.append(pin)
-        if failed and choice['status'] in ('reported_match', 'prepare_api'):
+        # A failed probe belongs to the previous connector. Allow an
+        # explicit opt-in to prepare a different, as-yet untested profile.
+        if failed and choice['status'] == 'reported_match':
             # A verified identity can still lack access to one definition.
-            alternative = (method != 'api' and (key in inventory.get('api_available', [])
+            alternative = (method == 'auto' and choice.get('route') != 'api' and (key in inventory.get('api_available', [])
                            or any(a['route'] == 'api' and key in a['operations'] for a in available)))
             choice = {'status': 'offer_api' if alternative and key not in summary['declined_api'] else 'deferred'}
         operations[key] = choice
@@ -815,6 +851,8 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
     question = _question(platform, operations)
     if configuration and question['step'] in ('missing_capability', 'offer_api'):
         question = _connection_help(platform, question, operations, route, overrides)
+    if question['step'] == 'prepare_api' and 'execution' not in result:
+        result['execution'] = _api_helper().migration_environment(environment)
     if report is not None:
         question = _sigma_next(report, result, question)
         _sigma_progress(result, question)
@@ -823,6 +861,10 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
                                'When you’re ready, share the name or link of the Sigma report you want to move.')
     elif selection == 'selected' and question['step'] == 'scope':
         question['message'] = 'Keep the review to the selected report and its dependencies.'
+    if question['step'] == 'prepare_api':
+        question['message'] += ' ' + result['execution']['message']
+        question['choices'] = (['Open private .env'] if 'private_env' in result['execution']['methods'] else [])
+        question['choices'] += ['Use approved secret store', 'Continue without connecting']
     result.update(question)
     if configuration and question['step'] in ('scope', 'assess_destination'):
         single = report is not None or selection == 'selected'
@@ -857,7 +899,7 @@ def _connection_help(platform, question, operations, route, overrides):
     help_text = ('Open your assistant’s connection settings and look for ' + name + '. '
                  'Sign in privately if it is available. I’ll check the account with you before reading anything.')
     if method == 'cli':
-        help_text = 'I’ll check for an approved ' + name + ' command-line connection and guide you through sign-in.'
+        help_text = 'I’ll check whether this connection supports the requested step here.'
     other = 'omni-read' if source else 'source-read'
     if operations[other].get('account'):
         help_text += ' We can keep the other account selected.'
@@ -883,6 +925,13 @@ def _question(platform, operations):
     if status == 'inspect_tools':
         return dict(reply, message='Inspect available host tools, exact read capabilities and public account labels for '
                     + side + '. Report an empty accounts list if none are available.')
+    if status == 'connection_unavailable':
+        alternatives = ['Choose another connection']
+        if source:
+            alternatives.append('Use an approved export')
+        return dict(reply, message=f'I can’t use this {side} connection for {READ_LABELS[key]} here. '
+                    'I’ve kept your other choices. How would you like to continue?',
+                    choices=[*alternatives, 'Plan without connecting'])
     if status == 'select_account':
         return dict(reply, message='Which ' + side + ' account should I check?', choices=row['choices'])
     if status == 'confirm_read':
@@ -899,8 +948,8 @@ def _question(platform, operations):
     if status == 'verify_identity':
         return dict(reply, message='Verify the selected ' + side + ' account, organization, environment and read scope.')
     if status == 'prepare_api':
-        return dict(reply, message='Check the approved ' + side + ' API adapter and runtime for ' +
-                    READ_LABELS[key] + ' before credentials.', reference='references/api-setup.md')
+        return dict(reply, message='I can help connect ' + side + ' for ' + READ_LABELS[key] +
+                    '. Keep credentials out of chat.', reference='references/api-setup.md')
     alternatives = ['Continue with current access']
     if source:
         alternatives.append('Provide an approved export')

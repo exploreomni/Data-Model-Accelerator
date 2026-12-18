@@ -60,17 +60,9 @@ State that West led by **$240** and net sales totaled **$800**. Finish either ex
 
 ## 2. Check the selected copies
 
-For real work, confirm which trusted files the host is using. Reuse a current check in this session. Run the selected primary skill’s local helper using approved Python, with the actual intent. Example for an approved workspace containing both conventional repository folders, from either primary skill directory on macOS or Linux
+For real work, verify the trusted checkout once for the actual intent. Keep setup in chat on Mac and Windows. Ask for decisions in everyday language. Never ask users to open a console, type commands, change environment variables, paste keys or send diagnostic output. After opt-in open the private .env in Notepad or TextEdit yourself. Keep required host permission dialogs separate. If the user declines, retain progress.
 
-```sh
-python3 -I -S -B scripts/accelerator_start.py --host codex --intent migration --workspace "/absolute/workspace"
-```
-
-On native Windows use PowerShell and the approved local interpreter, for example
-
-```powershell
-py -3 -I -S -B .\scripts\accelerator_start.py --host cursor --intent refactor --workspace "C:\OmniWork"
-```
+**Assistant only.** Use the approved interpreter and the selected skill’s `scripts/accelerator_start.py` in-process `start` entry with the actual host, intent and workspace. If using a process, use isolated Python with `-I -S -B` and the same arguments. Keep technical details internal. For an unknown or outdated install, select the matching trusted local copies before setup. Keep existing engagements on their original pair.
 
 With standard checkout names the helper can recognize the pair from their shared folder, either repository root or its primary skill directory. Use a trusted local workspace. If discovery cannot verify the pair, ask the user to open the folder containing both copies or identify the missing one. Keep any work you can do independently. Never search unrelated folders. Explicit workspace and companion choices take precedence. Use `claude_code`, `codex`, `cursor` or `unknown` for the actual host. For co-installed skills omit `--workspace`. For separate or renamed copies pass `--companion-root` with the approved peer **skills directory** instead. Only use trusted workspace paths selected by the user or host. Use `--reference-root` and optionally `--companion-reference-root` for available trusted release skills directories. Keep reference files separate from candidates. Use `--focus models` or `--focus artifacts` only for an explicit scope.
 
@@ -111,7 +103,7 @@ Keep these host steps invisible. For a new report migration with no name or link
 ### Host steps
 
 1. Supply `--source PLATFORM` when known. Inspect the host's real MCP tools and nonsecret account labels for both that source and Omni before asking for setup. Check a selected CLI or other approved route where applicable. Never discover accounts through a data call. Identify the exact operations each connection exposes. Report an empty account list for an inspected side without matching tools. An omitted side still needs inspection.
-2. Provide account metadata through the host's in-memory `start(..., connections=...)` or pipe one bounded UTF-8 JSON object to `--connections-stdin`. The fictional example below shows the shape. Use short public aliases only. Keep raw tool responses, URLs, emails, credentials and private values out of the input. Use `--diagnostic` for a shareable check.
+2. Provide account metadata through the host's in-memory `start(..., connections=...)` or pipe one bounded UTF-8 JSON object to `--connections-stdin`. The fictional example below shows the shape. Use short public aliases only. Use the confirmed public API origin only inside a checked profile binding. Keep report URLs, raw responses, emails, credentials and private values out of the input. Use `--diagnostic` for a shareable check.
 
 ```json
 {
@@ -138,6 +130,8 @@ Keep these host steps invisible. For a new report migration with no name or link
 4. Only after explicit consent, retain the real answer in the host and place the corresponding `interview.operations[OPERATION].consent_key` in that side's `consent` map, keyed by each confirmed operation. This hash only detects stale answers. Verify the actual account, organization, environment and scope using the authorized connector before relying on it. Then report account `identity` as `verified`, `unknown` or `mismatch`. Keep unknown access unverified and hold a mismatch for that side. The host must recheck all grants before use. These prompts grant no authority to inventory assets, execute queries, transfer files, import, change a model or publish.
 5. Keep `--route` as the default. Use `--source-route` or `--omni-route` for one side and repeat `--operation-route OPERATION=ROUTE` for exact exceptions. Global offline mode stays offline. Request `--need source-definition`, `--need source-lineage` or `--need source-sql` only when required. SQL here means obtaining existing text. Query execution requires its own approval. Record only confirmed alternatives in `api_available`. When MCP covers the requested operation, skip API setup.
 6. Explain a missing operation and its impact before offering an API. For example, “I can list these workbooks, but this connection doesn’t expose their underlying SQL. Would you like to add API access for this step, continue with current access, or provide an approved export?” After explicit opt-in, use `--operation-route source-sql=api` and follow [API setup](api-setup.md). Keep the source and Omni MCP selections in place for other reads. If declined, carry `"declined_api":["source-sql"]` on the affected side. Retain the gap and continue independent work. Recheck only after a relevant change.
+
+**Private profile handoff.** On Windows qualify each CLI read before account confirmation. Respect a blocked selection, offer a supported alternative in chat and never switch accounts silently. When API access is selected, follow [private setup and handoff](api-setup.md#host-integration). Keep the checked account reference in the same host inventory for both accelerators. Present only supported choices. A declined or invisible editor never calls for manual commands.
 
 ### Help when a connection is missing
 

@@ -32,6 +32,7 @@ class StartTests(unittest.TestCase):
             skills = self.folder / START.CHECKOUTS[role] / 'skills'
             FIXTURES.bundle(skills, name)
             FIXTURES.put(skills.parent / 'AGENTS.md', '# Start Omni\n')
+            FIXTURES.put(skills / name / 'references/api-setup.md', '# Private setup')
             scripts = skills / name / 'scripts'
             for filename in ('accelerator_start.py', 'accelerator_setup.py', 'windows_files.py', 'api_setup.py'):
                 shutil.copyfile(SCRIPTS / filename, scripts / filename)

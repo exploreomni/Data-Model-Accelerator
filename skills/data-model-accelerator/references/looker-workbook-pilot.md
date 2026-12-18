@@ -15,7 +15,7 @@ project="$HOME/Omni/pilot"
 python3 -I -S -B "$PWD/skills/data-model-accelerator/scripts/looker_workbook_plan.py" --audit "$project/evidence/audit.json" --baseline "$project/evidence/baseline.json" --output "$project/evidence/review.json"
 ```
 
-On Windows use PowerShell from the DMA checkout on a fixed local NTFS drive.
+Only the agent runs these commands. Keep user choices in chat. On Windows the agent can use PowerShell from the DMA checkout on a fixed local NTFS drive.
 
 ```powershell
 $project = Join-Path -Path $HOME -ChildPath 'Omni\pilot'

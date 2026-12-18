@@ -1,5 +1,5 @@
 """Offline local-profile lifecycle. No real credentials, process launches or network."""
-from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
 import json
@@ -11,7 +11,6 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-import warnings
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts/api_setup.py'
@@ -41,7 +40,6 @@ class ProfileLifecycle(unittest.TestCase):
         self.launch = self.replace(patch.object(setup.subprocess, 'Popen'))
         self.visible = self.replace(patch.object(setup, '_visible_windows_station', return_value=True))
         self.launch.return_value.wait.return_value = 0
-        self.masked = self.replace(patch.object(setup.getpass, 'getpass'))
         # No credentials from the machine or remote-session markers enter this fixture.
         env = {k: os.environ[k] for k in ('SYSTEMROOT', 'WINDIR') if k in os.environ}
         env.update(HOME=str(self.parent), SIGMA_CLIENT_SECRET=AMBIENT, EDITOR=AMBIENT, LOCALAPPDATA=str(self.parent))
@@ -52,13 +50,11 @@ class ProfileLifecycle(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return result
 
-    def cli(self, action, *options, provider='sigma', profile=PROFILE, origin=ORIGIN, ok=True, tty=False):
-        cmd = [action, '--provider', provider, '--profile', profile, '--origin', origin, *options]
+    def cli(self, action, *options, provider='sigma', profile=PROFILE, origin=ORIGIN, ok=True):
+        cmd = [action, '--environment', 'local', '--provider', provider, '--profile', profile, '--origin', origin, *options]
         before = dict(os.environ)
         out, err = io.StringIO(), io.StringIO()
-        err.isatty = lambda: tty
-        with redirect_stdout(out), redirect_stderr(err), patch.object(sys, 'stdin', io.StringIO()) as stdin:
-            stdin.isatty = lambda: tty
+        with redirect_stdout(out), redirect_stderr(err), patch.object(sys, 'stdin', None):
             try:
                 code = setup.main(cmd)
             except SystemExit as exc:  # argparse rejects malformed arguments
@@ -74,6 +70,7 @@ class ProfileLifecycle(unittest.TestCase):
         for flag in ('access_verified', 'query_authorized', 'write_authorized'):
             self.assertIs(report[flag], False)
         self.assertIs(report['credentials_checked'], action == 'check' and ok)
+        self.assertEqual('api_profile' in report, action == 'check' and ok)
         return report
 
     def save(self, data):
@@ -91,13 +88,14 @@ class ProfileLifecycle(unittest.TestCase):
         self.assertEqual(plan['fields'], ['SIGMA_CLIENT_ID', 'SIGMA_CLIENT_SECRET'])
         self.cli('check', ok=False)
         self.cli('plan', '--open-local', ok=False)
-        self.cli('check', '--prompt-local', ok=False)
+        self.cli('check', '--open-local', ok=False)
         self.assertFalse(self.root.exists())
         self.launch.assert_not_called()
-        self.masked.assert_not_called()
 
     def test_create_once_replacement_bom_crlf_and_retry(self):
-        self.assertEqual(self.cli('prepare')['status'], 'template_created')
+        prepared = self.cli('prepare')
+        self.assertEqual(prepared['status'], 'template_created')
+        self.assertEqual(prepared['next_action'], 'offer_open_private_file')
         if os.name != 'nt':
             self.assertEqual(stat.S_IMODE(self.root.stat().st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
@@ -108,7 +106,9 @@ class ProfileLifecycle(unittest.TestCase):
         self.cli('check', ok=False)
         self.save(b'\xef\xbb\xbf' + RAW)
         self.assertEqual(self.cli('check')['status'], 'local_values_present')
-        self.assertEqual(self.cli('prepare')['status'], 'existing_preserved')
+        existing = self.cli('prepare')
+        self.assertEqual(existing['status'], 'existing_preserved')
+        self.assertEqual(existing['next_action'], 'check_existing_profile')
         self.assertEqual(self.path.read_bytes(), b'\xef\xbb\xbf' + RAW)
         with self.assertRaises(FileExistsError):
             setup._create(self.root, self.path.name, b'never overwrite')
@@ -121,7 +121,6 @@ class ProfileLifecycle(unittest.TestCase):
         self.assertEqual(dict(os.environ), before)
         self.assertEqual(list(self.root.iterdir()), [self.path])
         self.launch.assert_not_called()
-        self.masked.assert_not_called()
 
     def test_local_editor_uses_fixed_executable_clean_env_and_no_shell(self):
         self.cli('prepare')
@@ -150,44 +149,61 @@ class ProfileLifecycle(unittest.TestCase):
             self.cli('prepare', '--open-local', ok=False)
         self.assertEqual(self.path.read_bytes(), RAW)
 
-    def test_no_remote_or_implicit_prompt_or_editor(self):
+    def test_remote_markers_block_even_explicit_local_requests(self):
         for remote in ('SSH_CONNECTION', 'CI', 'VSCODE_AGENT_FOLDER', 'CODESPACES'):
             with self.subTest(remote=remote), patch.dict(os.environ, {remote: '1'}):
-                self.cli('prepare', ok=False)
-                for option in ('--open-local', '--prompt-local'):
-                    report = self.cli('prepare', option, tty=True, ok=False)
+                for flags in ([], ['--open-local']):
+                    report = self.cli('prepare', *flags, ok=False)
                     self.assertEqual(report['status'], 'local_session_required')
-        self.cli('prepare', '--prompt-local', ok=False)
-        self.cli('prepare', '--open-local', '--prompt-local', ok=False)
+                    self.assertEqual(report['next_action'], 'offer_managed_or_offline')
+                    self.assertNotIn('Open private file', report['choices'])
         self.assertFalse(self.root.exists())
         self.launch.assert_not_called()
-        self.masked.assert_not_called()
 
-    def test_masked_prompt_creates_only_a_complete_profile(self):
-        self.masked.side_effect = [CLIENT, '']
-        self.cli('prepare', '--prompt-local', tty=True, ok=False)
-        self.assertFalse(self.path.exists())
-        self.masked.side_effect = [CLIENT, SECRET]
-        self.cli('prepare', '--prompt-local', tty=True)
-        self.cli('check')
-        self.masked.reset_mock()
-        self.cli('prepare', '--prompt-local', tty=True)
-        self.masked.assert_not_called()
-        self.launch.assert_not_called()
+    def test_in_process_actions_match_cli_without_input_or_secret_output(self):
+        def action(step, **options):
+            with patch.object(sys, 'stdin', None), redirect_stdout(io.StringIO()) as out, \
+                    redirect_stderr(io.StringIO()) as err:
+                result = setup.setup_action(step, 'sigma', PROFILE, ORIGIN, environment='local', **options)
+            self.assertEqual(out.getvalue() + err.getvalue(), '')
+            for private in (CLIENT, SECRET, AMBIENT, str(self.path)):
+                self.assertNotIn(private, json.dumps(result))
+            if result['status'] != 'local_values_present':
+                self.assertNotIn('api_profile', result)
+                self.assertNotIn(ORIGIN, json.dumps(result))
+                self.assertNotIn(PROFILE, json.dumps(result))
+            return result
 
-    def test_editor_failure_then_masked_prompt_fills_only_blank_template(self):
+        self.assertEqual(action('plan'), self.cli('plan'))
+        self.assertFalse(self.root.exists())
+        with patch.object(setup, '_editor', return_value=['fixture-editor']):
+            opened = action('prepare', open_local=True)
+        self.assertEqual(opened['status'], 'template_created')
+        self.assertIn('Saved', opened['choices'])
+        self.assertFalse(opened['credentials_checked'])
+        self.assertEqual(action('check')['next_action'], 'review_existing_profile_locally')
+        self.save(RAW)
+        verified = action('check')
+        self.assertEqual(verified, self.cli('check'))
+        self.assertEqual(verified['api_profile'], setup.profile_reference('sigma', PROFILE, ORIGIN))
+        self.assertEqual(verified['next_action'], 'verify_selected_identity_and_scope_read_only')
+        self.launch.assert_called_once()
+
+    def test_editor_failure_then_retry_reopens_the_same_template(self):
         self.launch.side_effect = OSError(SECRET)
-        with patch.object(sys, 'platform', 'win32' if os.name == 'nt' else 'darwin'):
+        with patch.object(setup, '_editor', return_value=['fixture-editor']):
             result = self.cli('prepare', '--open-local', ok=False)
-        self.assertEqual(result['status'], 'editor_unavailable')
-        self.assertIn('prompt', result['next_action'])
-        self.masked.assert_not_called()
-        self.assertEqual(self.path.read_bytes(), setup._template('sigma', ORIGIN, False))
-        self.masked.side_effect = [CLIENT, SECRET]
-        self.assertEqual(self.cli('prepare', '--prompt-local', tty=True)['status'], 'template_filled')
-        self.assertEqual(self.masked.call_count, 2)
+            self.assertEqual(result['status'], 'editor_unavailable')
+            self.assertEqual(result['next_action'], 'retry_editor_or_use_alternative')
+            self.assertIn('Reopen private file', result['choices'])
+            self.assertEqual(self.path.read_bytes(), setup._template('sigma', ORIGIN))
+            self.launch.side_effect = None
+            retry = self.cli('prepare', '--open-local')
+        self.assertEqual(retry['status'], 'existing_preserved')
+        self.assertEqual(retry['next_action'], 'confirm_editor_visible_save_then_check')
+        self.assertEqual(self.launch.call_count, 2)
+        self.save(RAW)
         self.cli('check')
-        self.assertEqual(setup.credentials('sigma', PROFILE, ORIGIN)['SIGMA_CLIENT_SECRET'], SECRET)
         self.assertEqual(list(self.root.iterdir()), [self.path])
 
     def test_notepad_failure_and_running_editor_do_not_imply_a_save(self):
@@ -199,82 +215,95 @@ class ProfileLifecycle(unittest.TestCase):
             self.assertIn('confirm_editor_visible', result['next_action'])
             self.launch.return_value.wait.assert_called_with(timeout=0.5)
             self.cli('check', ok=False)
-            self.masked.assert_not_called()
+
+    def test_windows_chat_launch_uses_system_notepad_without_shell_or_credentials(self):
+        import ctypes
+        system = self.parent / 'System Folder'
+        process = SimpleNamespace(name='nt', environ={'SESSIONNAME': 'Console', 'SIGMA_CLIENT_SECRET': AMBIENT,
+                                                    'EDITOR': 'untrusted', 'PATH': 'untrusted'})
+        def system_directory(buf, size):
+            buf.value = str(system)
+            return len(buf.value)
+        with patch.object(setup, 'os', process), patch.object(setup, 'sys', SimpleNamespace(platform='win32')), \
+                patch.object(ctypes, 'windll', create=True) as win:
+            win.kernel32.GetSystemDirectoryW.side_effect = system_directory
+            setup._open_editor(self.path)
+        self.launch.assert_called_once_with([str(system / 'notepad.exe'), str(self.path)], shell=False,
+            env={}, stdin=setup.subprocess.DEVNULL, stdout=setup.subprocess.DEVNULL,
+            stderr=setup.subprocess.DEVNULL, close_fds=True)
+        self.launch.return_value.wait.assert_called_once_with(timeout=0.5)
 
     def test_invisible_windows_station_blocks_editor(self):
         self.visible.return_value = False
         with patch.object(setup, 'os', SimpleNamespace(name='nt', environ={})):
             with self.assertRaisesRegex(setup.SetupError, 'editor_unavailable'):
-                setup._open_editor(self.path)
+                setup._open_editor(self.path, environment='local')
         self.launch.assert_not_called()
 
-    def test_prompt_retry_preserves_partial_input_and_custom_edits(self):
+    def test_reopening_preserves_partial_values_bom_crlf_and_custom_edits(self):
         self.cli('prepare')
         original = self.path.read_bytes()
         for data in (original.replace(b'ID=', b'ID=' + CLIENT.encode()),
-                     original + b'# hand edited\n', RAW, RAW.replace(ORIGIN.encode(), OTHER.encode())):
+                     original + b'# hand edited\n', b'\xef\xbb\xbf' + original.replace(b'\n', b'\r\n'), RAW):
             self.save(data)
-            self.cli('prepare', '--prompt-local', tty=True, ok=data == RAW)
+            with patch.object(setup, '_open_editor') as open_editor:
+                result = self.cli('prepare', '--open-local')
+            open_editor.assert_called_once_with(self.path, environment='local')
+            self.assertEqual(result['status'], 'existing_preserved')
             self.assertEqual(self.path.read_bytes(), data)
-        self.masked.assert_not_called()
+            checked = self.cli('check', ok=data == RAW)
+            if data != RAW:
+                self.assertEqual(checked['status'], 'credentials_incomplete')
+                self.assertIn('Reopen private file', checked['choices'])
 
-    def test_cancelled_or_unsafe_prompt_leaves_blank_template_recoverable(self):
+    def test_denied_editor_does_not_retry_or_replace_existing_values(self):
         self.cli('prepare')
-        blank = b'\xef\xbb\xbf' + self.path.read_bytes().replace(b'\n', b'\r\n')
-        self.save(blank)
-        self.cli('prepare', '--prompt-local', ok=False)
-        with patch.dict(os.environ, {'SSH_CONNECTION': 'test'}):
-            self.cli('prepare', '--prompt-local', ok=False, tty=True)
-        self.masked.assert_not_called()
-        for attempt in ([CLIENT, EOFError(SECRET)], [CLIENT, '']):
-            self.masked.side_effect = attempt
-            self.cli('prepare', '--prompt-local', ok=False, tty=True)
-            self.assertEqual(self.path.read_bytes(), blank)
-        self.masked.side_effect = [CLIENT, SECRET]
-        self.cli('prepare', '--prompt-local', tty=True)
-        self.cli('check')
-
-    def test_editor_save_during_prompt_wins(self):
-        self.cli('prepare')
-        def changed(prompt):
-            if 'CLIENT_ID' in prompt:
-                self.save(RAW)
-                return 'other-id'
-            return 'other-value'
-        self.masked.side_effect = changed
-        result = self.cli('prepare', '--prompt-local', ok=False, tty=True)
-        self.assertEqual(result['status'], 'profile_changed')
+        self.save(RAW)
+        self.launch.side_effect = PermissionError(SECRET)
+        with patch.object(setup, '_editor', return_value=['fixture-editor']):
+            denied = self.cli('prepare', '--open-local', ok=False)
+        self.assertEqual(denied['status'], 'editor_denied')
+        self.assertEqual(denied['next_action'], 'offer_managed_or_offline')
+        self.assertNotIn('Reopen private file', denied['choices'])
+        self.launch.assert_called_once()
         self.assertEqual(self.path.read_bytes(), RAW)
-        self.assertEqual(list(self.root.iterdir()), [self.path])
 
-    def test_windows_competing_save_is_never_replaced(self):
-        win = setup._win()
-        path = PureWindowsPath(r'C:\fixture\private\local.env')
-        with patch.object(win, 'canonical_path', return_value=path), \
-                patch.object(win, 'pinned_directory', return_value=nullcontext(SimpleNamespace(handle=1))), \
-                patch.object(win, '_child', side_effect=[nullcontext(2), nullcontext(3)]) as child, \
-                patch.object(win, '_private'), patch.object(win, '_write'), \
-                patch.object(win, '_read_handle', return_value=b'edit'), \
-                patch.object(win, '_remove') as remove, patch.object(win, '_rename') as rename:
-            with self.assertRaises(win.ReadChanged):
-                win.fill_private_template(path, b'original', b'complete')
-            self.assertEqual(child.call_args.kwargs['share'], 0)
-            remove.assert_called_once_with(2)  # Only the staged file.
-            rename.assert_not_called()
+    def test_competing_create_never_overwrites_the_saved_file_or_launches_the_editor(self):
+        self.cli('prepare')
+        self.save(RAW)
+        # Simulate a competing save after the existence test but before exclusive creation.
+        with patch.object(setup.os.path, 'lexists', return_value=False):
+            result = self.cli('prepare', '--open-local', ok=False)
+        self.assertEqual(result['next_action'], 'offer_managed_or_offline')
+        self.launch.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), RAW)
+
+    def test_host_arguments_are_validated_before_any_local_access(self):
+        for field, value in [('action', SECRET), ('provider', SECRET), ('profile', '../' + SECRET),
+                             ('profile', 'retail-secret-test'), ('profile', 'x' * 44),
+                             ('origin', 'https://token.example.invalid'), ('origin', ORIGIN + '?' + SECRET),
+                             ('environment', SECRET), ('open_local', SECRET)]:
+            request = dict(action='prepare', provider='sigma', profile=PROFILE, origin=ORIGIN, environment='local')
+            request[field] = value
+            result = setup.setup_action(**request)
+            self.assertNotIn(str(value), json.dumps(result))
+            self.assertNotIn('api_profile', result)
+            self.assertFalse(result['credentials_checked'])
+            self.assertEqual(result['next_action'], 'offer_managed_or_offline')
+        for alias in ('retail-api_key', 'user_token', 'sk-' + 'demo' * 3):
+            with self.assertRaisesRegex(setup.SetupError, '^invalid_profile$'):
+                setup.public_profile_reference('sigma', alias, ORIGIN)
+        with patch.object(setup, 'credentials', side_effect=setup.SetupError(SECRET)):
+            self.assertEqual(self.cli('check', ok=False)['status'], 'local_setup_unavailable')
+        self.assertFalse(self.root.exists())
+        self.launch.assert_not_called()
 
     def test_malformed_arguments_never_echo_values(self):
         self.cli('plan', '--token', SECRET, ok=False)
+        self.cli('prepare', '--prompt-local', ok=False)  # Removed entry method must stay unavailable.
         self.cli('prepare', provider=SECRET, ok=False)
         self.cli(SECRET, ok=False)
         self.assertFalse(self.root.exists())
-
-    def test_prompt_refuses_echo_fallback_without_creating_a_file(self):
-        def unsafe_prompt(prompt):
-            warnings.warn(SECRET, setup.getpass.GetPassWarning)
-            return SECRET
-        self.masked.side_effect = unsafe_prompt
-        self.cli('prepare', '--prompt-local', tty=True, ok=False)
-        self.assertFalse(self.path.exists())
 
     def test_unc_is_rejected_before_any_volume_check(self):
         # Pure paths don't perform any I/O, even if this check regresses.
@@ -302,6 +331,7 @@ class ProfileLifecycle(unittest.TestCase):
         for action, flags in [('check', []), ('prepare', ['--open-local'])]:
             report = self.cli(action, *flags, origin=OTHER, ok=False)
             self.assertEqual(report['status'], 'profile_origin_mismatch')
+            self.assertEqual(report['next_action'], 'confirm_profile_and_origin')
         self.assertEqual(self.path.read_bytes(), RAW)
         self.launch.assert_not_called()
 
@@ -314,6 +344,8 @@ class ProfileLifecycle(unittest.TestCase):
                         RAW.replace(SECRET.encode(), b'"quoted"'), RAW + b'\xff', RAW + b'#' * setup.LIMIT):
             self.save(invalid)
             self.cli('check', ok=False)
+        self.save(RAW.replace(SECRET.encode(), PROFILE.encode()))
+        self.assertEqual(self.cli('check', ok=False)['status'], 'invalid_profile')
         self.save(RAW)
         self.cli('check')
 

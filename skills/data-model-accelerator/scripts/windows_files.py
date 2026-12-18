@@ -461,29 +461,6 @@ def read_private(path, maximum):
             return data
 
 
-def fill_private_template(path, expected, data):
-    """Commit a validated prompt only if the protected blank template still matches."""
-    path = canonical_path(path)
-    with pinned_directory(path.parent, private_root=True) as folder:
-        with _child(folder.handle, '.profile-' + secrets.token_hex(16), DELETE | WRITE_DATA | READ_ATTR,
-                    directory=False, disposition=CREATE, private=True, share=0) as staged:
-            try:
-                _write(staged, data)
-                # Pin the exact file without sharing. Discard only the empty file
-                # we inspected, then publish without replacing any competing save.
-                with _child(folder.handle, path.name, DELETE | READ_DATA | READ_ATTR | READ_CONTROL,
-                            directory=False, share=0) as original:
-                    _private(original, False, editor_save=True)
-                    if _read_handle(original, len(expected)) != expected:
-                        raise ReadChanged('template_changed')
-                    _private(folder.handle, True)
-                    _remove(original)
-                _rename(staged, path.name, False)
-            except BaseException:
-                _remove(staged)
-                raise
-
-
 def read_path(path, maximum):
     path = canonical_path(path)
     with pinned_directory(path.parent) as parent:

@@ -11,12 +11,7 @@ Open the folder that contains the approved accelerator checkout in your coding a
 ## Agent entry and recovery
 
 1. Locate the selected checkout, the user's existing input folder and any existing engagement. An installation check confirms which code is present. The read-only `workspace-check` tests the interpreter and filesystem for this operation. Verify the exact script selection on resume. A separate checkout containing a fix may be used for a start that never wrote a revision.
-2. Use an existing approved Python interpreter. On Windows, check the running agent's interpreter or an existing `py -3` or `python.exe`. A Microsoft Store alias by itself is insufficient. Run the local helper directly, without package activation, admin rights, WSL or a vendor connection. Windows PowerShell 5.1 and 7 both support this command from the checkout, with `$workspace` set to an existing local parent:
-
-   ```powershell
-   $guided = Join-Path (Get-Location) 'skills/data-model-accelerator/scripts/guided_workflow.py'
-   py -3 -I -S -B "$guided" workspace-check --workspace "$workspace"
-   ```
+2. Use an existing approved Python interpreter. On Windows, check the running agent's interpreter or an existing `py -3` or `python.exe`. A Microsoft Store alias by itself is insufficient. Run the local helper directly, without package activation, admin rights, WSL or a vendor connection. Use the selected parent with `guided_workflow.py workspace-check` and `--workspace` internally. Handle any [API setup](api-setup.md) in chat and the local editor.
 
    DMA supports Windows 11 x64 with an existing x64 Python 3.9+ interpreter and a fixed local NTFS workspace. Existing source files can be read in their approved location. Choose a new run folder beside the source and let the helper create it with a private ACL. Keep private captures out of the checkout. For an existing run, add `--run "$run"` to the workspace check. On macOS/Linux, the same helper and arguments can be called with the existing `python3`.
 

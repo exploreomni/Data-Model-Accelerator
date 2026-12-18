@@ -4,7 +4,9 @@ Use this path when a migration lead scopes work from a sign-off table or needs c
 
 ## 1. Check the environment once per batch
 
-The agent finds the existing supported Python first. From the skill directory on **Windows PowerShell**, run `py -3.12 -I -S -B scripts/migration_preflight.py --request <private-request.json> --clone <source-checkout>`. On **macOS or Linux**, use `python3 -I -S -B` with the same arguments. Always use an absolute path for private inputs outside the accelerator checkout. Invoke packaged scripts with isolated Python. Supply list inputs via JSON arrays or decoded CSV so Windows CRLF never becomes part of a path.
+These are internal instructions for the agent. Keep user choices in chat and use [private setup](api-setup.md) for credentials. Never delegate commands, setting variables or installing tools to the user.
+
+The agent finds the existing supported Python first. From the skill directory on Windows, the host runs `py -3.12 -I -S -B scripts/migration_preflight.py --request <private-request.json> --clone <source-checkout>`. On **macOS or Linux**, use `python3 -I -S -B` with the same arguments. Always use an absolute path for private inputs outside the accelerator checkout. Invoke packaged scripts with isolated Python. Supply list inputs via JSON arrays or decoded CSV so Windows CRLF never becomes part of a path.
 
 For confirmed [private API profiles](api-setup.md), add only the applicable flags, for example `--source-api-profile sigma=retail` and `--omni-api-profile sales`. Each selected side requires its observed origin to match the request and its profile. Declare only the required names in `credential_names`. The check uses presence only and cannot establish identity or grant access. Keep an approved host secret store or an existing run's `--env-file` workflow when already selected. Do not mix the file flag with profiles or ask for a second file.
 

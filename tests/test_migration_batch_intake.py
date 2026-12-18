@@ -145,7 +145,7 @@ class BatchTests(unittest.TestCase):
                 selected[role + '_origin'] = origin
                 selected[role] = dict(CONFIG[role], origin=origin)
                 subprocess.run([sys.executable, '-I', '-S', '-B', str(SCRIPT.with_name('api_setup.py')),
-                                'prepare', '--provider', provider, '--profile', 'shop', '--origin', origin],
+                                'prepare', '--environment', 'local', '--provider', provider, '--profile', 'shop', '--origin', origin],
                                capture_output=True, check=True, env=env)
             root = folder / 'Library/Application Support' if sys.platform == 'darwin' else folder
             root = root / '.omni-accelerator-credentials'

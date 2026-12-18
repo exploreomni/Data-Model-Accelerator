@@ -1,7 +1,6 @@
 """Local API credential setup. Never source .env, print secrets, or grant remote access."""
 import argparse
 from contextlib import contextmanager
-import getpass
 import importlib.util
 import json
 import os
@@ -10,7 +9,6 @@ import re
 import stat
 import subprocess
 import sys
-import warnings
 from urllib.parse import urlsplit
 
 
@@ -36,7 +34,18 @@ LIMIT = 65536
 
 
 class SetupError(ValueError):
-    """Only fixed diagnostic codes may leave this boundary."""
+    """Only known diagnostic codes may leave this boundary."""
+
+    CODES = frozenset({
+        'invalid_profile', 'invalid_origin', 'invalid_environment', 'invalid_action',
+        'invalid_entry_method', 'prepare_required', 'private_storage_required',
+        'local_unsynced_storage_required', 'outside_project_required', 'local_session_required',
+        'unexpected_or_duplicate_setting', 'profile_origin_mismatch', 'invalid_credential',
+        'credentials_incomplete', 'profile_missing_or_unsafe', 'editor_unavailable', 'editor_denied',
+    })
+
+    def __init__(self, code):
+        super().__init__(code if code in self.CODES else 'local_setup_unavailable')
 
 
 def require(condition, code='private_storage_required'):
@@ -45,7 +54,7 @@ def require(condition, code='private_storage_required'):
 
 
 def _binding(provider, profile, origin):
-    require(provider in KEYS and isinstance(profile, str)
+    require(isinstance(provider, str) and provider in KEYS and isinstance(profile, str)
             and re.fullmatch('[a-z][a-z0-9_-]{0,47}', profile), 'invalid_profile')
     require(isinstance(origin, str) and len(origin) <= 270
             and re.fullmatch(r'https://[a-z0-9][a-z0-9.-]*(?::(?:443|19999))?', origin), 'invalid_origin')
@@ -167,40 +176,6 @@ def _create(root, name, data):
                 stream.write(data)
 
 
-def _fill_blank(root, name, expected, data):
-    """Recheck after prompting. A concurrent save takes precedence over the prompt."""
-    root = _safe_location(root)
-    require(_read(root, name) == expected, 'profile_changed')
-    if os.name == 'nt':
-        _win().fill_private_template(root / name, expected, data)
-    else:
-        import fcntl
-        import secrets
-        with _posix_parent(root, False) as parent:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-            with os.fdopen(fd, 'rb') as original:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                info = os.fstat(fd)
-                require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
-                        and stat.S_IMODE(info.st_mode) == 0o600)
-                temp = '.profile-' + secrets.token_hex(16)
-                staged = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
-                try:
-                    with os.fdopen(staged, 'wb') as stream:
-                        stream.write(data)
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    require(original.read(len(expected) + 1) == expected, 'profile_changed')
-                    after = os.stat(name, dir_fd=parent, follow_symlinks=False)
-                    require(os.path.samestat(info, after) and after.st_ctime_ns == info.st_ctime_ns,
-                            'profile_changed')
-                    os.replace(temp, name, src_dir_fd=parent, dst_dir_fd=parent)
-                except BaseException:
-                    os.unlink(temp, dir_fd=parent)
-                    raise
-    require(_read(root, name) == data, 'profile_changed')
-
-
 def _valid(provider, values):
     populated = set(values)
     if provider == 'powerbi':
@@ -238,10 +213,24 @@ def _parse(provider, origin, raw, *, partial=False):
     return values
 
 
+# A syntactically valid filename can still be a poor public label. Do not
+# return obvious credential markers or long token-like strings to a host.
+_PRIVATE_LABEL = re.compile(r'(?:^|[-_.])(?:bearer|password|token|secret|api[-_]?key|sk[-_][a-z0-9]+)'
+                            r'(?:$|[-_.])|[a-z0-9_-]{40}')
+
+
 def profile_reference(provider, profile, origin):
     """Public binding for a managed host that holds the credential itself."""
     _binding(provider, profile, origin)
     return {'provider': provider, 'profile': profile, 'origin': origin}
+
+
+def public_profile_reference(provider, profile, origin):
+    """Apply the chat-safe alias rules without renaming existing managed profiles."""
+    ref = profile_reference(provider, profile, origin)
+    require(not _PRIVATE_LABEL.search(profile) and not _PRIVATE_LABEL.search(urlsplit(origin).hostname),
+            'invalid_profile')
+    return ref
 
 
 def credentials(provider, profile, origin):
@@ -270,6 +259,26 @@ def _visible_windows_station():
     # UOI_FLAGS and WSF_VISIBLE
     return bool(station and user.GetUserObjectInformationW(station, 1, C.byref(flags), C.sizeof(flags), None)
                 and flags.flags & 1)
+
+
+def _active_windows_desktop():
+    """GUI hosts may omit SESSIONNAME. Require a visible, attached console."""
+    if getattr(os, 'name', None) != 'nt':
+        return False
+    import ctypes as C
+    try:
+        kernel = C.WinDLL('kernel32.dll', winmode=0x800)
+        kernel.WTSGetActiveConsoleSessionId.restype = C.c_uint32
+        attached = kernel.WTSGetActiveConsoleSessionId()
+        if attached in (0, 0xffffffff):
+            return False
+        kernel.ProcessIdToSessionId.argtypes = [C.c_uint32, C.POINTER(C.c_uint32)]
+        kernel.ProcessIdToSessionId.restype = C.c_int
+        current = C.c_uint32()
+        return bool(kernel.ProcessIdToSessionId(os.getpid(), C.byref(current))
+                    and current.value == attached and _visible_windows_station())
+    except (OSError, AttributeError, ValueError):
+        return False
 
 
 def _editor(path):
@@ -306,7 +315,8 @@ def migration_environment(reported='auto'):
         mode = 'restricted'
     elif reported != 'auto':
         mode = reported
-    elif ((sys.platform == 'win32' and env.get('SESSIONNAME', '').casefold() == 'console')
+    elif ((sys.platform == 'win32' and (env.get('SESSIONNAME', '').casefold() == 'console'
+                                         or ('SESSIONNAME' not in env and _active_windows_desktop())))
           or (sys.platform == 'darwin' and env.get('TERM_PROGRAM') in ('Apple_Terminal', 'iTerm.app'))):
         mode = 'local'
     else:
@@ -315,9 +325,9 @@ def migration_environment(reported='auto'):
 
     methods = ['host_secret_store']
     if mode == 'local':
-        methods.extend(('masked_local_prompt', 'private_env'))
-        message = ('Use an approved secret store if available. With your permission, '
-                   'a private file or a masked prompt on this computer is also an option.')
+        methods.append('private_env')
+        message = ('Use an approved secret store if available. I can also open a private file on this computer '
+                   'with your permission. It stores values as plain text. Never paste credentials in chat.')
     else:
         reason = {'cloud': 'This session runs in the cloud.',
                   'restricted': 'This session has restricted or remote access.',
@@ -328,11 +338,11 @@ def migration_environment(reported='auto'):
     return {'environment': mode, 'methods': methods, 'message': message}
 
 
-def _local(reported='local'):
+def _local(reported='auto'):
     require(migration_environment(reported)['environment'] == 'local', 'local_session_required')
 
 
-def _template(provider, origin, prompt):
+def _template(provider, origin):
     lines = ['# Private credentials. Enter raw values locally. Never share, commit or source this file.',
              '# Leave unused optional fields empty. Keep the approved HTTPS origin unchanged.',
              'API_ORIGIN=' + origin]
@@ -340,23 +350,13 @@ def _template(provider, origin, prompt):
         lines.append('# Supply the Power BI or Fabric token needed by the selected operation, or both.')
     if provider == 'domo':
         lines.append('# Use an ID and secret pair or a bearer token. Fill other tokens only when required.')
-    if prompt:
-        _local()
-        require(sys.stdin.isatty() and sys.stderr.isatty(), 'local_terminal_required')
-    with warnings.catch_warnings():
-        warnings.simplefilter('error', getpass.GetPassWarning)
-        for key in KEYS[provider]:
-            value = getpass.getpass(key + ' (saved to private file) ') if prompt else ''
-            lines.append(key + '=' + value)
-    content = ('\n'.join(lines) + '\n').encode()
-    if prompt:
-        _parse(provider, origin, content)
-    return content
+    lines.extend(key + '=' for key in KEYS[provider])
+    return ('\n'.join(lines) + '\n').encode()
 
 
-def _open_editor(path):
+def _open_editor(path, *, environment='auto'):
     # Fixed local app, no shell, file association or inherited credentials.
-    _local()
+    _local(environment)
     env = {k: os.environ[k] for k in ('HOME', 'USER', 'SYSTEMROOT', 'WINDIR', 'LOCALAPPDATA',
                                      'TEMP', 'TMP', 'TMPDIR', 'USERPROFILE') if k in os.environ}
     try:
@@ -371,31 +371,99 @@ def _open_editor(path):
         else:
             status = launcher.wait()
         require(status == 0, 'editor_unavailable')
+    except PermissionError:
+        raise SetupError('editor_denied') from None
     except OSError:
         raise SetupError('editor_unavailable') from None
 
 
-def prepare(provider, profile, origin, *, open_local=False, prompt_local=False, environment='local'):
+def prepare(provider, profile, origin, *, open_local=False, environment='auto'):
     name = _binding(provider, profile, origin)
-    require(not (open_local and prompt_local), 'choose_one_entry_method')
+    require(type(open_local) is bool, 'invalid_entry_method')
     _local(environment)
     root = _safe_location(_directory())
     created = False
     if not os.path.lexists(root / name):
-        _create(root, name, _template(provider, origin, prompt_local))
+        _create(root, name, _template(provider, origin))
         created = True
     raw = _read(root, name)
     _parse(provider, origin, raw, partial=True)
-    if prompt_local and not created:
-        # Only our untouched blank template can be filled. Accept editor-only
-        # BOM/line-ending changes, but always compare the exact bytes on save.
-        if raw.decode('utf-8-sig').replace('\r\n', '\n').encode() == _template(provider, origin, False):
-            _fill_blank(root, name, raw, _template(provider, origin, True))
-            return 'template_filled'
-        _parse(provider, origin, raw)  # Report partial input without overwriting it.
     if open_local:
-        _open_editor(root / name)
+        _open_editor(root / name, environment=environment)
     return 'template_created' if created else 'existing_preserved'
+
+
+_ALTERNATIVES = ('Use approved secret store', 'Use approved export', 'Continue without connecting')
+
+
+def setup_action(action, provider, profile, origin, *, environment='auto', open_local=False):
+    """Run one host-selected setup step. Accept only public metadata and return redacted guidance."""
+    result = {'credentials_checked': False, 'access_verified': False,
+              'query_authorized': False, 'write_authorized': False}
+    try:
+        reference = public_profile_reference(provider, profile, origin)
+        require(action in ('plan', 'prepare', 'check'), 'invalid_action')
+        require(type(open_local) is bool and (action == 'prepare' or not open_local), 'prepare_required')
+        result.update(provider=provider, **migration_environment(environment))
+        if action == 'plan':
+            result.update(status='check_connector_first', fields=list(KEYS[provider]),
+                          next_action='check_connector_first', choices=list(_ALTERNATIVES))
+            if result['environment'] == 'local':
+                result['choices'].insert(1, 'Open private file')
+        elif action == 'prepare':
+            status = prepare(provider, profile, origin, open_local=open_local, environment=environment)
+            result['status'] = status
+            if open_local:
+                result.update(next_action='confirm_editor_visible_save_then_check',
+                              message='Did the private file open? Fill in the required values there, leave API_ORIGIN '
+                                      'unchanged and save in place. Tell me when you’ve saved it. Keep keys out of chat.',
+                              choices=['Saved', 'It didn’t open', 'Continue without connecting'])
+            elif status == 'existing_preserved':
+                result.update(next_action='check_existing_profile',
+                              message='Your existing private file is unchanged. Should I check it or reopen it for edits?',
+                              choices=['Check saved file', 'Reopen private file', 'Continue without connecting'])
+            else:
+                result.update(next_action='offer_open_private_file',
+                              message='The private file is ready. Would you like me to open it on this computer?',
+                              choices=['Open private file', 'Continue without connecting'])
+        else:
+            _local(environment)
+            values = credentials(provider, profile, origin)
+            # Never reflect a saved secret accidentally used as a public nickname.
+            hostname = urlsplit(origin).hostname
+            require(not any(value in (profile, hostname) or
+                            (len(value) >= 6 and (value in profile or value in hostname))
+                            for value in values.values()), 'invalid_profile')
+            # Host-only binding for a subsequent approved connector call.
+            result.update(status='local_values_present', credentials_checked=True,
+                          api_profile=reference,
+                          next_action='verify_selected_identity_and_scope_read_only',
+                          message='The required values are present. Account and read access still need verification.',
+                          choices=[])
+    except (ValueError, OSError, RuntimeError) as error:
+        status = str(error) if isinstance(error, SetupError) else 'local_setup_unavailable'
+        result.update(status=status, next_action='offer_managed_or_offline', choices=list(_ALTERNATIVES))
+        if status == 'editor_unavailable':
+            result.update(next_action='retry_editor_or_use_alternative',
+                          message='I couldn’t open the editor. I kept your file. Would you like me to try again?',
+                          choices=['Reopen private file', *_ALTERNATIVES])
+        elif status == 'editor_denied':
+            result['message'] = 'Opening the editor was denied. I kept the file and won’t try again automatically.'
+        elif status in ('credentials_incomplete', 'invalid_credential'):
+            result.update(next_action='review_existing_profile_locally',
+                          message='Some required values are missing or invalid. Would you like me to reopen '
+                                  'the private file? Keep credentials out of chat.',
+                          choices=['Reopen private file', *_ALTERNATIVES])
+        elif status == 'profile_origin_mismatch':
+            result.update(next_action='confirm_profile_and_origin',
+                          message='This file belongs to a different API address. I left it unchanged.',
+                          choices=['Confirm account and profile', *_ALTERNATIVES])
+        elif status == 'local_session_required':
+            # Refresh guidance if the host became remote between steps.
+            result.update(migration_environment(environment))
+        else:
+            result['message'] = 'I couldn’t verify a safe private file for this step. Keep credentials out of chat.'
+    return result
 
 
 class _Parser(argparse.ArgumentParser):
@@ -406,48 +474,15 @@ class _Parser(argparse.ArgumentParser):
 def main(argv=None):
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument('action', choices=('plan', 'prepare', 'check'))
-    parser.add_argument('--environment', choices=ENVIRONMENTS,
+    parser.add_argument('--environment', choices=ENVIRONMENTS, default='auto',
                         help='Execution environment reported by the host. Remote restrictions always apply.')
     parser.add_argument('--provider', choices=sorted(KEYS), required=True)
     parser.add_argument('--profile', required=True, help='Nonsecret local label, e.g. sales-demo')
     parser.add_argument('--origin', required=True, help='Confirmed HTTPS origin. No path or credentials.')
-    entry = parser.add_mutually_exclusive_group()
-    entry.add_argument('--open-local', action='store_true', help='Open the private file on this computer')
-    entry.add_argument('--prompt-local', action='store_true', help='Fill a new profile or unchanged blank template in a masked local terminal')
-    args = parser.parse_args(argv)
-    result = {'provider': args.provider, 'credentials_checked': False, 'access_verified': False,
-              'query_authorized': False, 'write_authorized': False}
-    try:
-        _binding(args.provider, args.profile, args.origin)
-        require(args.action == 'prepare' or not (args.open_local or args.prompt_local), 'prepare_required')
-        # The standalone prepare/check commands predate the interview and
-        # explicitly request a local profile. Preserve those commands while
-        # honoring remote markers and every reported interview environment.
-        environment = args.environment or ('auto' if args.action == 'plan' else 'local')
-        result.update(migration_environment(environment))
-        if args.action == 'plan':
-            result.update(status='check_connector_first', fields=KEYS[args.provider])
-        elif args.action == 'prepare':
-            result['status'] = prepare(args.provider, args.profile, args.origin,
-                                       open_local=args.open_local, prompt_local=args.prompt_local,
-                                       environment=environment)
-            if args.open_local:
-                result['next_action'] = 'confirm_editor_visible_save_then_check'
-            elif args.prompt_local:
-                result['next_action'] = 'check_local_profile'
-        else:
-            _local(environment)
-            credentials(args.provider, args.profile, args.origin)
-            result.update(status='local_values_present', credentials_checked=True,
-                          next_action='verify_selected_identity_and_scope_read_only')
-    except (ValueError, OSError, RuntimeError, EOFError, getpass.GetPassWarning) as error:
-        result['status'] = str(error) if isinstance(error, SetupError) else 'local_setup_unavailable'
-        if result['status'] == 'editor_unavailable':
-            result['next_action'] = 'retry_editor_or_prompt_locally_for_blank_template'
-        elif result['status'] in ('credentials_incomplete', 'profile_changed'):
-            result['next_action'] = 'review_existing_profile_locally'
+    parser.add_argument('--open-local', action='store_true', help='Open the private file on this computer')
+    result = setup_action(**vars(parser.parse_args(argv)))
     print(json.dumps(result))
-    return 0 if result['status'] in ('check_connector_first', 'existing_preserved', 'template_created', 'template_filled',
+    return 0 if result['status'] in ('check_connector_first', 'existing_preserved', 'template_created',
                                      'local_values_present') else 2
 
 
