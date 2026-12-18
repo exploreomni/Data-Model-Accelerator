@@ -5,7 +5,7 @@ from pathlib import Path
 
 SOURCES = frozenset({'bigquery', 'periscope', 'looker', 'tableau', 'powerbi',
                     'hex', 'domo', 'sigma', 'webfocus', 'snowflake', 'redshift',
-                    'clickhouse', 'motherduck', 'databricks', 'dbt', 'coalesce', 'fabric'})
+                    'clickhouse', 'motherduck', 'databricks', 'dbt', 'coalesce', 'fabric', 'lightdash'})
 ROLES = frozenset({'source_specialist', 'catalogue_specialist', 'warehouse_architect',
                   'analytics_engineer', 'semantic_modeler', 'validation_analyst',
                   'independent_reviewer', 'documentation_specialist', 'migration_project_manager'})

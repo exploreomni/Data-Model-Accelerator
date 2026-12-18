@@ -1,0 +1,269 @@
+"""Synthetic exported definitions. No source or target connection is used."""
+import importlib.util
+import json
+from pathlib import Path
+import unittest
+
+
+SCRIPTS = Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'
+spec = importlib.util.spec_from_file_location('model', SCRIPTS / 'lightdash_model.py')
+model = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(model)
+from source_adapters import registry
+
+digest = model.digest
+
+
+def field(table, name, kind='number', sql=None):
+    return dict(name=name, table=table, type=kind, sql=sql or '${TABLE}.' + name)
+
+
+def table(name):
+    return dict(name=name, sqlTable='analytics.' + name, primaryKey=['id'],
+                dimensions={'id': field(name, 'id')}, metrics={})
+
+
+def snapshot():
+    orders = table('orders')
+    orders['metrics']['revenue'] = field('orders', 'revenue', 'sum', '${TABLE}.amount')
+    scope = dict(instance='lightdash:' + digest(['example', 'p1']), project_id='p1', revision='r1')
+    semantic = dict(schema='lightdash-semantic.v1', **scope, timezone='UTC', fiscal_start_month=1,
+                    access=dict(content_permissions=[], user_attributes=[]),
+                    explores=[dict(name='orders', baseTable='orders', joinedTables=[], tables={'orders': orders})])
+    chart = dict(asset_type='chart', asset_id='c1', title='Sales', tables=['orders'], dependencies=['table:orders'],
+                 definition={'tableName': 'orders', 'metricQuery': {'dimensions': ['orders_id'],
+                                                                  'metrics': ['orders_revenue']}})
+    dashboard = dict(asset_type='dashboard', asset_id='c1', title='Sales', dependencies=['chart:c1', 'table:orders'],
+                     tables=['orders'], placements=[dict(tile_id=t, chart_id='c1') for t in ('t1', 't2')])
+    inventory = dict(schema='lightdash-inventory.v1', platform='lightdash', **scope, source_sha256='1'*64,
+                     coverage='complete', issues=[], assets=[dashboard, chart, dict(chart, asset_id='c2')])
+    target = dict(schema='omni-model-snapshot.v1', model_id='demo', revision='t1', revision_sha256='b'*64,
+                  definitions=[], access=[])
+    return inventory, semantic, target
+
+
+class LightdashModel(unittest.TestCase):
+    def setUp(self):
+        self.inventory, self.semantic, self.target = snapshot()
+        self.explore = self.semantic['explores'][0]
+        self.orders = self.explore['tables']['orders']
+        self.chart = self.inventory['assets'][1]
+
+    def wave(self):
+        return dict(schema='lightdash-wave.v1', source_sha256=self.inventory['source_sha256'],
+                    inventory_sha256=digest(self.inventory), semantic_sha256=digest(self.semantic),
+                    target_sha256=digest(self.target), coordinator='dma', destination='app',
+                    mode='migration', method='accelerator', source_platform='lightdash', engagement_id='pilot',
+                    instance=self.inventory['instance'], project_id=self.inventory['project_id'],
+                    source_revision=self.inventory['revision'], model_id=self.target.get('model_id'),
+                    receipt_sha256='4'*64, target_write_authority=False, migration_accepted=False,
+                    selected=[dict(asset_type='dashboard', asset_id='c1', priority=1)])
+
+    def run_plan(self, wave=None):
+        return model.plan(self.inventory, wave or self.wave(), self.semantic, self.target)
+
+    def equivalent(self):
+        for row in self.run_plan()['mappings']:
+            data = dict(source_id=row['source_id'], target_id='omni.' + row['source_id'], kind=row['kind'],
+                        scope='shared', definition=row['definition'], evidence_sha256='c'*64)
+            if row['kind'] == 'access':
+                data['checks'] = {k: dict(source_sha256=digest(k), target_sha256=digest(k))
+                                  for k in ('allowed', 'denied', 'missing_attribute')}
+                self.target['access'].append(data)
+            else:
+                if row['kind'] == 'join':
+                    data['fanout_sha256'] = 'f'*64
+                self.target['definitions'].append(data)
+
+    def join(self):
+        self.explore['tables']['customers'] = table('customers')
+        self.orders['dimensions']['buyer'] = field('orders', 'buyer')
+        self.explore['joinedTables'].append(dict(table='customers', relationship='many-to-one',
+                                              sqlOn='${orders.buyer} = ${customers.id}', type='left'))
+
+    def test_real_registry_retains_lightdash_formulas_and_references(self):
+        self.join()
+        raw = json.dumps(self.semantic)
+        output = registry.parse('lightdash', {'scope.json': raw})
+        self.assertEqual(output['source_files'][0]['status'], 'parsed')
+        self.assertFalse(output['execution_performed'])
+        self.assertEqual(output['native_validation'], 'not_run')
+        self.assertEqual(output['export_completeness'], 'not_established')
+        self.assertIn('${TABLE}.amount', [row['text'] for row in output['expressions']])
+        self.assertEqual(output['dependencies'][0]['target'], 'orders/table/customers')
+        self.assertIn('orders/metric/orders/revenue', [item['native_id'] for item in output['objects']])
+
+    def test_registry_cannot_silently_drop_unsupported_or_unbound_exports(self):
+        for value in ('{}', '{"name":"x","name":"y"}', json.dumps(self.explore)):
+            output = registry.parse('lightdash', {'unknown.json': value, 'data.bin': 'opaque'})
+            self.assertEqual([v['status'] for v in output['source_files']], ['unsupported', 'partial'])
+            self.assertTrue(output['gaps'])
+
+    def test_credential_shaped_metadata_does_not_enter_reports(self):
+        self.orders['clientSecret'] = 'do-not-echo'
+        output = registry.parse('lightdash', {'scope.json': json.dumps(self.semantic)})
+        self.assertTrue(output['gaps'])
+        self.assertNotIn('do-not-echo', str(output))
+        with self.assertRaisesRegex(ValueError, 'credential_material'):
+            self.run_plan()
+
+    def test_branch_proposal_depends_only_on_selected_assets(self):
+        self.inventory['assets'][2].update(issues=['out_of_scope'])
+        before = digest([self.inventory, self.semantic, self.target])
+        output = self.run_plan()
+        self.assertEqual(before, digest([self.inventory, self.semantic, self.target]))
+        self.assertEqual(output['summary']['proposals'], 3)
+        self.assertTrue(output['blockers'])
+        self.assertTrue(all(m['assets'] == ['dashboard:c1'] for m in output['mappings']))
+        self.assertEqual(output['branch']['action'], 'proposal_only')
+        self.assertFalse(output['execution_performed'] or output['target_write_authority'] or output['migration_accepted'])
+        self.assertEqual(output, json.loads(json.dumps(output)))
+
+    def test_equivalent_definitions_and_permissions_can_be_reused_without_writes(self):
+        self.equivalent()
+        self.inventory['assets'][0]['title'] = 'Renamed'
+        output = self.run_plan()
+        self.assertEqual(output['blockers'], [])
+        self.assertEqual(output['summary']['reused'], 4)
+        self.assertEqual(output['proposals'], [])
+        self.assertFalse(output['target_write_authority'])
+
+    def test_no_title_collision_or_duplicate_target_shortcut(self):
+        self.target['definitions'] = [dict(title='Revenue', kind='metric')]
+        self.assertEqual(self.run_plan()['summary']['reused'], 0)
+        self.equivalent()
+        self.target['definitions'].append(self.target['definitions'][-1])
+        self.assertIn('ambiguous_target:orders/metric/orders/revenue', self.run_plan()['blockers'])
+
+    def test_reuse_requires_expression_grain_calendar_and_null_equivalence(self):
+        self.equivalent()
+        for record, key, changed in [(self.orders, 'primaryKey', ['id', 'state']),
+                                     (self.orders['metrics']['revenue'], 'sql', 'COALESCE(${TABLE}.amount,0)'),
+                                     (self.orders['metrics']['revenue'], 'type', 'average'),
+                                     (self.orders['metrics']['revenue'], 'filters', [{'country': 'GB'}]),
+                                     (self.semantic, 'timezone', 'America/Chicago'),
+                                     (self.semantic, 'fiscal_start_month', 4)]:
+            with self.subTest(key=key):
+                before = record.copy()
+                record[key] = changed
+                self.assertTrue(self.run_plan()['blockers'])
+                record.clear()
+                record.update(before)
+
+    def test_topic_exception_needs_a_real_dependency_and_reason(self):
+        self.equivalent()
+        metric = self.target['definitions'][-1]
+        metric.update(scope='topic')
+        self.assertTrue(self.run_plan()['blockers'])
+        metric.update(topic_id='t1', exception='business_context', explanation='The definition is scoped to returns.')
+        result = self.run_plan()
+        self.assertFalse(result['blockers'])
+        self.assertIn('business_context', [x.get('exception') for x in result['mappings']])
+
+    def test_join_conditions_and_post_join_access_are_separate(self):
+        self.join()
+        self.orders['sqlWhere'] = '${orders.id} > 10'
+        self.orders['requiredAttributes'] = {'region': ['East']}
+        self.equivalent()
+        self.assertFalse(self.run_plan()['blockers'])
+        policy = self.target['access'][0]['definition']['native']
+        self.assertEqual(policy['row_and_field_rules']['orders/table/orders']['sqlWhere'], '${orders.id} > 10')
+        self.assertEqual(policy['join_conditions']['orders/join/customers']['relationship'], 'many-to-one')
+        join = next(d for d in self.target['definitions'] if d['kind'] == 'join')
+        del join['fanout_sha256']
+        self.assertIn('fanout_evidence_required:orders/join/customers', self.run_plan()['blockers'])
+        self.explore['joinedTables'][0]['relationship'] = 'one-to-many'
+        self.assertIn('unverified_or_different_target:orders/join/customers', self.run_plan()['blockers'])
+
+    def test_no_role_proof_or_changed_content_permissions_holds(self):
+        self.equivalent()
+        checks = self.target['access'][0]['checks']
+        for case in checks:
+            saved = checks[case].copy()
+            checks[case]['target_sha256'] = '0'*64
+            self.assertIn('access_evidence_required:orders/access', self.run_plan()['blockers'])
+            checks[case] = saved
+        self.semantic['access']['content_permissions'] = [{'space': 's1', 'role': 'Viewer'}]
+        self.assertIn('unverified_or_different_target:orders/access', self.run_plan()['blockers'])
+        del self.semantic['access']
+        self.assertIn('source_access_unknown', self.run_plan()['blockers'])
+
+    def test_stale_pins_mixed_revisions_and_invalid_scopes_fail_closed(self):
+        for k in ('source_sha256', 'inventory_sha256', 'semantic_sha256', 'target_sha256'):
+            with self.subTest(pin=k), self.assertRaisesRegex(ValueError, 'stale_snapshot'):
+                self.run_plan(dict(self.wave(), **{k: 'e'*64}))
+        wave = self.wave()
+        wave['selected'] *= 2
+        with self.assertRaisesRegex(ValueError, 'invalid_selection'):
+            self.run_plan(wave)
+        self.semantic['project_id'] = 'another'
+        with self.assertRaisesRegex(ValueError, 'different_project'):
+            self.run_plan()
+        self.inventory['platform'] = 'sigma'
+        with self.assertRaisesRegex(ValueError, 'wrong_contract'):
+            self.run_plan()
+
+    def test_partial_coverage_unknown_dependencies_and_ambiguous_explore_block(self):
+        self.inventory['coverage'] = 'partial'
+        self.chart['definition']['metricQuery']['metrics'] = ['orders_unknown']
+        self.inventory['assets'][0]['dependencies'].append('chart:missing')
+        result = self.run_plan()
+        self.assertIn('partial_inventory', result['blockers'])
+        self.assertIn('unresolved_asset:chart:missing', result['blockers'])
+        self.assertIn('unresolved_metric:orders:orders_unknown', result['blockers'])
+        self.semantic['explores'].append(self.explore)
+        self.assertIn('ambiguous_explore:orders', self.run_plan()['blockers'])
+
+    def test_each_saved_chart_needs_its_own_fields_and_valid_filters_and_sorts(self):
+        self.inventory['assets'][2]['definition'] = {'metricQuery': {'dimensions': [], 'metrics': []}}
+        self.inventory['assets'][0]['dependencies'].append('chart:c2')
+        query = self.chart['definition']['metricQuery']
+        query['filters'] = {'dimensions': {'and': [{'target': {'tableName': 'orders', 'fieldId': 'orders_bad'}}]}}
+        query['sorts'] = [{'fieldId': 'orders_missing', 'descending': True}]
+        blockers = self.run_plan()['blockers']
+        self.assertIn('unresolved_field:orders:orders_bad', blockers)
+        self.assertIn('unresolved_field:orders:orders_missing', blockers)
+        self.assertIn('unresolved_query:chart:c2', blockers)
+
+    def test_new_build_refactor_importer_and_unconfirmed_rows_do_not_enter_model_work(self):
+        for item in (dict(mode='new'), dict(mode='refactor'), dict(method='importer'),
+                     dict(source_platform='sigma'), dict(target_write_authority=True), dict(model_id='other')):
+            with self.subTest(item=item), self.assertRaisesRegex(ValueError, 'invalid_context'):
+                self.run_plan(dict(self.wave(), **item))
+        for field in ('mode', 'method', 'source_platform', 'receipt_sha256', 'engagement_id',
+                      'destination', 'target_write_authority', 'migration_accepted'):
+            wave = self.wave()
+            del wave[field]
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'invalid_context'):
+                self.run_plan(wave)
+        for item in (dict(priority=True), dict(confirmed=False), dict(decision='Skip')):
+            wave = self.wave()
+            wave['selected'][0].update(item)
+            with self.subTest(item=item), self.assertRaisesRegex(ValueError, 'invalid_selection'):
+                self.run_plan(wave)
+
+    def test_unfiltered_and_filtered_metadata_disagreement_cannot_pass(self):
+        self.equivalent()
+        self.explore['unfilteredTables'] = {'extra': table('extra')}
+        self.assertIn('user_filtered_explore:orders', self.run_plan()['blockers'])
+        self.orders['requiredAttributes'] = {'region': None}
+        self.assertIn('invalid_attribute_rule:orders', self.run_plan()['blockers'])
+
+    def test_dbt_manifest_reconciles_by_id_and_physical_relation_only(self):
+        uid = self.orders['dbtModelUniqueId'] = 'model.shop.orders'
+        data = dict(metadata={'dbt_schema_version': 'https://schemas.getdbt.com/dbt/manifest/v12.json'},
+                    nodes={uid: dict(resource_type='model', name='orders', package_name='shop',
+                                     relation_name='analytics.orders', unique_id=uid, depends_on=dict(nodes=[]),
+                                     raw_code='select * from source_orders')}, sources={}, macros={})
+        self.semantic.update(dbt_files={'manifest.json': json.dumps(data)}, dbt_project_revision='r1')
+        output = self.run_plan()
+        mapped = next(r for r in output['mappings'] if r['kind'] == 'table')
+        self.assertEqual((mapped['origin'], mapped['dbt_id']), ('warehouse_dbt', uid))
+        self.orders['sqlTable'] = 'other.orders'
+        self.assertIn('dbt_table_unresolved:orders/table/orders', self.run_plan()['blockers'])
+        captured = registry.parse('lightdash', {'dbt/manifest.json': json.dumps(data)})
+        self.assertIn('dbt_model', [item['kind'] for item in captured['objects']])
+
+
+if __name__ == '__main__':
+    unittest.main()

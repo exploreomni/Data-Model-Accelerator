@@ -135,9 +135,9 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
             if any(not all(row) or row != hashes[0] for row in hashes):
                 result['profile_mismatch'] = True
                 return result, None
-            source, connections, guided, environment = interview
+            source, connections, guided, environment, intent = interview
             guidance, observed = module.migration_interview(source, connections, need, observed, route, overrides,
-                                                           guided=guided, environment=environment)
+                                                           guided=guided, environment=environment, intent=intent)
             # Keep platform safeguards for every proposed read, even on a first
             # prompt where the host has yet to request an explicit operation.
             accounts = [key for key, step in guidance.get('operations', {}).items() if 'account' in step]
@@ -307,7 +307,7 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     if intent == 'resume' and release_manifest is not None and project_manifest is None:
         raise SetupSelectionError('Resume with the original project pair. Keep the current default for new starts.')
     guided = intent == 'migration' and focus != 'models'
-    interview = (source, connections, guided, environment) if intent in MIGRATIONS else None
+    interview = (source, connections, guided, environment, intent) if intent in MIGRATIONS else None
     setup, guidance = _setup(options, workspace, inspect_root, work_parent, need, observed, route,
                              manifest=manifest, source_route=source_route, omni_route=omni_route,
                              operation_route=operation_route, interview=interview)

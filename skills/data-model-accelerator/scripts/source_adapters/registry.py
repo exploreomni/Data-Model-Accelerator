@@ -7,7 +7,7 @@ import sys
 
 SOURCES = ('bigquery', 'periscope', 'looker', 'tableau', 'powerbi', 'hex',
            'domo', 'sigma', 'webfocus', 'snowflake', 'redshift', 'clickhouse',
-           'motherduck', 'databricks', 'dbt', 'coalesce', 'fabric')
+           'motherduck', 'databricks', 'dbt', 'coalesce', 'fabric', 'lightdash')
 
 
 def module(source):
