@@ -1,6 +1,6 @@
 """In-process Sigma proposal review. Only the trusted host can present or redeem a decision.
 
-No CLI, converter import, package build, credential lookup or target operation.
+No CLI, converter import, credential lookup or target operation. Package preparation is separate.
 The host owns reviewer authentication, converter qualification and the durable
 single-use ledger across restarts. A returned digest is correlation evidence only.
 """
@@ -53,6 +53,58 @@ def _current(host, policy):
     return {k: result[k] for k in ('converter_sha256', 'revision', 'reviewer_ref', 'proposal_sha256')}, proposal
 
 
+def _policy(read_scope):
+    scope = deepcopy(read_scope())
+    if (type(scope) is not dict or set(scope) != {'engagement_id', 'scope_sha256', 'source_sha256',
+                                                   'target_sha256', 'route'}
+            or not _ref(scope['engagement_id']) or scope['route'] not in ROUTES
+            or not all(_pin(scope[k]) for k in ('scope_sha256', 'source_sha256', 'target_sha256'))):
+        return None
+    return {'protocol': PROTOCOL, 'scope': scope, 'nonce': secrets.token_hex(32),
+              'expires_at': int(time.time()) + 600, 'choices': list(DECISIONS),
+              'require': ['authenticated_reviewer', 'display_exact_proposal', 'current_converter_revision',
+                          'durable_single_use_receipt', 'review_only']}
+
+
+def _bound(recorded, policy, read_scope):
+    expected = {'binding_sha256', 'decision', 'proposal_sha256', 'receipt_sha256'}
+    return (type(recorded) is dict and set(recorded) == expected
+            and recorded['binding_sha256'] == digest(policy)
+            and recorded['decision'] in DECISIONS
+            and _pin(recorded['proposal_sha256']) and _pin(recorded['receipt_sha256'])
+            and digest(read_scope()) == digest(policy['scope']) and time.time() < policy['expires_at'])
+
+
+_STATES = frozenset({
+    'ready_to_review', 'review_recorded', 'sign_in_required', 'assignment_required',
+    'private_form_unavailable', 'proposal_too_large', 'review_in_progress', 'review_verification_required',
+})
+
+
+def _inspect(host, policy, read_scope):
+    response = deepcopy(host.inspect_sigma_review(deepcopy(policy)))
+    if (type(response) is dict and set(response) == {'binding_sha256', 'state'}
+            and response['binding_sha256'] == digest(policy)
+            and response['state'] in _STATES and time.time() < policy['expires_at']
+            and digest(read_scope()) == digest(policy['scope'])):
+        return response['state']
+    return 'review_verification_required'
+
+
+def review_status(host, read_scope):
+    """Readiness only. No prompt, consume, package or raw host output."""
+    base = {'target_write_authority': False, 'migration_accepted': False, 'package_verified': False}
+    try:
+        if not callable(getattr(host, 'inspect_sigma_review', None)):
+            return dict(base, status='authenticated_review_unavailable')
+        policy = _policy(read_scope)
+        if not policy:
+            return dict(base, status='current_converter_scope_required')
+        return dict(base, status=_inspect(host, policy, read_scope))
+    except Exception:
+        return dict(base, status='review_verification_required')
+
+
 def review_proposal(host, read_scope):
     """Request one authenticated review of the host-selected proposal. Never accept a decision argument."""
     base = {'target_write_authority': False, 'migration_accepted': False, 'package_verified': False}
@@ -64,16 +116,28 @@ def review_proposal(host, read_scope):
         if not all(callable(getattr(host, method, None)) for method in
                    ('qualify_sigma_review', 'present_sigma_review', 'verify_and_consume_sigma_review')):
             return pending('authenticated_review_unavailable')
-        scope = deepcopy(read_scope())
-        if (type(scope) is not dict or set(scope) != {'engagement_id', 'scope_sha256', 'source_sha256',
-                                                       'target_sha256', 'route'}
-                or not _ref(scope['engagement_id']) or scope['route'] not in ROUTES
-                or not all(_pin(scope[k]) for k in ('scope_sha256', 'source_sha256', 'target_sha256'))):
+        policy = _policy(read_scope)
+        if not policy:
             return pending('current_converter_scope_required')
-        policy = {'protocol': PROTOCOL, 'scope': scope, 'nonce': secrets.token_hex(32),
-                  'expires_at': int(time.time()) + 600, 'choices': list(DECISIONS),
-                  'require': ['authenticated_reviewer', 'display_exact_proposal', 'current_converter_revision',
-                              'durable_single_use_receipt', 'review_only']}
+        scope = policy['scope']
+        inspection = None
+        if callable(getattr(host, 'inspect_sigma_review', None)):
+            inspection = _inspect(host, policy, read_scope)
+            if inspection not in ('ready_to_review', 'review_recorded'):
+                return pending(inspection)
+        # A converter with a durable ledger checks for a prior human event
+        # first. Never infer acceptance from local state or replay a consume.
+        resume = getattr(host, 'resume_sigma_review', None)
+        if resume is not None:
+            recorded = deepcopy(resume(deepcopy(policy)))
+            if recorded is not None:
+                if not _bound(recorded, policy, read_scope):
+                    return pending('reconcile_host_receipt')
+                return dict(base, status='review_already_recorded',
+                            review_status=DECISIONS[recorded['decision']],
+                            proposal_sha256=recorded['proposal_sha256'], receipt_sha256=recorded['receipt_sha256'])
+        if inspection == 'review_recorded':
+            return pending('reconcile_host_receipt')
         current = _current(host, policy)
         if not current or time.time() >= policy['expires_at']:
             return pending('converter_review_unavailable')
@@ -105,3 +169,44 @@ def review_proposal(host, read_scope):
     except Exception:
         # Host failures can contain private material. Never retry an uncertain redemption.
         return pending('reconcile_review_with_host')
+
+
+def prepare_package(host, read_scope, *, manifest_sha256=None):
+    """Request private preparation or read-only revalidation. Never display or decide a review."""
+    base = {'target_write_authority': False, 'migration_accepted': False, 'package_verified': False}
+
+    def pending(reason):
+        return dict(base, status='package_pending', reason=reason)
+
+    try:
+        verify = manifest_sha256 is not None
+        operation = 'verify' if verify else 'prepare'
+        action = getattr(host, operation + '_sigma_package', None)
+        resume = getattr(host, 'resume_sigma_review', None)
+        if not callable(action) or not callable(resume) or (verify and not _pin(manifest_sha256)):
+            return pending('qualified_package_host_required')
+        policy = _policy(read_scope)
+        if not policy:
+            return pending('current_converter_scope_required')
+        event = deepcopy(resume(deepcopy(policy)))
+        if not _bound(event, policy, read_scope) or event['decision'] != 'accept':
+            return pending('accepted_current_review_required')
+        request = {'operation': operation, 'policy': policy, 'manifest_sha256': manifest_sha256,
+                   'receipt_sha256': event['receipt_sha256'], 'proposal_sha256': event['proposal_sha256']}
+        result = deepcopy(action(deepcopy(request)))
+        if (type(result) is not dict or set(result) != {'binding_sha256', 'package_id', 'manifest_sha256',
+                'synthetic', 'validation', 'migration_accepted', 'target_write_authority'}
+                or result['binding_sha256'] != digest(request)
+                or not _pin(result['manifest_sha256']) or (verify and result['manifest_sha256'] != manifest_sha256)
+                or type(result['package_id']) is not str
+                or not re.fullmatch(r'package-[0-9]{6,}-[0-9a-f]{12}', result['package_id'])
+                or type(result['synthetic']) is not bool or result['target_write_authority'] is not False
+                or result['migration_accepted'] is not False or not _bound(event, policy, read_scope)):
+            return pending('reconcile_package_with_host')
+        if result['validation'] != 'offline_preflight_passed':
+            return pending('resolve_package_validation')
+        return dict(base, status='package_verified' if verify else 'package_prepared', package_verified=True,
+                    package_id=result['package_id'], manifest_sha256=result['manifest_sha256'],
+                    synthetic=result['synthetic'], live_validation='not_performed')
+    except Exception:
+        return pending('reconcile_package_with_host')

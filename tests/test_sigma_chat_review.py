@@ -55,7 +55,104 @@ class Host:
                 **self.change_proof}
 
 
+class PackageHost(Host):
+    def __init__(self, decision='accept'):
+        super().__init__(decision)
+        self.actions, self.extra = [], {}
+
+    def resume_sigma_review(self, policy):
+        return {'binding_sha256': chat.digest(policy), 'decision': self.decision,
+                'proposal_sha256': chat.digest(self.proposal), 'receipt_sha256': 'e' * 64}
+
+    def prepare_sigma_package(self, request):
+        self.actions.append(request)
+        return {'binding_sha256': chat.digest(request), 'package_id': 'package-000005-0123456789ab',
+                'synthetic': True, 'validation': 'offline_preflight_passed', 'manifest_sha256': 'f' * 64,
+                'target_write_authority': False, 'migration_accepted': False, **self.extra}
+
+    verify_sigma_package = prepare_sigma_package
+
+
 class Review(unittest.TestCase):
+    def test_readiness_uses_the_current_saved_scope_without_a_prompt(self):
+        host = Host()
+        self.assertEqual(chat.review_status(None, SCOPE.copy)['status'], 'authenticated_review_unavailable')
+        for state in ('sign_in_required', 'assignment_required', 'private_form_unavailable',
+                      'proposal_too_large', 'review_in_progress', 'review_verification_required'):
+            host.inspect_sigma_review = lambda p: {'binding_sha256': chat.digest(p), 'state': state}
+            self.assertEqual(chat.review_status(host, SCOPE.copy)['status'], state)
+            self.assertEqual(chat.review_proposal(host, SCOPE.copy)['reason'], state)
+        self.assertFalse(host.shown or host.spent)
+        host.inspect_sigma_review = lambda p: {'binding_sha256': chat.digest(p), 'state': 'ready_to_review'}
+        self.assertEqual(chat.review_status(host, SCOPE.copy)['status'], 'ready_to_review')
+        self.assertFalse(host.shown)
+        self.assertEqual(chat.review_proposal(host, SCOPE.copy)['status'], 'proposal_accepted')
+
+    def test_status_does_not_reveal_host_data_or_allow_a_changed_scope(self):
+        host = Host()
+        for response in (lambda p: {'binding_sha256': chat.digest(p), 'state': 'private-user'},
+                         lambda p: {'binding_sha256': '0' * 64, 'state': 'ready_to_review'},
+                         lambda p: {'binding_sha256': chat.digest(p), 'state': 'ready_to_review', 'secret': 'private'},
+                         lambda p: (_ for _ in ()).throw(ValueError('private'))):
+            host.inspect_sigma_review = response
+            result = chat.review_status(host, SCOPE.copy)
+            self.assertEqual(result['status'], 'review_verification_required')
+            self.assertNotIn('private', str(result))
+            self.assertEqual(chat.review_proposal(host, SCOPE.copy)['status'], 'review_pending')
+        host.inspect_sigma_review = lambda p: {'binding_sha256': chat.digest(p), 'state': 'ready_to_review'}
+        scopes = iter([SCOPE, dict(SCOPE, source_sha256='4' * 64)])
+        self.assertEqual(chat.review_status(host, lambda: next(scopes))['status'], 'review_verification_required')
+        self.assertFalse(host.shown)
+
+    def test_existing_form_result_cannot_prompt_again_or_authorize_on_its_own(self):
+        host = PackageHost('reject')
+        host.inspect_sigma_review = lambda p: {'binding_sha256': chat.digest(p), 'state': 'review_recorded'}
+        self.assertEqual(chat.review_status(host, SCOPE.copy)['status'], 'review_recorded')
+        self.assertEqual(chat.review_proposal(host, SCOPE.copy)['review_status'], 'proposal_rejected')
+        host.resume_sigma_review = lambda p: None
+        self.assertEqual(chat.review_proposal(host, SCOPE.copy)['reason'], 'reconcile_host_receipt')
+        self.assertFalse(host.shown or host.spent)
+
+    def test_local_preparation_reuses_the_exact_choice_without_asking_again(self):
+        host = PackageHost()
+        package = chat.prepare_package(host, SCOPE.copy)
+        self.assertEqual(package['status'], 'package_prepared')
+        self.assertTrue(package['synthetic'])
+        self.assertFalse(package['migration_accepted'] or package['target_write_authority'])
+        verified = chat.prepare_package(host, SCOPE.copy, manifest_sha256=package['manifest_sha256'])
+        self.assertEqual(verified['status'], 'package_verified')
+        self.assertEqual([r['operation'] for r in host.actions], ['prepare', 'verify'])
+        self.assertFalse(host.shown or host.spent)
+
+    def test_missing_rejected_or_stale_review_cannot_prepare(self):
+        for decision in ('reject', 'request_changes', 'unrecognized'):
+            host = PackageHost(decision)
+            result = chat.prepare_package(host, SCOPE.copy)
+            self.assertEqual(result['status'], 'package_pending')
+            self.assertFalse(host.actions or host.shown)
+        host = PackageHost()
+        scopes = iter([SCOPE, dict(SCOPE, target_sha256='1' * 64)])
+        self.assertFalse(chat.prepare_package(host, lambda: next(scopes))['package_verified'])
+        self.assertFalse(host.actions)
+        for unsupported in (Host(), None):
+            self.assertFalse(chat.prepare_package(unsupported, SCOPE.copy)['package_verified'])
+
+    def test_package_proof_is_bound_and_errors_are_minimized(self):
+        for extra in ({'binding_sha256': '0' * 64}, {'target_write_authority': True},
+                      {'validation': 'blocked'}, {'synthetic': 1}, {'package_id': '../private'},
+                      {'private': 'private-material'}, {'manifest_sha256': 'b' * 64}):
+            host = PackageHost()
+            host.extra = extra
+            result = chat.prepare_package(host, SCOPE.copy, manifest_sha256='f' * 64)
+            self.assertFalse(result['package_verified'])
+            self.assertNotIn('private', str(result))
+        with patch.object(host, 'prepare_sigma_package', side_effect=TimeoutError('private')) as attempt:
+            result = chat.prepare_package(host, SCOPE.copy)
+            attempt.assert_called_once()
+            self.assertFalse(result['package_verified'])
+            self.assertNotIn('private', str(result))
+
+
     def pending(self, host):
         result = chat.review_proposal(host, SCOPE.copy)
         self.assertEqual(result['status'], 'review_pending')
@@ -153,6 +250,37 @@ class Review(unittest.TestCase):
             host = Host()
             host.change_proof[key] = value
             self.pending(host)
+
+    def test_authenticated_recovery_never_repeats_a_decision(self):
+        for decision, status in chat.DECISIONS.items():
+            host = Host()
+            host.resume_sigma_review = lambda policy: {
+                'binding_sha256': chat.digest(policy), 'decision': decision,
+                'proposal_sha256': chat.digest(host.proposal), 'receipt_sha256': 'e' * 64}
+            result = chat.review_proposal(host, SCOPE.copy)
+            self.assertEqual(result['status'], 'review_already_recorded')
+            self.assertEqual(result['review_status'], status)
+            self.assertFalse(any(result[k] for k in ('target_write_authority', 'migration_accepted',
+                                                     'package_verified')))
+            self.assertEqual((host.shown, host.spent), ([], set()))
+
+    def test_unresolved_ledger_never_opens_a_second_prompt(self):
+        host = Host()
+        def recover(policy):
+            return {'binding_sha256': chat.digest(policy), 'decision': 'accept',
+                    'proposal_sha256': chat.digest(host.proposal), 'receipt_sha256': 'e' * 64}
+        for change in ({'binding_sha256': 'a' * 64}, {'reviewer_ref': 'private-ref'},
+                       {'receipt_sha256': False}, {'decision': 'publish'}):
+            host.resume_sigma_review = lambda policy: {**recover(policy), **change}
+            self.pending(host)
+        host.resume_sigma_review = recover
+        with patch.object(host, 'resume_sigma_review', side_effect=TimeoutError('private')):
+            self.pending(host)
+        changed = iter([SCOPE, dict(SCOPE, engagement_id='new')])
+        self.assertEqual(chat.review_proposal(host, lambda: next(changed))['status'], 'review_pending')
+        self.assertFalse(host.shown or host.spent)
+        host.resume_sigma_review = lambda policy: None
+        self.assertEqual(chat.review_proposal(host, SCOPE.copy)['status'], 'proposal_accepted')
 
     def test_cancel_and_unknown_receipt_do_not_retry_or_leak(self):
         host = Host()

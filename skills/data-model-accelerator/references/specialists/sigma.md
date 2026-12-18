@@ -138,6 +138,51 @@ or use the existing OAA `sigma_review_proposal` action once. The coordinator's
 selection and decision. Use the converter's canonical JSON hashes. Keep
 `reuse_existing` on its existing verified baseline.
 
+When supported, the coordinator can use `review_status(host, read_scope)` or
+OAA’s argument-free `sigma_review_status` to check readiness before review.
+The review action also checks automatically. Keep this out of worker tasks.
+
+For a managed MCP session, the embedding can use
+`omni_migrator.prepush.mcp_review.bind_mcp_review_host` with its signed-in
+session, approved private form channel and assigned converter. Keep the
+converter behind the qualified host. Only a client verified to show the full
+proposal as inert text in a private user control is eligible. Never infer
+eligibility from the presence of a connector.
+
+| Status | What to do in chat |
+| --- | --- |
+| `ready_to_review` | Show the private form once when the user is ready. |
+| `review_recorded` | Recover the original decision through the review action. Do not display a second form. |
+| `sign_in_required` | Explain that the current session is signed out. Resume after sign-in with the same assigned account. |
+| `assignment_required` | Keep the proposal pending for the assigned reviewer. |
+| `private_form_unavailable`, `proposal_too_large` | Explain that the full proposal needs a supported private review session. Do not paste or abbreviate it. |
+| `review_in_progress` | Return to the open form. After an interruption, check status again before another attempt. |
+| `review_verification_required` | Keep the run and ask the host operator to reconcile its review record. |
+
+**Accept proposal** records the decision only. **Reject proposal** and
+**Request changes** keep package preparation blocked. Closing the control
+defers the decision. Do not open it again until the user asks. Troubleshoot
+review access in chat. Never ask for another API key, an approval file or a
+terminal command to resolve it.
+
+On resume use the same host-selected run and scope as OAA. A qualified host can
+bind `omni_migrator.prepush.review_authority.bind_review_host` to the same
+private run, converter pin, signed-in reviewer and durable host ledger. Keep the converter outside DMA.
+The optional `resume_sigma_review(policy)` checks the service before showing a
+prompt. For `review_already_recorded`, summarize `review_status`, respect any
+rejection or requested changes and do not ask twice. An uncertain lookup stays
+pending. This is independent of API setup, and requires no new credentials.
+
+If the user wants private package preparation, keep the existing coordinator.
+For a joint artifact workflow use OAA’s argument-free `sigma_prepare_package`
+after its design checkpoint. For DMA-managed work the trusted coordinator
+can call `prepare_package(host, read_scope)` after its own workflow checks.
+Both require the host’s current permission to prepare and a verified acceptance
+for the same scope. Never ask for a second review. Use the same helper with
+`manifest_sha256` for verification only. Respect `package_pending`, preserve the
+run and explain what is missing in chat. A verified local package cannot
+authorize an export, deployment or publication. Keep synthetic labels visible.
+
 Only a host and converter supporting `sigma-chat-review.v1` may present the
 exact proposal, authenticate the reviewer and verify and consume the bound
 one-use receipt. Ordinary chat, user names and files cannot authorize review.
