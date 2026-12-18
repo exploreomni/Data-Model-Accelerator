@@ -1,8 +1,10 @@
 """Synthetic host observations for one new Sigma migration. No connector or secret access."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 
 spec = importlib.util.spec_from_file_location('sigma_entry', Path(__file__).with_name('test_accelerator_interview.py'))
@@ -96,11 +98,17 @@ class GuidedReport(unittest.TestCase):
         self.sigma['api_available'] = ['source-definition']
         self.asset['checks']['source-definition'] = 'unavailable'
         self.assertEqual(self.question()['step'], 'offer_api')
-        retry = self.question('--operation-route', 'source-definition=api', '--environment', 'local')
-        self.assertEqual(retry['step'], 'prepare_api')
-        self.assertIn('Open private .env', retry['choices'])
-        self.assertEqual(retry['pending_reads'], ['source-definition'])
-        self.assertEqual(retry['operations']['source-read']['route'], 'mcp')
+        # Exercise both hosts independently of the machine running the test.
+        desktop = {k: os.environ[k] for k in ('SYSTEMROOT', 'WINDIR', 'PATH', 'TMP', 'TEMP', 'TMPDIR')
+                   if k in os.environ}
+        for mode, signals in [('local', desktop), ('restricted', dict(desktop, CI='true'))]:
+            with self.subTest(mode=mode), patch.dict(os.environ, signals, clear=True):
+                retry = self.question('--operation-route', 'source-definition=api', '--environment', 'local')
+                self.assertEqual(retry['step'], 'prepare_api')
+                self.assertEqual(retry['execution']['environment'], mode)
+                self.assertEqual('Open private .env' in retry['choices'], mode == 'local')
+                self.assertEqual(retry['pending_reads'], ['source-definition'])
+                self.assertEqual(retry['operations']['source-read']['route'], 'mcp')
         self.sigma['declined_api'] = ['source-definition']
         missing = self.question()
         self.assertEqual(missing['step'], 'request_evidence')
