@@ -552,7 +552,10 @@ def migration_review_actions(context, host):
     spec = importlib.util.spec_from_file_location('_entry_lightdash', Path(__file__).with_name('lightdash_migration.py'))
     pilot = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pilot)
-    return pilot.review_actions(context, host)
+    actions = pilot.review_actions(context, host)
+    if actions and callable(getattr(host, 'authorize_lightdash_validation', None)):
+        actions.update(pilot._sibling('lightdash_validation').actions(host, context))
+    return actions
 
 
 def _sigma_report(report):
@@ -823,7 +826,8 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
                  and not any(side.get('consent') for side in connections.values()))
     if guided and platform == 'lightdash':
         result['pilot'] = dict(source='lightdash', read_only=True, guide='references/lightdash-migration.md',
-                               stages=['inventory', 'confirmed_scope', 'model_review', 'content_proposal', 'private_review'],
+                               stages=['inventory', 'confirmed_scope', 'model_review', 'content_proposal', 'private_review',
+                                       'read_only_validation'],
                                target_write_authority=False)
         if not connections and selection is None:
             selection = 'single'
