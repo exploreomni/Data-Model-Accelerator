@@ -368,7 +368,7 @@ WINDOWS_RUNNER = {'model-update', 'dashboard-write', 'app-write', 'publish', 'qu
 # Platforms are independent of connectors, product availability and delivery surfaces.
 BI_SOURCES = {
     'businessobjects':'SAP BusinessObjects', 'cognos':'IBM Cognos Analytics', 'crystal':'Crystal Reports',
-    'domo':'Domo', 'hex':'Hex', 'looker':'Looker', 'metabase':'Metabase',
+    'domo':'Domo', 'hex':'Hex', 'lightdash':'Lightdash', 'looker':'Looker', 'metabase':'Metabase',
     'microstrategy':'MicroStrategy / Strategy', 'periscope':'Periscope / Sisense CDT',
     'powerbi':'Power BI', 'powerbi_paginated':'Power BI paginated', 'qlik':'Qlik Cloud / Sense',
     'sigma':'Sigma', 'ssrs':'SSRS', 'tableau':'Tableau', 'thoughtspot':'ThoughtSpot', 'webfocus':'WebFOCUS',
@@ -767,13 +767,19 @@ def _migration_configuration(result, saved, route, overrides, single, account_pi
     return plan
 
 
-def migration_interview(source, connections, needs, observed, route, overrides, *, guided=False, environment='auto'):
+def migration_interview(source, connections, needs, observed, route, overrides, *, guided=False, environment='auto',
+                        intent='migration'):
     """Plan one next question. Tool inventory comes from the agent's actual host registry."""
     result = {'authorizes_read':False, 'authorizes_write':False, 'verified_access':False}
     if source is None:
-        return dict(result, step='choose_source', choices=dict(SOURCES), model_sources=list(MODEL_SOURCES),
+        choices = dict(SOURCES)
+        if intent != 'migration':
+            choices.pop('lightdash')
+        return dict(result, step='choose_source', choices=choices, model_sources=list(MODEL_SOURCES),
                     message='Which BI platform are you moving from? Choose a source or type its name.'), observed
     platform = platform_id(source)
+    if platform == 'lightdash' and intent != 'migration':
+        platform = 'other'
     if connections is None:
         connections = {}
     sigma = guided and platform == 'sigma'
@@ -804,6 +810,11 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
     # precedence. Preserve in-progress interviews from earlier clients.
     new_sigma = (sigma and selection is None and not preferences
                  and not any(side.get('consent') for side in connections.values()))
+    if guided and platform == 'lightdash':
+        result['pilot'] = dict(source='lightdash', read_only=True, guide='references/lightdash-migration.md',
+                               stages=['inventory', 'confirmed_scope', 'model_review'], target_write_authority=False)
+        if not connections and selection is None:
+            selection = 'single'
     if report is None and (selection == 'single' or new_sigma):
         return dict(result, source=platform, step='choose_report',
                     message=f'Which {SOURCES[platform]} report would you like to move? Share its name or link, '
@@ -861,6 +872,8 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
                                'When you’re ready, share the name or link of the Sigma report you want to move.')
     elif selection == 'selected' and question['step'] == 'scope':
         question['message'] = 'Keep the review to the selected report and its dependencies.'
+    if platform == 'lightdash' and guided and question['step'] == 'scope' and selection != 'selected':
+        question['message'] = 'Which Lightdash project, space or reports should I include in the read-only inventory?'
     if question['step'] == 'prepare_api':
         question['message'] += ' ' + result['execution']['message']
         question['choices'] = (['Open private .env'] if 'private_env' in result['execution']['methods'] else [])

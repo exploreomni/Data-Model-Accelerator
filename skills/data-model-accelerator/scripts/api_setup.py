@@ -17,6 +17,7 @@ KEYS = {
     'sigma': ('SIGMA_CLIENT_ID', 'SIGMA_CLIENT_SECRET'),
     'omni': ('OMNI_API_TOKEN',),
     'looker': ('LOOKER_ACCESS_TOKEN',),
+    'lightdash': ('LIGHTDASH_API_KEY',),
     'tableau': ('TABLEAU_SESSION_TOKEN',),
     'hex': ('HEX_ACCESS_TOKEN',),
     'powerbi': ('POWERBI_ACCESS_TOKEN', 'FABRIC_ACCESS_TOKEN'),

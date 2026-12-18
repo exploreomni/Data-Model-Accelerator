@@ -88,11 +88,13 @@ A missing companion does not block a standalone task or invalidate a saved run. 
 
 Only use this section for migrations, including refactoring before migration. Reuse the named source or saved selection. If unknown, ask **“Which BI platform are you moving from?”** Show the entire `interview.choices` catalog and accept free text. Use these groups if the helper is unavailable.
 
-- **BI tools and reports** include SAP BusinessObjects, IBM Cognos Analytics, Crystal Reports, Domo, Hex, Looker, Metabase, MicroStrategy / Strategy, Periscope / Sisense CDT, Power BI, Power BI paginated, Qlik Cloud / Sense, Sigma, SSRS, Tableau, ThoughtSpot and WebFOCUS.
+- **BI tools and reports** include SAP BusinessObjects, IBM Cognos Analytics, Crystal Reports, Domo, Hex, Lightdash, Looker, Metabase, MicroStrategy / Strategy, Periscope / Sisense CDT, Power BI, Power BI paginated, Qlik Cloud / Sense, Sigma, SSRS, Tableau, ThoughtSpot and WebFOCUS.
 - **Model and data sources** include BigQuery, ClickHouse, Coalesce, Databricks, dbt, Microsoft Fabric, MotherDuck, Redshift, Snowflake and SQL Server / T-SQL.
 - **Other or unsure** accepts the person's description. Preserve it in the project and use reviewed evidence until the correct adapter is identified.
 
 The list identifies source types. Some paths require supplied exports or model evidence. Do not limit it to installed connectors, special destination rules or example platforms. Naming a source never selects an importer or destination.
+
+For a **new Lightdash migration** use the [read-only Lightdash pilot](lightdash-migration.md). Ask which report or project first. Confirm the selected accounts and scope, offer optional browser QA and a prefilled tracker, and keep one coordinator. Hand the confirmed selection to DMA for model and access review. Stop before building or publishing. Keep any earlier “Other” project on its saved path.
 
 ### Start with the report
 
