@@ -129,6 +129,23 @@ shared dependencies so a smaller pilot does not shrink the source accounting.
 
 ## Escalation and boundaries
 
+**Converter proposal review belongs to the coordinator.** Reuse the current
+engagement. The qualified host can call the shared
+[`review_proposal(host, read_scope)`](../../scripts/sigma_chat_review.py)
+or use the existing OAA `sigma_review_proposal` action once. The coordinator's
+`read_scope` callback must reread the saved `engagement_id`, selected `route`,
+`source_sha256`, `target_sha256` and `scope_sha256` covering the current
+selection and decision. Use the converter's canonical JSON hashes. Keep
+`reuse_existing` on its existing verified baseline.
+
+Only a host and converter supporting `sigma-chat-review.v1` may present the
+exact proposal, authenticate the reviewer and verify and consume the bound
+one-use receipt. Ordinary chat, user names and files cannot authorize review.
+If the host or converter cannot do this, retain the run and explain the pending
+review in chat. Never ask for a command, submit a decision for the user or
+call internal Session methods. Review grants no build, write or publication
+rights and does not replace package checks.
+
 Request coordinator review for ambiguous ownership or grain, conflicting business
 definitions, unbound custom SQL, dynamic/control-dependent behavior, unknown
 permissions, lookup/window semantics, writeback/input tables, actions and

@@ -41,7 +41,7 @@ If you opened the shared parent folder and “Start Omni” doesn’t bring up t
 
 [How the shared guide works](skills/data-model-accelerator/references/start-omni.md) · [Local and Windows setup](skills/data-model-accelerator/references/local-setup.md)
 
-For a migration, confirm your source and Omni accounts. If a connection lacks a capability, the assistant can help you [set up API access privately](skills/data-model-accelerator/references/api-setup.md). Keep credentials out of chat.
+For a migration, confirm your source and Omni accounts. If a connection lacks a capability, the assistant can help you [set up API access privately](skills/data-model-accelerator/references/api-setup.md). Answer questions in chat. For API setup the assistant opens a private `.env` file in Notepad or TextEdit. Fill the blank fields, save and tell the assistant **Saved**. Keep credentials out of chat.
 
 **Windows preview for maintainers** — From the adjacent Omni Artifact Accelerator checkout, run `.\tests\Test-AcceleratorParity.ps1` on a controlled Windows 11 x64 client. The [paired test guide](https://github.com/exploreomni/Omni-Artifact-Accelerator/blob/main/docs/windows-parity-tests.md) covers both checkouts, read-only governance, native locks, delivery verification, supervised evidence and release rollback. For a standalone check, use approved native Python with `-I -S -B tests/native_windows_guided_smoke.py` and `-I -S -B tests/native_windows_delivery_smoke.py` from this checkout. Live operations and the signed model runtime have separate requirements.
 

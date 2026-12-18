@@ -130,6 +130,11 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
     if inspect_root is None:
         overrides = module.operation_routes(route, source_route, omni_route, operation_route)
         if interview is not None and result['pair'] != 'entry_mismatch':
+            # Verifier hashes are data. Never import a peer's setup code.
+            hashes = [result[k]['profile_hashes'] for k in NAMES if result[k]['status'] == 'ready']
+            if any(not all(row) or row != hashes[0] for row in hashes):
+                result['profile_mismatch'] = True
+                return result, None
             source, connections, guided, environment = interview
             guidance, observed = module.migration_interview(source, connections, need, observed, route, overrides,
                                                            guided=guided, environment=environment)
@@ -327,6 +332,10 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     if intent == 'resume':
         return dict(result, next_action='resume_existing',
                     message='Use the named project and its original version. Ask for its location only if missing.')
+    if setup.get('profile_mismatch'):
+        return dict(result, next_action='recover', pending_setup=list(NAMES),
+                    message='These copies have missing or different connection guides. Open the matching '
+                            'accelerator folders together. I’ll keep your saved work and can plan offline.')
     if paired and setup['pair'] == 'entry_mismatch':
         return dict(result, next_action='recover', pending_setup=list(NAMES),
                     message='Select matching copies of both accelerators. Keep local edits and the original project intact.')
@@ -380,6 +389,80 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         message = copy_help(unavailable[0]) + ' I can start with the available files. ' + message
     return dict(result, coordinator=owner, joint_assessment=review, next_action=next_action,
                 pending_setup=unavailable, message=message)
+
+
+def private_profile_step(result, connections, action, *, account, profile, origin, environment='auto'):
+    """Host-only action after an explicit chat choice. Never read values from chat.
+
+    The caller keeps the same private connection inventory across coordinators.
+    Saving adds only an unverified public binding for this one operation.
+    """
+    guide = result.get('interview', {})
+    op = guide.get('operation')
+    side = 'omni' if op == 'omni-read' else 'source'
+    inventory = connections.get(side, {})
+    if (result.get('intent') not in MIGRATIONS or result.get('next_action') == 'recover'
+            or guide.get('step') != 'prepare_api' or action not in ('open', 'saved')
+            or op not in inventory.get('api_available', ()) or op in inventory.get('declined_api', ())
+            or inventory.get('selected', {}).get(op) is not None
+            or any(item['id'] == account for item in inventory['accounts'])):
+        raise SetupSelectionError('Check the missing operation and selected account first.')
+    provider = 'omni' if side == 'omni' else guide['source']
+    # Loading is restricted to our own reviewed checkout. The interview
+    # cannot open a file, launch a process or confer a credential grant.
+    spec = importlib.util.spec_from_file_location('_setup', Path(__file__).with_name('accelerator_setup.py'))
+    setup = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(setup)
+    api = setup._api_helper()
+    if provider not in api.KEYS:
+        raise SetupSelectionError('No private profile is available for this connection.')
+    entry = dict(id=account, platform=provider, label=profile, operations=[op], route='api',
+                 api_profile=api.public_profile_reference(provider, profile, origin))
+    setup._side(dict(inventory, accounts=[*inventory['accounts'], entry]), side, guide['source'])
+    # An earlier restricted finding cannot be upgraded by an action. Always
+    # re-evaluate current session signals too, including on a retry.
+    previous = guide['execution']['environment']
+    answer = api.setup_action('prepare' if action == 'open' else 'check', provider, profile, origin,
+                              environment=environment if previous == 'local' else previous,
+                              open_local=action == 'open')
+    if answer.get('credentials_checked') is True:
+        inventory['accounts'].append(entry)
+        inventory.setdefault('selected', {})[op] = account
+        inventory.get('consent', {}).pop(op, None)
+        # A failed probe on the original connector says nothing about this one.
+        connections.get('report', {}).get('checks', {}).pop(op, None)
+    return answer
+
+
+def profile_arguments(result, destinations):
+    """Build only public flags for approved adapters from a fresh host interview.
+
+    destinations maps the requested read operations to their independently
+    established API origins. Never consume a handoff supplied by a project file.
+    Live authorization remains with each adapter.
+    """
+    interview = result.get('interview', {})
+    if (result.get('intent') not in MIGRATIONS or not destinations
+            or result.get('next_action') == 'recover'):
+        raise SetupSelectionError('Check the selected connections for this migration first.')
+    flags = {}
+    for operation, origin in destinations.items():
+        row = interview.get('operations', {}).get(operation, {})
+        if (row.get('status') not in ('verify_identity', 'reported_match')
+                or result['setup']['task']['operations'].get(operation, {}).get('status') != 'requires_verification'):
+            raise SetupSelectionError('Confirm the selected account for this read first.')
+        ref = row.get('api_profile')
+        if ref is None:
+            continue  # Existing MCP / managed credential, no local override.
+        omni = operation == 'omni-read'
+        if (row['route'] != 'api' or ref['origin'] != origin
+                or ref['provider'] != ('omni' if omni else interview['source'])):
+            raise SetupSelectionError('The selected account has changed. Check it again.')
+        flag = '--omni-api-profile' if omni else '--source-api-profile'
+        value = ref['profile'] if omni else ref['provider'] + '=' + ref['profile']
+        if flags.setdefault(flag, value) != value:
+            raise SetupSelectionError('Use separate connections for these reads.')
+    return [item for pair in flags.items() for item in pair]
 
 
 def diagnostic(result):

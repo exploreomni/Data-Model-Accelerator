@@ -96,6 +96,11 @@ class GuidedReport(unittest.TestCase):
         self.sigma['api_available'] = ['source-definition']
         self.asset['checks']['source-definition'] = 'unavailable'
         self.assertEqual(self.question()['step'], 'offer_api')
+        retry = self.question('--operation-route', 'source-definition=api', '--environment', 'local')
+        self.assertEqual(retry['step'], 'prepare_api')
+        self.assertIn('Open private .env', retry['choices'])
+        self.assertEqual(retry['pending_reads'], ['source-definition'])
+        self.assertEqual(retry['operations']['source-read']['route'], 'mcp')
         self.sigma['declined_api'] = ['source-definition']
         missing = self.question()
         self.assertEqual(missing['step'], 'request_evidence')

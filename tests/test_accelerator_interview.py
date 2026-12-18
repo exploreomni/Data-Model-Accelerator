@@ -275,7 +275,8 @@ class InterviewTests(unittest.TestCase):
             for side in (data['source'], data['omni']):
                 side['accounts'][0]['route'] = 'mcp' if route == 'auto' else route
             def ask():
-                return S.migration_interview(platform, data, (), (), route, {}, guided=guided)[0]
+                observed = ('runner:source-read', 'runner:omni-read') if route == 'cli' else ()
+                return S.migration_interview(platform, data, (), observed, route, {}, guided=guided)[0]
             prompt = ask()
             for side in ('source', 'omni'):
                 key = side + '-read'

@@ -45,6 +45,10 @@ class MigrationEnvironment(unittest.TestCase):
             self.assertFalse(response[key])
         if action != 'plan':
             self.assertEqual(response['status'], 'local_session_required')
+            self.assertEqual(response['next_action'], 'offer_managed_or_offline')
+        self.assertNotIn('api_profile', response)
+        if response['environment'] != 'local':
+            self.assertNotIn('Open private file', response['choices'])
         return response
 
     def assert_managed(self, result, expected):
@@ -69,8 +73,42 @@ class MigrationEnvironment(unittest.TestCase):
             expected = setup.migration_environment('local')
             self.assertEqual(setup.migration_environment(), expected)
             self.assertEqual(expected['environment'], 'local')
-            self.assertEqual(expected['methods'], ['host_secret_store', 'masked_local_prompt', 'private_env'])
+            self.assertEqual(expected['methods'], ['host_secret_store', 'private_env'])
+            self.assertIn('Open private file', self.command('plan')['choices'])
             self.assertEqual(self.command('plan', '--environment', 'local')['methods'], expected['methods'])
+
+    def test_gui_without_sessionname_requires_visible_active_local_console(self):
+        import ctypes as C
+        self.system.platform = 'win32'
+        self.process.name = 'nt'
+        self.process.getpid = lambda: 42
+        visible = self.mock('_visible_windows_station')
+        with patch.object(C, 'WinDLL', create=True) as dll:
+            kernel = dll.return_value
+            kernel.WTSGetActiveConsoleSessionId.return_value = 3
+
+            def current(pid, out):
+                self.assertEqual(pid, 42)
+                C.cast(out, C.POINTER(C.c_uint32))[0] = 3
+                return 1
+
+            kernel.ProcessIdToSessionId.side_effect = current
+            visible.return_value = True
+            self.assertEqual(setup.migration_environment()['environment'], 'local')
+            visible.return_value = False
+            self.assert_managed(setup.migration_environment(), 'unknown')
+            visible.return_value = True
+            for active in (0, 0xffffffff, 7):
+                kernel.WTSGetActiveConsoleSessionId.return_value = active
+                self.assert_managed(setup.migration_environment(), 'unknown')
+            dll.side_effect = PermissionError()
+            self.assert_managed(setup.migration_environment(), 'unknown')
+            dll.reset_mock()
+            for key, value, expected in [('SSH_TTY','yes','restricted'), ('CODEX_CLOUD','1','cloud'),
+                                         ('SESSIONNAME','RDP-Tcp','restricted'), ('SESSIONNAME','other','unknown')]:
+                self.process.environ = {key:value}
+                self.assert_managed(setup.migration_environment(), expected)
+            dll.assert_not_called()
 
     def test_cloud_signals_override_a_local_claim(self):
         self.system.platform = 'darwin'
@@ -80,7 +118,7 @@ class MigrationEnvironment(unittest.TestCase):
             self.assert_managed(setup.migration_environment(), 'cloud')
             self.assert_managed(self.command('plan', '--environment', 'local'), 'cloud')
             self.assert_managed(self.command('prepare', '--open-local'), 'cloud')
-            self.assert_managed(self.command('prepare', '--prompt-local', '--environment', 'local'), 'cloud')
+            self.assert_managed(self.command('prepare', '--open-local', '--environment', 'local'), 'cloud')
             self.assert_managed(self.command('check'), 'cloud')
 
     def test_restricted_sessions_block_before_any_profile_access(self):
@@ -100,10 +138,15 @@ class MigrationEnvironment(unittest.TestCase):
             with self.assertRaisesRegex(setup.SetupError, 'local_session_required'):
                 setup.prepare('sigma', 'shop', ARGS[-1], environment=mode, open_local=True)
 
-    def test_explicit_auto_requires_current_host_evidence(self):
-        self.assert_managed(self.command('prepare', '--environment', 'auto', '--open-local'), 'unknown')
-        self.assert_managed(self.command('prepare', '--environment', 'auto', '--prompt-local'), 'unknown')
-        self.assert_managed(self.command('check', '--environment', 'auto'), 'unknown')
+    def test_omitted_and_explicit_auto_require_current_host_evidence(self):
+        for options in ([], ['--environment', 'auto']):
+            for action in ('plan', 'prepare', 'check'):
+                self.assert_managed(self.command(action, *options), 'unknown')
+            self.assert_managed(self.command('prepare', '--open-local', *options), 'unknown')
+        with self.assertRaisesRegex(setup.SetupError, 'local_session_required'):
+            setup.prepare('sigma', 'shop', ARGS[-1], open_local=True)
+        for action in ('plan', 'prepare', 'check'):
+            self.assert_managed(setup.setup_action(action, 'sigma', 'shop', ARGS[-1]), 'unknown')
 
     def test_detector_does_not_enumerate_environment_or_inspect_credentials(self):
         class Signals(dict):
