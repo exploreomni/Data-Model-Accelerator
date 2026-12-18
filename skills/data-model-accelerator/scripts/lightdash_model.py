@@ -1,6 +1,7 @@
 """Compare pinned Lightdash and normalized Omni snapshots. Proposal only, no target client."""
 from collections import defaultdict
 from copy import deepcopy
+import importlib.util
 from pathlib import Path
 import re
 import sys
@@ -15,6 +16,10 @@ finally:
     sys.path.pop(0)
 if Path(source.__file__).resolve() != _scripts / 'source_adapters/lightdash.py':
     raise ImportError('lightdash.adapter_checkout_mismatch')
+
+_spec = importlib.util.spec_from_file_location('lightdash_evidence', _scripts / 'lightdash_evidence.py')
+evidence = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(evidence)
 
 digest = source.digest
 text = source.text
@@ -83,7 +88,40 @@ def _field_ids(node):
             yield from _field_ids(item)
 
 
-def _dependencies(assets, selected, blockers, sql_charts):
+def _qualified_tables(item, assets, explores, sql_charts):
+    """Capture lists nested tableName values too. Resolve only an unambiguous chart scope."""
+    charts = ([item] if item['asset_type'] == 'chart' else
+              [assets.get(dep, {}) for dep in item.get('dependencies', []) if dep.startswith('chart:')])
+    roots = set()
+    for chart in charts:
+        definition = chart.get('definition')
+        if type(definition) is not dict:
+            return {}
+        if chart.get('source_type') == 'sqlCharts':
+            binding = sql_charts.get(chart['asset_id'])
+            name = binding.get('explore') if type(binding) is dict else None
+        else:
+            query = definition.get('metricQuery')
+            if type(query) is not dict:
+                return {}
+            name = query.get('exploreName') or definition.get('tableName')
+        if not text(name):
+            return {}
+        roots.add(name)
+    if len(roots) != 1:
+        return {}
+    name = roots.pop()
+    if len(explores.get(name, [])) != 1:
+        return {}
+    tables = explores[name][0].get('tables')
+    if type(tables) is not dict:
+        return {}
+    nodes = charts if item['asset_type'] == 'chart' else charts + [item]
+    return {table: name for node in nodes for table, _ in _field_ids(node.get('definition'))
+            if text(table) and table != name and table in tables}
+
+
+def _dependencies(assets, selected, blockers, sql_charts, explores):
     # Bind SQL charts to an independently reviewed Explore. SQL stays in capture.
     _require(type(sql_charts) is dict, 'invalid_sql_bindings')
     bound_sql = {}
@@ -110,16 +148,18 @@ def _dependencies(assets, selected, blockers, sql_charts):
                     names = names + [dep[6:]]
                 else:
                     blockers.add('unsupported_dependency:' + key)
-            for name in names:
+            qualifiers = _qualified_tables(item, assets, explores, sql_charts)
+            scope = {qualifiers.get(name, name) for name in names}
+            for name in scope:
                 owners[name].add(root)
             definition = item.get('definition')
             if 'content_sha256' in item and digest(definition) != item['content_sha256']:
                 blockers.add('definition_pin_mismatch:' + key)
             for table, ref in _field_ids(definition):
-                if table is None and len(set(names)) == 1:
-                    table = names[0]
+                if table is None and len(scope) == 1:
+                    table = next(iter(scope))
                 if text(ref) and text(table) and table in names:
-                    references[table].add(('field', ref))
+                    references[qualifiers.get(table, table)].add(('field', ref, table))
                 else:
                     blockers.add('unresolved_filter_or_sort:' + key)
             if item['asset_type'] != 'chart':
@@ -142,10 +182,10 @@ def _dependencies(assets, selected, blockers, sql_charts):
                 record['assets'].add(root)
                 continue
             query = definition.get('metricQuery') if type(definition) is dict else None
-            if type(query) is not dict or len(set(names)) != 1:
+            if type(query) is not dict or len(scope) != 1:
                 blockers.add('unresolved_query:' + key)
                 continue
-            name = names[0]
+            name = next(iter(scope))
             for declared in [definition.get('tableName'), query.get('exploreName')]:
                 if declared is not None and declared != name:
                     blockers.add('query_scope_mismatch:' + key)
@@ -154,7 +194,7 @@ def _dependencies(assets, selected, blockers, sql_charts):
                 if type(fields) is not list or not all(map(text, fields)):
                     blockers.add('unsupported_query_field:' + key)
                 else:
-                    references[name].update((kind, ref) for ref in fields)
+                    references[name].update((kind, ref, name) for ref in fields)
             if not (query.get('dimensions') or query.get('metrics')):
                 blockers.add('unresolved_query:' + key)
         if not any(root in keys for keys in owners.values()):
@@ -186,18 +226,6 @@ def _warehouse(semantic, blockers):
     return models
 
 
-def _proof(row):
-    cases = row.get('checks')
-    if type(cases) is not dict:
-        return False
-    for name in ('allowed', 'denied', 'missing_attribute'):
-        check = cases.get(name)
-        if not (type(check) is dict and _pin(check.get('source_sha256'))
-                and check['source_sha256'] == check.get('target_sha256')):
-            return False
-    return True
-
-
 def _target_index(target):
     indexed = defaultdict(list)
     for section in ('definitions', 'access'):
@@ -211,7 +239,7 @@ def _target_index(target):
     return indexed
 
 
-def _match(record, indexed, revision_ok, blockers, proposals):
+def _match(record, indexed, revision_ok, blockers, proposals, wave, target):
     kind, sid = record['kind'], record['source_id']
     section = 'access' if kind == 'access' else 'definitions'
     matches = indexed.get((section, sid), [])
@@ -244,15 +272,9 @@ def _match(record, indexed, revision_ok, blockers, proposals):
     elif match.get('scope') != 'shared':
         blockers.add('unverified_scope:' + sid)
         return 'blocked'
-    if kind == 'access' and not _proof(match):
-        blockers.add('access_evidence_required:' + sid)
+    if kind in ('access', 'sql_chart') and not evidence.comparison_level(match, wave, target):
+        blockers.add(kind + '_evidence_required:' + sid)
         return 'blocked'
-    if kind == 'sql_chart':
-        parity = match.get('row_comparison')
-        if (type(parity) is not dict or not _pin(parity.get('source_sha256'))
-                or parity['source_sha256'] != parity.get('target_sha256') or not _proof(match)):
-            blockers.add('sql_chart_evidence_required:' + sid)
-            return 'blocked'
     if kind == 'join' and not _pin(match.get('fanout_sha256')):
         blockers.add('fanout_evidence_required:' + sid)
         return 'blocked'
@@ -270,15 +292,13 @@ def plan(inventory, wave, semantic, target):
     # Retained evidence must never mutate if the caller later edits a snapshot.
     semantic = deepcopy(semantic)
     blockers, mappings, proposals = set(), [], []
-    owners, references, bound_sql = _dependencies(
-        assets, selected, blockers, semantic.get('sql_charts', {}))
     if inventory.get('coverage') != 'complete' or inventory.get('issues'):
         blockers.add('partial_inventory')
     revision_ok = text(target.get('model_id')) and text(target.get('revision')) and _pin(target.get('revision_sha256'))
     if not revision_ok:
         blockers.add('target_revision_unverified')
     access = semantic.get('access')
-    if type(access) is not dict or not all(type(access.get(k)) is list for k in ('content_permissions', 'user_attributes')):
+    if not evidence.source_known(access):
         blockers.add('source_access_unknown')
     if (not text(semantic.get('timezone')) or type(semantic.get('fiscal_start_month')) is not int
             or not 1 <= semantic['fiscal_start_month'] <= 12):
@@ -291,6 +311,8 @@ def plan(inventory, wave, semantic, target):
         _require(type(explore) is dict and text(explore.get('name')), 'invalid_explore')
         explores[explore['name']].append(explore)
 
+    owners, references, bound_sql = _dependencies(
+        assets, selected, blockers, semantic.get('sql_charts', {}), explores)
     for name in sorted(owners):
         if len(explores[name]) != 1:
             blockers.add(('ambiguous_explore:' if explores[name] else 'missing_explore:') + name)
@@ -308,15 +330,16 @@ def plan(inventory, wave, semantic, target):
                        baseTable=explore['baseTable'], caseSensitive=explore.get('caseSensitive'),
                        null_handling=semantic.get('null_handling'), join_path_sha256=digest(paths),
                        table_scope_sha256=digest(tables))
-        aliases = defaultdict(int)
+        aliases = defaultdict(list)
         for row in entries:
             if row['field']:
                 for symbol in ('_', '.'):
                     ref = row['table'] + symbol + row['field']
-                    aliases[row['kind'], ref] += 1
-                    aliases['field', ref] += 1
-        for kind, ref in references[name]:
-            if aliases[kind, ref] != 1:
+                    aliases[row['kind'], ref].append(row['table'])
+                    aliases['field', ref].append(row['table'])
+        for kind, ref, qualifier in references[name]:
+            matches = aliases[kind, ref]
+            if len(matches) != 1 or qualifier not in (name, matches[0]):
                 blockers.add('unresolved_' + kind + ':' + name + ':' + ref)
         entries.append(dict(source_id=quote(name, safe='') + '/access', kind='access',
                             definition=dict(project=access, row_and_field_rules=policies,
@@ -339,7 +362,7 @@ def plan(inventory, wave, semantic, target):
                     blockers.add('dbt_table_unresolved:' + item['source_id'])
                 else:
                     item.update(origin='warehouse_dbt', dbt_id=uid, dbt_evidence=model['evidence'])
-            item['status'] = _match(item, indexed, revision_ok, blockers, proposals)
+            item['status'] = _match(item, indexed, revision_ok, blockers, proposals, wave, target)
             mappings.append(item)
     return dict(schema='lightdash-model-plan.v1', source_sha256=wave['source_sha256'],
                 semantic_sha256=wave['semantic_sha256'], target_sha256=wave['target_sha256'],

@@ -22,6 +22,7 @@ def _sibling(name):
 
 
 register = _sibling('migration_register')
+evidence = _sibling('lightdash_evidence')
 require = register.require
 
 
@@ -143,11 +144,14 @@ def resume(report, expected_report_sha256, expected_wave_sha256, context, invent
             or not report['mappings'] or not _pin(target.get('revision_sha256')) or not _text(target.get('revision'))
             or report.get('model_revision') != target['revision']
             or any(m.get('status') != 'reuse' for m in report['mappings']))
-    return dict(status='resolve_model_gaps' if held else 'review_reuse_evidence',
+    # Older DMA reports could claim reuse despite a failed or unexecuted role check.
+    level = None if held else evidence.recheck(report, current, semantic, target)
+    return dict(status='review_reuse_evidence' if level else 'resolve_model_gaps',
+                comparison_evidence=level or 'unverified',
                 coordinator=current['coordinator'], destination=current['destination'],
                 wave_sha256=expected_wave_sha256, report_sha256=expected_report_sha256,
                 selected=len(current['selected']), mappings=len(report['mappings']),
-                blockers=len(report['blockers']), proposals=len(report['proposals']),
+                blockers=len(report['blockers']) + int(not held and not level), proposals=len(report['proposals']),
                 needs_scope_confirmation=False, target_write_authority=False,
                 migration_accepted=False, native_validation='not_run')
 

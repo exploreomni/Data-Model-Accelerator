@@ -22,6 +22,7 @@ ACTIONS = ('review_status', 'resume_review', 'review_proposal')
 _STEPS = {
     **chat._STEPS,
     'resolve_model_gaps': 'Check the model and access evidence with the project owner before content review.',
+    'comparison_evidence_required': 'Ask the model owner for verified role and row comparisons for this revision before review.',
     'resolve_content_gaps': 'Resolve the flagged chart or interaction in the private proposal before review.',
     'preserve_analyst_changes': 'Keep the current Omni content. Compare the flagged changes with the owner before continuing.',
     'proposal_changes_requested': 'Revise the proposal and submit the new version for review.',
@@ -144,6 +145,8 @@ def _read(host, active):
     status = disposition(wave, recap, bindings, files)
     if status != 'ready_to_review':
         raise _Hold(status)
+    if recap['comparison_evidence'] != 'bound':
+        raise _Hold('comparison_evidence_required')
     need(proposal['status'] == status and current['live']['origin'] == current['publication']['origin']
          == bindings['origin'], 'lightdash.invalid_target')
     targets = {(d['asset_type'], d['asset_id']): d['destination'] for d in current['live']['documents']}
