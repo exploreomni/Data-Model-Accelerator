@@ -17,6 +17,10 @@ code can still be generated.
    `scope_ids`, `source_paths`, optional stage `task_id`). Plan stage work with its
    artifact root first. Call
    `guided_workflow.py work-bindings --run RUN --document CLAIM.json` for current pins.
+   Copy its `input_bindings` to the assignment and the packet request's `bindings`.
+   When the response includes `interview`, put that scoped object verbatim in the
+   packet request's top-level `interview`. Refresh bindings after a relevant correction.
+   Legacy runs without this member keep their saved context.
 3. Add `assignment` to the claim. Required fields are below. Keep `task_id` stable
    for the same logical task, change `attempt_id` for an actual restart, and revise
    the assignment only when scope, inputs, outputs or acceptance changes.

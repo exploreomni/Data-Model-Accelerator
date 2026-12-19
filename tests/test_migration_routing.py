@@ -49,6 +49,26 @@ class Routing(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_scoped_interview_reaches_the_same_coordinator(self):
+        goal = dict(id='preserve', status='confirmed', value='Keep filter behavior', ref='turn-2')
+        shared = guided.interview.handoff(dict(id=self.route['coordinator_id'], interview_log=[goal]))
+        self.start(interview=shared)
+        current = self.cli('interview', '--run', self.run_dir)
+        self.assertEqual(current['coordinator'], 'oaa')
+        self.assertIn('Keep filter behavior', json.dumps(current))
+        self.assertFalse(current['authorizes_write'])
+        saved = guided.load_engagement(self.run_dir)
+        self.assertIn('priority_domain', saved['readiness']['missing_answers'])
+        self.assertIn('OAA interview', current['questions'][0])
+        self.assertNotIn('report, or decision should we handle first', json.dumps(current))
+        self.assertEqual(len([a for a in saved['next_actions'] if a['id'].startswith('answer_')]), 1)
+        with self.assertRaisesRegex(ValueError, 'original coordinator'):
+            guided.interview_status(self.run_dir, dict(revision=current['revision'],
+                items=[dict(goal, value='Remove filters', ref='turn-3')]))
+        shared['items'][0]['value'] = 'Replace filters'
+        with self.assertRaises(ValueError):
+            routing.assess(dict(self.route, interview=shared))
+
     def test_check_before_intake_no_directory_for_reuse_unknown_or_missing_scope(self):
         route_path, checks = self.root / 'route.json', self.root / 'checks.json'
         self.route.update(gap_ids=[])

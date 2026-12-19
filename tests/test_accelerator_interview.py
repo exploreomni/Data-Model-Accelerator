@@ -43,29 +43,104 @@ class InterviewTests(unittest.TestCase):
             connections[side]['consent'] = {key:first['operations'][key]['consent_key']}
             connections[side]['accounts'][0]['identity'] = 'verified'
 
+    def test_next_question_honors_the_goal_and_what_is_already_known(self):
+        for role in self.entries:
+            report = self.cli(role, '--intent', 'migration', '--report-needed')
+            self.assertEqual(report['interview']['step'], 'choose_report')
+            self.assertNotIn('source', report['interview'])
+            self.assertFalse(report['interview']['authorizes_read'])
+            for choice, phrase in [('preserve', 'stay the same'), ('audience', 'relies'), ('review', 'your answers')]:
+                next_step = self.cli(role, '--intent', 'refactor', '--refactor-next', choice)
+                self.assertIn(phrase, next_step['message'])
+                self.assertNotIn('interview', next_step)
+                self.assertFalse(next_step['created_project'])
+
     def test_plain_language_goals_and_full_source_question_from_each_host(self):
         expected = ['Show me around with sample data', 'Move my existing reports to Omni',
-                    'Clean up my data and reports before moving them', 'Build something new in Omni',
+                    'Improve existing data or reports', 'Build something new in Omni',
                     "I'm not sure. Help me decide."]
         for host in ('claude_code','codex','cursor'):
             for role in self.entries:
                 with self.subTest(host=host, role=role):
                     welcome = self.cli(role, '--host', host)
+                    self.assertEqual(welcome['message'], 'Welcome to Omni Accelerators! What would you like to do?')
                     self.assertEqual(list(welcome['choices'].values()), expected)
                     migration = self.cli(role, '--host', host, '--intent', 'migration')
                     question = migration['interview']
                     self.assertEqual(question['step'], 'choose_source')
                     self.assertEqual(question['choices'], S.SOURCES)
+                    self.assertTrue(question['choices_on_request'])
+                    self.assertEqual(question['message'], 'Which tool do you use today?')
+                    self.assertNotIn('guide', question)
+                    self.assertNotIn('pilot', question)
                     self.assertTrue(set('businessobjects cognos crystal domo hex looker metabase microstrategy '
                                         'periscope powerbi powerbi_paginated qlik sigma ssrs tableau thoughtspot '
                                         'webfocus other'.split()) <= set(question['choices']))
                     self.assertNotIn('operations', question)
 
+    def test_unclear_source_pauses_before_account_inspection_or_playbook(self):
+        connections = {'source': {'accounts': [dict(self.accounts()['source']['accounts'][0],
+                                                    platform='lightdash')]}}
+        replies = ('Lightdash or Tableau', 'Tableau / Lightdash', 'Power BI and Qlik', 'dbt Snowflake',
+                   'my reports, maybe Sigma', 'not sure', 'Other or unsure', 'Unknown or Tableau')
+        with patch.object(S, '_side', side_effect=AssertionError('inspected accounts')), \
+                patch.object(S, '_api_helper', side_effect=AssertionError('loaded API helper')):
+            for intent in ('migration', 'pre-migration-refactor'):
+                for name in (None, *replies):
+                    with self.subTest(intent=intent, source=name):
+                        question, _ = S.migration_interview(name, connections, (), (), 'auto', {},
+                                                            guided=True, intent=intent)
+                        self.assertEqual(question['step'], 'choose_source' if name is None else 'clarify_source')
+                        self.assertEqual(question['choices'], S.SOURCES)
+                        self.assertFalse(question['authorizes_read'] or question['authorizes_write'])
+                        for key in ('operations', 'source', 'pilot', 'guide', 'configuration', 'execution'):
+                            self.assertNotIn(key, question)
+                        self.assertNotIn('Retail', json.dumps(question))
+        for role in self.entries:
+            result = self.cli(role, '--intent', 'migration', '--source', replies[0])
+            self.assertEqual(result['message'], 'Which report or source should we focus on first?')
+            self.assertNotIn('operations', result['interview'])
+
+    def test_cleanup_preserves_explicit_sources_without_starting_migration(self):
+        for name, label in S.SOURCES.items():
+            if name == 'other':
+                continue
+            question, _ = S.migration_interview(label, {}, (), (), 'auto', {}, guided=True,
+                                                intent='pre-migration-refactor')
+            self.assertEqual(question['source'], name)
+            self.assertEqual(question['step'], 'inspect_tools')
+            for key in ('configuration', 'pilot', 'guide', 'execution'):
+                self.assertNotIn(key, question)
+        for role in self.entries:
+            cleanup = self.cli(role, '--intent', 'pre-migration-refactor', '--source', 'Lightdash')
+            self.assertEqual(cleanup['interview']['source'], 'lightdash')
+            self.assertNotIn('pilot', cleanup['interview'])
+            self.assertTrue(cleanup['joint_assessment']['review_only'])
+            migration = self.cli(role, '--intent', 'migration', '--source', 'Lightdash')
+            self.assertEqual(migration['interview']['pilot']['guide'], 'references/lightdash-migration.md')
+            self.assertEqual(migration['interview']['step'], 'choose_report')
+
+    def test_shared_guide_defers_source_specific_instructions(self):
+        refs = fixtures.SCRIPTS.parent / 'references'
+        guide = (refs / 'start-omni.md').read_text(encoding='utf-8')
+        for vendor in ('lightdash', 'sigma'):
+            self.assertNotIn(vendor, guide.lower())
+        self.assertIn('(interview-decisions.md)', guide)
+        readme = (fixtures.SCRIPTS.parents[2] / 'README.md').read_text(encoding='utf-8')
+        intro = readme.split('### ', 1)[0].lower()
+        for vendor in ('lightdash', 'sigma'):
+            self.assertNotIn(vendor, intro)
+        self.assertIn('improve existing work', intro)
+        self.assertIn('(source-catalog.md)', guide)
+        catalog = (refs / 'source-catalog.md').read_text(encoding='utf-8')
+        for label in S.SOURCES.values():
+            self.assertIn(label, catalog)
+
     def test_unsure_is_a_conversation_without_setup_or_access(self):
         for role in self.entries:
             first = self.cli(role, '--intent', 'unsure')
             self.assertEqual(first['next_action'], 'clarify_goal')
-            self.assertEqual(set(first['choices']), {'tour', 'migration', 'pre-migration-refactor', 'net-new'})
+            self.assertEqual(set(first['choices']), {'tour', 'migration', 'refactor', 'net-new'})
             self.assertFalse(first['authorizes_read'] or first['paired_assessment'])
             self.assertNotIn('setup', first)
             self.assertNotIn('interview', first)

@@ -11,7 +11,9 @@ Do not start an engagement for repository maintenance or unrelated questions.
 
 For “Show me around” or a sample, follow the interactive tour in Start Omni. Show one fictional step, wait for a choice, and keep the tour in chat. Leave the tour on request. Discard sample choices before real setup.
 
-For “I’m not sure,” ask what the team wants to do and recommend one next step in chat. For a new single-report migration, ask for its name or link first if missing. Reuse any supplied selection. Never ask the user to choose a repository.
+Start with the person's goal. Offer standalone improvements without assuming a move. Ask one missing question at a time. A tour choice, available connection or example never selects real work. For an unclear goal, help the person decide in chat. For a single-report migration, ask for its name or link if missing. Never ask the user to choose a repository.
+
+Once real work starts, follow [interview decisions](skills/data-model-accelerator/references/interview-decisions.md). Read the verified project `decisions.md` on resume. Save material answers and corrections, separate proposals from confirmed choices, and carry only relevant decisions into each agent handoff. Reuse a viable explicit choice. Confirm a recommendation before selecting any new destination. Keep saved routes intact.
 
 For a new migration or refactor before migration, offer the full source catalog if needed. Inspect both the source and Omni MCP connections and confirm the accounts before read-only checks. If access is missing, offer help connecting or planning offline. Check support before offering guided API setup via `@skills/data-model-accelerator/references/api-setup.md`. Keep all setup choices and recovery in chat. Check the operation before asking for consent. After opt-in open the private .env in Notepad or TextEdit yourself, wait for “Saved” and verify without revealing values. Never ask users to run commands, enter credentials in chat or fix permissions. Preserve required host approvals.
 

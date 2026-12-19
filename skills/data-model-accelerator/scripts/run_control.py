@@ -8,6 +8,7 @@ import copy
 import hashlib
 import os
 import workflow_files
+import interview_decisions as interview
 import stat
 from pathlib import Path
 
@@ -28,6 +29,9 @@ def _assignment(state, request, binding, task):
                             stage=task['stage'] if task else None)
     key, pin = ('task_fingerprint', task['fingerprint']) if task else ('work_inputs', hash_json(binding))
     require(value['input_bindings'].get(key) == pin, 'Assignment input binding is stale')
+    if 'interview' in binding:
+        require(value['input_bindings'].get('interview') == binding['interview'],
+                'Interview changed. Refresh the scoped work bindings.')
     from domain_workflow import ledger, _domain
     if ledger(state) and request['role'] not in {'source_specialist', 'catalogue_specialist'}:
         require(value['domain_id'] == _domain(state)['id'], 'Assignment domain differs from selected domain')
@@ -54,7 +58,11 @@ def assignment_bindings(state, request):
     guard_dispatch(state, request)
     binding, task = _binding(state, request)
     key, pin = ('task_fingerprint', task['fingerprint']) if task else ('work_inputs', hash_json(binding))
-    return {'task_id': request.get('task_id', request['work_id']), 'input_bindings': {key: pin},
+    extra = {}
+    if 'interview' in binding:
+        extra = {'interview': interview.context(state, request['role'])}
+    return {'task_id': request.get('task_id', request['work_id']),
+            'input_bindings': {key: pin, **({'interview': binding['interview']} if extra else {})}, **extra,
             'stage': task['stage'] if task else None, 'role': request['role'],
             'generation_mode': task.get('generation_mode') if task else None, 'dispatch_status': 'not_dispatched'}
 
@@ -152,6 +160,8 @@ def configure(state, request):
 
 def _binding(state, request):
     binding, task = _base_binding(state, request)
+    if 'interview_log' in state:
+        binding = {**binding, 'interview': interview.context(state, request['role'])['revision']}
     with_workbook = state.get('migration_workbook') or 'migration_assets' in request
     if 'migration_route' in state:
         from migration_routing import worker
@@ -306,6 +316,8 @@ def claim_work(state, request):
     result = {'action': 'dispatch', 'attempt_id': attempt['attempt_id'], 'fingerprint': fingerprint,
             'resumes_attempt_id': attempt['resumes_attempt_id'],
             'qualification': 'Slot reserved only. Invoke the actual host with a bounded packet; this is not execution.'}
+    if 'interview' in binding:
+        result['interview'] = interview.context(state, request['role'])
     if 'migration_first_batch' in binding:
         result['migration_first_batch'] = binding['migration_first_batch']
     if 'migration_route' in binding:
@@ -378,8 +390,13 @@ def prepare_dispatch(state, request):
         require(request.get('packet_sha256') == pin, 'Dispatch packet hash differs')
         data = _context(receipt, packet, {'task_id': assignment['task_id'], 'packet_sha256': pin})
         require(data.get('assignment') == assignment, 'Dispatch packet assignment differs from reserved work')
+        if 'interview' in current:
+            require(data.get('interview') == interview.context(state, attempt['role']),
+                    'Dispatch interview differs from current decisions')
     result = {'attempt_id': attempt['attempt_id'], 'status': 'ready' if assignment else 'legacy_untracked',
               'agents_dispatched': False, 'qualification': 'Preflight only; host execution and disclosure review remain separate'}
+    if 'interview' in current:
+        result['interview'] = interview.context(state, attempt['role'])
     if 'migration_first_batch' in current:
         result['migration_first_batch'] = current['migration_first_batch']
     if 'migration_route' in current:

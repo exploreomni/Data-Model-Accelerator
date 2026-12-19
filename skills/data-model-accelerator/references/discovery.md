@@ -1,6 +1,6 @@
 # Discovery before generation
 
-Start by understanding the engagement and the result the user wants. Use short interview rounds, normally one to three related questions at a time. Reuse the request, previous answers and supplied evidence. The prompts below are a menu, not a form to read aloud in full.
+Start by understanding the engagement and the result the user wants. Ask one material question at a time in chat. Reuse the request, previous answers and supplied evidence. The prompts below are a menu, not a form to read aloud in full.
 
 Complete the meaningful choices before generating dependent target models, code, diagrams or delivery exports, and before executing them. A user who already supplied those choices has completed this part of discovery; summarize them and proceed within the existing authorization. Do not add a ceremonial confirmation. Read-only inventory, profiling and evidence collection may continue while an answer is pending.
 

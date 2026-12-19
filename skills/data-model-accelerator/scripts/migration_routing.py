@@ -54,7 +54,7 @@ def asset_keys(rows):
 def validate(route):
     from guided_workflow import _secrets
     _secrets(route)
-    require(type(route) is dict and set(route) - {'pilot_review'} == FIELDS and type(route['schema_version']) is int
+    require(type(route) is dict and set(route) - {'pilot_review', 'interview'} == FIELDS and type(route['schema_version']) is int
             and route['schema_version'] == 1, 'Expected a version 1 migration route.')
     require(route['coordinator'] in ('oaa', 'dma') and _identifier(route['coordinator_id'])
             and _hash(route['decision_sha256']) and route['method'] in ('accelerator', 'importer'),
@@ -75,6 +75,9 @@ def validate(route):
             'Invalid confirmed wave pin.')
     require(type(route['allow_model_changes']) is bool and type(route['allow_warehouse_changes']) is bool
             and route['authorizes_target_write'] is False, 'Routing cannot authorize writes.')
+    if 'interview' in route:
+        from interview_decisions import check_handoff
+        check_handoff(route['interview'], route['coordinator_id'])
     if 'pilot_review' in route:
         require(route['pilot_review'] == 'sigma-tabs-v1' and route['coordinator'] == 'oaa'
                 and route['source_platform'] == 'sigma' and route['method'] == 'accelerator'

@@ -27,13 +27,20 @@ Turn tangled analytics code into documented, testable warehouse models and an Om
 
    > Clone `https://github.com/exploreomni/Omni-Artifact-Accelerator.git` and `https://github.com/exploreomni/Data-Model-Accelerator.git` side by side here. Leave existing copies alone. Read either checkout’s AGENTS.md and follow the shared guide once. Start Omni.
 
-3. **Choose a goal or say “I’m not sure.”** Try “Show me around” for a sample with no sign-in. Or say “Move one report,” “Clean up our numbers before we move” or “Build a new dashboard.” You can switch from the tour to your own report at any time.
+3. **Describe your goal** or say **“I’m not sure.”** You can skip the menu by starting with a request.
 
-For one report, start with its name or link. The assistant will guide you through connecting the right accounts. Keep passwords and API keys out of chat.
+| I want to | Try saying |
+| --- | --- |
+| Explore with sample data | “Show me around.” |
+| Move a report | “Move my Monthly Revenue report to Omni and keep the filters.” |
+| Improve existing work | “Our two sales reports disagree. Help me find out why.” |
+| Build something new | “Build a report that helps store managers spot falling margins.” |
+
+For a move, share the report name or link if you have it. If several tools could be involved, the assistant asks which one to focus on first. You can ask for the [full source list](skills/data-model-accelerator/references/source-catalog.md). If cleanup is part of a planned move, say so. Keep passwords and API keys out of chat.
+
+**Switch from a sample** by describing your own goal. Your choices in the example stay in the tour. To continue real work, reopen the original project so the assistant can [review your saved decisions](skills/data-model-accelerator/references/interview-decisions.md) and ask only about missing or conflicting details.
 
 **Two optional migration choices** appear after account setup. You can sign in to your source tool and Omni for a read-only comparison of filters, layout and totals. You can also request a prefilled Excel template for the reports you select. Use the yellow cells to tell the team what to migrate first, who owns it and what matters. You can skip either or both.
-
-**Trying one Sigma report?** Say “Move my Monthly Revenue report from Sigma into Omni so my team can edit it.” The assistant will confirm the exact report and accounts before reading it. You can skip the Excel tracker.
 
 **No access yet?** Say “Plan without connecting.” Start with what your team looks at first. The assistant can outline what to compare, including the main calculation, starting filters and displayed totals, using your description or an approved export.
 
@@ -80,9 +87,9 @@ Discovery reads the source project locally. The guided helpers use the Python st
 
 ### Migrating an existing analysis
 
-In Claude Code, Cursor or Codex, start with the accelerator you chose. For example, if your Sigma migration is already open in the Omni Artifact Accelerator (OAA), give that agent this prompt.
+In Claude Code, Cursor or Codex, start with the accelerator you chose. If you began the migration in the Omni Artifact Accelerator (OAA), keep the same project and ask the assistant there to continue.
 
-> Resume this Sigma migration. Check whether the existing Orders Topic covers the query, date control and access rules. Reuse it if the evidence matches. Send only a specific missing definition or join to DMA and return the result here. Keep my chosen destination and the confirmed wave. Ask before changing any model or publishing anything.
+> Resume this migration. Check whether the existing Orders Topic covers the query, date control and access rules. Reuse it if the evidence matches. Send only a specific missing definition or join to DMA and return the result here. Keep my chosen destination and the confirmed wave. Ask before changing any model or publishing anything.
 
 An analytical workbook is an editable Omni deliverable. The Excel tracker records priorities and work across teams. Connecting MCP, CLI or an API does not choose BI Importer. To use that optional method, ask the coordinating agent to review the export and mapping first. Authorize any transfer separately. See [migration routing and resume](skills/data-model-accelerator/references/migration-routing.md).
 

@@ -16,11 +16,11 @@ START_PROTOCOL = 'omni-start-v1'
 CHOICES = {
     'tour': 'Show me around with sample data',
     'migration': 'Move my existing reports to Omni',
-    'pre-migration-refactor': 'Clean up my data and reports before moving them',
+    'refactor': 'Improve existing data or reports',
     'net-new': 'Build something new in Omni',
     'unsure': "I'm not sure. Help me decide.",
 }
-INTENTS = (*CHOICES, 'welcome', 'refactor', 'resume', 'repair')
+INTENTS = (*CHOICES, 'welcome', 'pre-migration-refactor', 'resume', 'repair')
 MIGRATIONS = ('migration', 'pre-migration-refactor')
 NAMES = {'oaa': 'omni-artifact-accelerator', 'dma': 'data-model-accelerator'}
 CHECKOUTS = {'oaa': 'Omni-Artifact-Accelerator', 'dma': 'Data-Model-Accelerator'}
@@ -254,13 +254,10 @@ def _guided_tour(answers):
             if answer == 'stop':
                 return dict(result, next_action='end_tour', tour_step='end', choices={},
                             message='Sample tour finished. No project was created. Say “Start Omni” any time.')
-            intent, prompt = {
-                'migration': ('migration', 'Which tool is your report in, and what’s its name or link?'),
-                'refactor': ('refactor', 'Which reports should we review, and what needs to stay the same?'),
-                'build': ('net-new', 'What question should your new Omni experience answer?'),
-            }[path[0] if path else 'migration']
-            return dict(result, next_action='handoff', tour_step='end', choices={}, message=prompt,
-                        handoff={'intent': intent})
+            # Resolve the real request independently in the host. Even a completed
+            # sample supplies no intent, source, selection or authority.
+            return dict(result, next_action='handoff', tour_step='end', choices={}, handoff={},
+                        message='What would you like to do with your report?')
         if answer == 'restart':
             path.clear()
         elif answer == 'back':
@@ -279,7 +276,8 @@ def _guided_tour(answers):
 def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
           work_parent=None, need=(), observed=(), route='auto', release_manifest=None, project_manifest=None,
           saved_work=False, source=None, source_route=None, omni_route=None, operation_route=(),
-          connections=None, environment='auto', tour_choices=(), **options):
+          connections=None, environment='auto', tour_choices=(), refactor_next=None,
+          report_needed=False, **options):
     """Return the next host instruction without opening a project or contacting a service."""
     if intent not in INTENTS or focus not in (None, 'models', 'artifacts'):
         raise ValueError('Unknown work choice.')
@@ -297,7 +295,7 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                 'authorizes_write': False, 'created_project': False,
                 'message': 'What would you like to be easier for your team? You can answer in your own words.',
                 'choices': {'migration': 'Bring a report from another tool into Omni',
-                            'pre-migration-refactor': 'Get our numbers to agree before a move',
+                            'refactor': 'Improve existing data or reports',
                             'net-new': 'Answer a new question with our data',
                             'tour': 'Just exploring. Show me an example.'}}
     if project_manifest is not None and intent != 'resume':
@@ -307,6 +305,10 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     if intent == 'resume' and release_manifest is not None and project_manifest is None:
         raise SetupSelectionError('Resume with the original project pair. Keep the current default for new starts.')
     guided = intent == 'migration' and focus != 'models'
+    if report_needed:
+        if not guided or source is not None:
+            raise SetupSelectionError('Use report-needed only for one unnamed report with no source yet.')
+        connections = {'selection': 'single'}
     interview = (source, connections, guided, environment, intent) if intent in MIGRATIONS else None
     setup, guidance = _setup(options, workspace, inspect_root, work_parent, need, observed, route,
                              manifest=manifest, source_route=source_route, omni_route=omni_route,
@@ -327,8 +329,7 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         if saved_work is True:
             choices['resume'] = 'Resume saved work'
         return dict(result, next_action='choose', choices=choices,
-                    message='Welcome to Omni Accelerators! I can help you move reports, simplify calculations '
-                            'or build something new. What would you like to do?')
+                    message='Welcome to Omni Accelerators! What would you like to do?')
     if intent == 'resume':
         return dict(result, next_action='resume_existing',
                     message='Use the named project and its original version. Ask for its location only if missing.')
@@ -368,9 +369,14 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     elif focus == 'artifacts':
         review['actions']['dma'] += ' Check reuse only. Return any gap to the artifact owner.'
     next_action = 'recover' if owner not in ready else 'partial_assessment' if unavailable else 'assess_together'
-    message = 'What should we simplify, and which results or behaviors need to stay the same?'
+    prompts = {None: 'What would you like to improve in your existing data or reports?',
+               'preserve': 'What needs to stay the same?',
+               'audience': 'Who relies on this today?',
+               'review': 'I’ll use your answers to outline the changes and what we should check.'}
+    message = prompts[refactor_next if intent == 'refactor' else None]
     if next_action == 'recover':
-        message = copy_help(owner)
+        message = (('I can keep planning here. ' + message + ' For the full review, ' + copy_help(owner))
+                   if intent == 'refactor' else copy_help(owner))
     elif guidance is not None:
         result['interview'] = guidance
         message = guidance['message']
@@ -386,7 +392,9 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         if intent == 'pre-migration-refactor':
             review['follow_up'] = 'Carry approved findings into migration in this project with the same coordinator.'
     if next_action == 'partial_assessment':
-        message = copy_help(unavailable[0]) + ' I can start with the available files. ' + message
+        message = (message + ' I can start with the available files. ' + copy_help(unavailable[0])
+                   if intent == 'refactor' else
+                   copy_help(unavailable[0]) + ' I can start with the available files. ' + message)
     return dict(result, coordinator=owner, joint_assessment=review, next_action=next_action,
                 pending_setup=unavailable, message=message)
 
@@ -493,6 +501,10 @@ def main(argv=None):
     parser.add_argument('--connections-stdin', action='store_true',
                         help='Read nonsecret connector labels and observations as JSON from the host')
     parser.add_argument('--focus', choices=('models', 'artifacts'), help='Explicit limited scope only')
+    parser.add_argument('--refactor-next', choices=('preserve', 'audience', 'review'),
+                        help='First unresolved refactor question after the user has stated the goal.')
+    parser.add_argument('--report-needed', action='store_true',
+                        help='A single report migration is requested but neither name nor source is known.')
     parser.add_argument('--host', choices=('claude_code', 'codex', 'cursor', 'unknown'), default='unknown')
     parser.add_argument('--workspace', type=Path, help='Approved parent of the two conventionally named checkouts')
     parser.add_argument('--work-parent', type=Path, help='Existing approved project parent outside the selected checkouts')

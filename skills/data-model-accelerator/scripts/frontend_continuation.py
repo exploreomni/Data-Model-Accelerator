@@ -55,6 +55,10 @@ def scoped_context(state, domain_id):
     from naming_context import packet_contract
     from looker_compiled_evidence import context
     route = {}
+    from interview_decisions import handoff
+    shared = handoff(state)
+    if shared and state.get('migration_route', {}).get('coordinator', 'dma') == 'dma':
+        route['interview'] = shared
     if 'migration_route' in state:
         from migration_routing import current
         route['migration_route'] = current(state)

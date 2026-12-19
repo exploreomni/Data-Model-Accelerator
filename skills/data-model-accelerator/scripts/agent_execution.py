@@ -159,7 +159,10 @@ def _context(receipt, packet, request):
     data = _json(text.split(TASK_MARKER, 1)[1])
     _fields(data, {'task_id', 'role', 'bindings', 'mode', 'brief', 'evidence', 'file_coverage'},
             {'requested_role', 'specialist_profile', 'delta', 'migration_intents', 'design_evidence', 'naming_contract', 'assignment',
-             'modeling_standards', 'domain_classification', 'report_owned_commands'})
+             'modeling_standards', 'domain_classification', 'report_owned_commands', 'interview'})
+    if 'interview' in data or 'interview' in data['bindings']:
+        from interview_decisions import check_packet
+        check_packet(data.get('interview'), data['bindings'].get('interview'))
     if 'report_owned_commands' in data:
         require(data['report_owned_commands'] is True, 'Invalid specialist command reporting requirement')
     require(all(data[key] == receipt[key] for key in ('task_id', 'role', 'bindings', 'mode', 'file_coverage')),
