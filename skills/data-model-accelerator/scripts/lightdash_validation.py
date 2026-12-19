@@ -3,6 +3,7 @@
 Only a trusted host may authorize reads, authenticate subjects and retain observations.
 This module never opens a form, executes imported content or grants write authority.
 """
+from contextlib import nullcontext
 from copy import deepcopy
 import importlib.util
 from pathlib import Path
@@ -21,10 +22,13 @@ def _load():
 pilot = _load()
 review = pilot._sibling('lightdash_review')
 results = pilot._sibling('lightdash_results')
+desktop = pilot._sibling('lightdash_desktop')
+coverage = pilot._sibling('lightdash_coverage')
 digest = pilot.digest
 ROLES = ('allowed', 'restricted', 'denied', 'missing_attribute')
 _READS = ('authorize_lightdash_validation', 'read_lightdash_validation_case', 'read_lightdash_validation_receipt')
 _STEPS = {
+    **desktop.STEPS,
     'validation_available': 'Would you like to compare this report with its private Omni version using the approved test accounts?',
     'review_required': 'Resume the saved private proposal review before comparing the two reports.',
     'review_changed': 'The review changed or expired. Resume it before comparing again.',
@@ -120,9 +124,19 @@ def _plan(snapshot, receipt):
                 dispositions=dispositions, read_only=True)
 
 
-def _authorize(host, snapshot, plan):
+def _permission(host, snapshot, plan, *, inspect=False, scope=None):
     request = dict(plan, nonce=secrets.token_hex(32))
-    grant = deepcopy(host.authorize_lightdash_validation(deepcopy(request)))
+    if inspect:
+        request['operation'] = 'inspect_desktop'
+        grant = deepcopy(host.inspect_lightdash_desktop(deepcopy(request)))
+    else:
+        if scope:
+            request['scope_sha256'] = scope
+        grant = deepcopy(host.authorize_lightdash_validation(deepcopy(request)))
+    if (type(grant) is dict and grant.keys() == {'binding_sha256', 'blocked'}
+            and grant['binding_sha256'] == digest(request) and type(grant['blocked']) is str
+            and grant['blocked'] in desktop.BLOCKERS):
+        raise _Hold(grant['blocked'])
     _check(type(grant) is dict and set(grant) == {'binding_sha256', 'expires_at', 'snapshot_sha256',
            'mode', 'platform', 'desktop_host', 'targets'} and grant['binding_sha256'] == digest(request)
            and grant['platform'] in ('darwin', 'win32') and grant['desktop_host'] in ('claude_code', 'codex', 'cursor')
@@ -228,8 +242,9 @@ def _compare(pair, tile, expected, case, baseline, progress):
     excluded = tile.get('visual') is None
     renders = [_render(left, role), _render(right, role, disabled=excluded)]
     _check(excluded or renders[0] == renders[1], 'render_difference')
+    # A disabled target has no separate render state to describe a denied report.
     for item in pair:
-        controls = {} if item['render']['state'] == 'denied' else expected
+        controls = {} if renders[0]['state'] == 'denied' else expected
         _check(digest(item['filters']) == digest(controls), 'filter_difference')
     # A reset or excluded placement must also reproduce its original saved result.
     key = (case['asset'], case['tile_id'], role)
@@ -240,7 +255,11 @@ def _compare(pair, tile, expected, case, baseline, progress):
         _check(baseline[key] == fingerprint, 'filter_difference')
 
 
-def _run(host, snapshot, grant, plan, progress):
+def _run(host, snapshot, grant, plan, progress, scope):
+    def check_current():
+        _check(time.time() < snapshot['expires_at'], 'review_changed')
+        _check(time.time() < grant['expires_at'], 'authorization_required')
+
     _, inventory, _, model, _ = snapshot['evidence']['inputs']
     seen, baseline, pins = set(), {}, []
     run = digest(grant)
@@ -249,33 +268,41 @@ def _run(host, snapshot, grant, plan, progress):
         target = grant['targets'][key]
         charts = [(t, _subjects(model, t)) for t in asset['tiles'] if t.get('chart_id')]
         for role in ROLES:
-            for state, control in _states(asset):
-                for j, (tile, subjects) in enumerate(charts, 1):
-                    progress['at'] = dict(asset=i, placement=j, role=role, state=state)
-                    case = dict(asset=key, tile_id=tile['tile_id'], role=role, state=state,
-                                control_id=control['id'] if control else None)
-                    expected = _filters(asset, tile, state, control, target['changes'])
-                    pair = []
-                    for side, doc, revision in (('lightdash', asset['asset_id'], inventory['revision']),
-                                                ('omni', target['document_id'], target['revision'])):
-                        _check(time.time() < snapshot['expires_at'], 'review_changed')
-                        _check(time.time() < grant['expires_at'], 'authorization_required')
-                        item = _observe(host, grant, run, case, side, subjects[role], seen)
-                        _check(item['document_id'] == doc and item['revision'] == revision, 'review_changed')
-                        pair.append(item)
-                    _compare(pair, tile, expected, case, baseline, progress)
-                    pins.append([digest(case), digest(pair[0]), digest(pair[1])])
-                    progress['compared'] += 1
+            readers = (desktop.sessions(host, scope, run, key, role, plan['assets'][key]['placements'],
+                                        digest, check_current)
+                       if scope else nullcontext(host))
+            with readers as reader:
+                for state, control in _states(asset):
+                    for j, (tile, subjects) in enumerate(charts, 1):
+                        progress['at'] = dict(asset=i, placement=j, role=role, state=state)
+                        case = dict(asset=key, tile_id=tile['tile_id'], role=role, state=state,
+                                    control_id=control['id'] if control else None)
+                        expected = _filters(asset, tile, state, control, target['changes'])
+                        pair = []
+                        for side, doc, revision in (('lightdash', asset['asset_id'], inventory['revision']),
+                                                    ('omni', target['document_id'], target['revision'])):
+                            check_current()
+                            item = _observe(reader, grant, run, case, side, subjects[role], seen)
+                            _check(item['document_id'] == doc and item['revision'] == revision, 'review_changed')
+                            pair.append(item)
+                        _compare(pair, tile, expected, case, baseline, progress)
+                        pins.append([digest(case), digest(pair[0]), digest(pair[1])])
+                        progress['compared'] += 1
     progress.pop('at', None)
     _check(len(pins) == plan['cases'] > 0)
     return digest(pins)
 
 
-def _finish(host, grant, plan, evidence):
+def _finish(host, grant, plan, evidence, scope):
     # Authenticate the host's final readback, including current authorization and private revisions.
     request = dict(run_sha256=digest(grant), evidence_sha256=evidence, cases=plan['cases'])
+    if scope:
+        request['scope_sha256'] = scope
     _check(time.time() < grant['expires_at'], 'authorization_required')
-    receipt = host.read_lightdash_validation_receipt(deepcopy(request))
+    try:
+        receipt = host.read_lightdash_validation_receipt(deepcopy(request))
+    except (TimeoutError, ConnectionError):
+        raise _Hold('receipt_pending' if scope else 'evidence_required') from None
     _check(type(receipt) is dict and set(receipt) == {'binding_sha256', 'current', 'dispositions', 'receipt_sha256'}
            and receipt['binding_sha256'] == digest(request) and receipt['current'] is True
            and pilot._pin(receipt['receipt_sha256']))
@@ -290,24 +317,78 @@ def _finish(host, grant, plan, evidence):
     return receipt['receipt_sha256']
 
 
-def validate(host, active, *, inspect_only):
+def _desktop_progress(host, plan, scope, mode):
+    request = dict(scope_sha256=scope, cases=plan['cases'], nonce=secrets.token_hex(32))
+    try:
+        response = deepcopy(host.read_lightdash_coverage(deepcopy(request)))
+        _check(type(response) is dict and response.keys() == {'binding_sha256', 'current', 'records'}
+               and response['binding_sha256'] == digest(request) and response['current'] is True)
+        _check(mode == 'native' or all(r['mode'] == 'rehearsal' for r in response['records']))
+        return response['records']
+    except Exception:
+        raise _Hold('coverage_required') from None
+
+
+def _same_desktop(before, after, plan, scope):
+    _check(all(before[k] == after[k] for k in ('mode', 'platform', 'desktop_host'))
+           and desktop.scope(plan, after, digest) == scope, 'review_changed')
+
+
+def _current(host, active, plan):
+    fresh, saved = _accepted(host, active)
+    _check(_plan(fresh, saved) == plan, 'review_changed')
+
+
+def validate(host, active, *, inspect_only, show_coverage=False):
     progress = {}
     try:
         snapshot, receipt = _accepted(host, active)
         plan = _plan(snapshot, receipt)
         progress.update(cases=plan['cases'], compared=0, assets=len(plan['assets']),
                         exceptions=len(plan['dispositions']))
-        _check(all(callable(getattr(host, key, None)) for key in _READS), 'host_required')
+        scoped = any(callable(getattr(host, key, None)) for key in
+                     ('inspect_lightdash_desktop', 'open_lightdash_session', 'read_lightdash_coverage'))
+        required = desktop.READS if scoped else _READS
+        _check(all(callable(getattr(host, key, None)) for key in required), 'host_required')
+        scope = None
+        if scoped:
+            preview = _permission(host, snapshot, plan, inspect=True)
+            scope = desktop.scope(plan, preview, digest)
+            progress.update(platform=preview['platform'], desktop_host=preview['desktop_host'], mode=preview['mode'])
+        if show_coverage:
+            _check(scope and inspect_only, 'host_required')
+            records = _desktop_progress(host, plan, scope, preview['mode'])
+            _same_desktop(preview, _permission(host, snapshot, plan, inspect=True), plan, scope)
+            _current(host, active, plan)
+            _check(time.time() < preview['expires_at'], 'authorization_required')
+            try:
+                matrix = coverage.evaluate(records, scope, plan['cases'], int(time.time()))
+            except ValueError:
+                raise _Hold('coverage_required') from None
+            return _reply('coverage_pending' if matrix['remaining'] else 'coverage_complete', **progress, **matrix)
         if inspect_only:
+            if scoped and preview['mode'] == 'rehearsal':
+                return _reply('rehearsal_available', **progress)
             return _reply('validation_available', **progress)
-        grant = _authorize(host, snapshot, plan)
-        evidence = _run(host, snapshot, grant, plan, progress)
-        pin = _finish(host, grant, plan, evidence)
-        fresh, saved = _accepted(host, active)
-        _check(saved == receipt and _plan(fresh, saved) == plan and time.time() < grant['expires_at'], 'review_changed')
+        grant = _permission(host, snapshot, plan, scope=scope)
+        if scoped:
+            _same_desktop(preview, grant, plan, scope)
+            _current(host, active, plan)
+        evidence = _run(host, snapshot, grant, plan, progress, scope)
+        if scoped:
+            _same_desktop(grant, _permission(host, snapshot, plan, inspect=True), plan, scope)
+            _current(host, active, plan)
+        pin = _finish(host, grant, plan, evidence, scope)
+        _current(host, active, plan)
+        _check(time.time() < grant['expires_at'], 'authorization_required')
         status = 'rehearsal_matched' if grant['mode'] == 'rehearsal' else 'validation_matched'
-        return _reply(status, validation_sha256=pin, platform=grant['platform'],
-                      desktop_host=grant['desktop_host'], **progress)
+        progress.update(platform=grant['platform'], desktop_host=grant['desktop_host'])
+        return _reply(status, validation_sha256=pin, **progress)
+    except desktop.IncompleteRestore:
+        reason = 'restore_required'
+    except desktop.UnexpectedMarks:
+        role = progress.get('at', {}).get('role')
+        reason = 'access_difference' if role in ('denied', 'missing_attribute') else 'render_difference'
     except _Hold as hold:
         if str(hold) in review._STEPS:
             return dict(review.chat._NO_AUTHORITY, production_ready=False, status='review_required',
@@ -321,5 +402,8 @@ def validate(host, active, *, inspect_only):
 
 def actions(host, context):
     active = deepcopy(context)
-    return {'lightdash_validation_status': lambda: validate(host, active, inspect_only=True),
-            'lightdash_validate_pilot': lambda: validate(host, active, inspect_only=False)}
+    result = {'lightdash_validation_status': lambda: validate(host, active, inspect_only=True),
+              'lightdash_validate_pilot': lambda: validate(host, active, inspect_only=False)}
+    if callable(getattr(host, 'inspect_lightdash_desktop', None)) and callable(getattr(host, 'read_lightdash_coverage', None)):
+        result['lightdash_desktop_coverage'] = lambda: validate(host, active, inspect_only=True, show_coverage=True)
+    return result
