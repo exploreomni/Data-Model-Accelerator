@@ -21,7 +21,8 @@ TOPICS = {
 DRAFT_KIND = 'omni_interview_draft.v1'
 DRAFT_TOPICS = {'work_type': 'Work requested', 'source_platform': 'Source tool',
                 'treatment': 'Migration approach', 'destination': 'Output format'}
-PRIVATE = {'brief', 'connection_preference', 'tracker', 'browser_qa', 'source_description', 'destination_reason'}
+SETUP = ('connection_preference', 'tracker', 'browser_qa')
+PRIVATE = {'brief', *SETUP, 'source_description', 'destination_reason'}
 SECRET = re.compile(r'(?i)-----BEGIN|://|(?:password|passwd|api[ _-]?key|credential|secret|token|authorization)\s*["\x27]?\s*[:=]|\bbearer\s+\S+|\b(?:AKIA|ASIA)[A-Z0-9]{16}|(?:gh[pousr]_|sk-)[\w-]{12,}')
 REF = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}')
 MISSING = {'unknown', 'tbd', 'unspecified', 'not sure', 'unavailable', 'none available', 'pending', ''}
@@ -61,11 +62,15 @@ def _display(value):
     return value.strip()
 
 
-def _validate(item, *, draft=False):
+def _validate(item, *, draft=False, history=False):
+    # Retired answers are generated here and retained through transfer. A
+    # caller may never supply a retirement as a chat answer or handoff item.
     _require(type(item) is dict and set(item) in (set(('id', 'status', 'value', 'ref')),
              set(('id', 'status', 'value', 'ref', 'reason'))) and isinstance(item['id'], str)
              and (item['id'] in TOPICS or (draft and item['id'] in DRAFT_TOPICS))
-             and item['status'] in ('confirmed', 'proposed', 'open')
+             and (item['status'] in ('confirmed', 'proposed', 'open')
+                  or (history and item['status'] == 'superseded' and item['id'] in PRIVATE - {'brief'}
+                      and item['value'] == 'Previous context only'))
              and isinstance(item['ref'], str) and REF.fullmatch(item['ref']) and not SECRET.search(item['ref']),
              'Expected an interview topic, status, short value and nonsecret evidence reference.')
     _text(item['value'])
@@ -73,31 +78,88 @@ def _validate(item, *, draft=False):
         _text(item['reason'])
 
 
-def revise(state, request):
+def _platform(value, platform_id):
+    # Use the same public aliases as the starter. Two unlisted names need a
+    # literal comparison since the router deliberately maps both to "other".
+    key = platform_id(value) if platform_id else 'other'
+    return key if key != 'other' else ' '.join(value.casefold().split())
+
+
+def _retire_context(current, incoming, account_changed, platform_id):
+    """Append history-only entries for dependent notes. Never alter past answers."""
+    retiring = {}
+    source = incoming.get('source_platform')
+    before = current.get('source_platform', {})
+    if source and (source['status'] == 'confirmed' or before.get('status') == 'confirmed'):
+        if (source['status'] != before.get('status') or
+                _platform(source['value'], platform_id) != _platform(before['value'], platform_id)):
+            retiring['source_description'] = source['ref']
+            # Resolving an open source for the first time is not switching accounts.
+            if before.get('status') == 'confirmed':
+                retiring.update(dict.fromkeys(SETUP, source['ref']))
+    if account_changed:
+        note = incoming.get('source_description')
+        _require(note and note['status'] == 'confirmed' and note != current.get('source_description'),
+                 'Provide a new nonsecret source note for the account change.')
+        retiring.update(dict.fromkeys(SETUP, note['ref']))
+    destination = incoming.get('destination')
+    if destination and current.get('destination', {}).get('status') == 'confirmed':
+        if destination['status'] != 'confirmed' or destination['value'] != current['destination']['value']:
+            retiring['destination_reason'] = destination['ref']
+    result = []
+    for key, ref in retiring.items():
+        if key in incoming:
+            _require(incoming[key] != current.get(key), 'Reconfirm setup choices for the new context.')
+        elif key in current and current[key]['status'] != 'superseded':
+            result.append(dict(id=key, status='superseded', value='Previous context only', ref=ref))
+    return result
+
+
+def revise(state, request, *, platform_id=None):
     """Optimistic concurrency for chat answers. Operational choices stay in native records."""
-    _require(isinstance(request, dict) and set(request) == {'revision', 'items'}
+    draft = state.get('kind') == DRAFT_KIND
+    prior = state['interview_log']
+    optional = {'reopen', 'account_changed'} if draft and prior and not state.get('continuation') else set()
+    _require(isinstance(request, dict) and set(request) - optional == {'revision', 'items'}
              and request['revision'] == context(state)['revision'], 'Interview changed. Read current decisions first.')
     items = request['items']
-    _require(isinstance(items, list) and 0 < len(items) <= len(TOPICS) + (len(DRAFT_TOPICS) if state.get('kind') == DRAFT_KIND else 0), 'Send one update per topic.')
-    seen = set()
-    prior = state['interview_log']
+    _require(isinstance(items, list) and 0 < len(items) <= len(TOPICS) + (len(DRAFT_TOPICS) if draft else 0),
+             'Send one update per topic.')
+    reopen = request.get('reopen', [])
+    _require(type(reopen) is list and ('reopen' not in request or reopen)
+             and all(isinstance(key, str) and key != 'brief' for key in reopen)
+             and len(set(reopen)) == len(reopen), 'Name the confirmed choices to reopen once each.')
+    _require('account_changed' not in request or request['account_changed'] is True,
+             'Flag only an explicit account change.')
     current = {item['id']: item for item in prior}
     route = state.get('migration_route') or state.get('coordinator_handoff') or {}
     shared = route.get('interview') or state.get('upstream_interview') or {}
     inherited = {item['id']: item for item in shared.get('items', [])}
+    incoming = {}
     updates = []
     for item in items:
-        _validate(item, draft=state.get('kind') == DRAFT_KIND)
+        _validate(item, draft=draft)
         key = item['id']
-        _require(key not in seen, 'Send one update per topic.')
-        seen.add(key)
-        _require(current.get(key, {}).get('status') != 'confirmed' or item['status'] == 'confirmed',
-                 'Keep the confirmed answer until the user confirms a correction.')
+        _require(key not in incoming, 'Send one update per topic.')
+        incoming[key] = item
+        confirmed = current.get(key, {}).get('status') == 'confirmed'
+        if key in reopen:
+            _require(confirmed and item['status'] == 'open',
+                     'Reopen a confirmed choice with the remaining question.')
+        else:
+            _require(not confirmed or item['status'] == 'confirmed',
+                     'Keep the confirmed answer until the user confirms a correction.')
         if key in inherited:
             _require(inherited[key] == item, 'Reconcile this answer with the original coordinator before continuing.')
             continue
         if current.get(key) != item:
+            if draft and key in current:
+                _require(not any(row['id'] == key and row['ref'] == item['ref'] for row in prior),
+                         'Use a new turn reference for a corrected answer.')
             updates.append(dict(item))
+    _require(set(reopen) <= incoming.keys(), 'Include a question for every reopened choice.')
+    if draft and prior:
+        updates.extend(_retire_context(current, incoming, request.get('account_changed'), platform_id))
     _require(len(prior) + len(updates) <= 512, 'Interview history is full. Retain this project for review.')
     state['interview_log'] = [*prior, *updates]
 
@@ -177,9 +239,11 @@ def context(state, role=None):
                          'label': 'Coordinator · ' + TOPICS[item['id']]})
     latest = {}
     for entry in state.get('interview_log', []):
-        _validate(entry, draft=draft)
+        _validate(entry, draft=draft, history=True)
         latest[entry['id']] = entry
     for key, entry in latest.items():
+        if entry['status'] == 'superseded':
+            continue
         if role and (key in PRIVATE or entry['status'] != 'confirmed'):
             continue
         if role and key == 'presentation' and role not in (
@@ -196,6 +260,38 @@ def context(state, role=None):
     if role is None:
         view.update(questions=waiting, updates=len(state.get('interview_log', [])))
     return dict(view, revision=_hash(view))
+
+
+def recap(view):
+    """A short chat summary of the verified coordinator view, outside its revision."""
+    _require('questions' in view and view['revision'] == _hash({k: v for k, v in view.items() if k != 'revision'}),
+             'Read the current full interview before resuming.')
+    choices = {}
+    private = set()
+    questions = []
+    for row in view['decisions']:
+        key = row['id'].split('.')[-1]
+        if key in (*SETUP, 'source_description', 'destination_reason', 'method'):
+            # Source clarification may itself be the next question.
+            if row['status'] == 'open' and key != 'source_description':
+                private.add(row['value'])
+                continue
+            if row['status'] != 'open':
+                continue
+        if row['status'] == 'open':
+            questions.append(row['value'])
+        elif row['status'] in ('confirmed', 'recorded'):
+            choices[key] = dict(label=row['label'], value=row['value'])
+    priority = ('brief', 'goal', 'preserve', 'constraints', 'audience', 'scope',
+                'source_platform', 'treatment', 'destination')
+    confirmed = []
+    for key in dict.fromkeys((*priority, *choices)):
+        if key in choices and all(c['value'] != choices[key]['value'] for c in confirmed):
+            confirmed.append(choices[key])
+        if len(confirmed) == 6:
+            break
+    next_question = next((q for q in [*questions, *view['questions']] if q not in private), None)
+    return dict(confirmed=confirmed, next_question=next_question)
 
 
 def check_packet(view, pin):
