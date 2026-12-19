@@ -54,6 +54,101 @@ class InterviewDraftTests(unittest.TestCase):
         self.cli('update', dict(revision=updated['revision'], items=[self.pending]), 2)
         self.assertEqual(self.cli('resume'), updated)
 
+    def test_reopen_has_a_new_turn_and_preserves_independent_choices(self):
+        view = self.cli('save', dict(items=[self.brief, item('destination', 'report'),
+                                            item('destination_reason', 'Needs printed copies'),
+                                            item('constraints', 'Include shelves at zero')]))
+        request = dict(revision=view['revision'], reopen=['destination'],
+                       items=[dict(self.pending, ref='return-1')])
+        updated = self.cli('update', request)
+        self.assertEqual(updated, self.cli('resume'))
+        self.assertNotEqual(updated['revision'], view['revision'])
+        self.assertEqual(updated['questions'], [self.pending['value']])
+        self.assertIn('Include shelves at zero', json.dumps(updated))
+        self.assertNotIn('report', json.dumps(updated))
+        self.assertNotIn('Needs printed copies', self.summary.read_text(encoding='utf-8'))
+        log = json.loads((self.folder / 'interview.json').read_bytes())['interview_log']
+        self.assertEqual(log[1]['value'], 'report')
+        self.assertEqual(log[-1]['status'], 'superseded')
+        self.cli('update', request, 2)
+        self.assertEqual(updated, self.cli('resume'))
+
+    def test_reopening_rejects_malformed_or_out_of_scope_changes_atomically(self):
+        initial = dict(items=[self.brief, item('destination', 'app')])
+        self.cli('save', dict(initial, reopen=['destination']), 2)
+        view = self.cli('save', initial)
+        revision = view['revision']
+        q = dict(self.pending, ref='turn-2')
+        change = dict(revision=revision, items=[q], reopen=['destination'])
+        for request in (dict(change, reopen='destination'), dict(change, reopen=[1]),
+                        dict(change, reopen=['destination', 'destination']),
+                        dict(change, reopen=['destination', 'scope']),
+                        dict(change, reopen=['brief'], items=[dict(q, id='brief')]),
+                        dict(change, items=[self.pending]),
+                        dict(change, items=[dict(q, status='confirmed', value='report')]),
+                        dict(change, items=[dict(q, status='proposed')]),
+                        dict(change, items=[q, item('tracker', 'Previous context only', 'superseded')]),
+                        dict(revision=revision, items=[item('destination', 'dashboard')])):
+            self.cli('update', request, 2)
+        self.assertEqual(self.cli('resume'), view)
+        project = dict(id='prior', mode='net-new', surfaces=['app'], interview_log=[self.brief])
+        self.assertRaises(ValueError, draft.notes.revise, project,
+                          dict(change, revision=draft.notes.context(project)['revision']))
+        self.assertEqual(project['interview_log'], [self.brief])
+
+    def test_source_correction_and_account_change_retire_only_dependent_notes(self):
+        current = self.cli('save', dict(items=[self.brief, item('work_type', 'migration'),
+                                              item('constraints', 'Preserve monthly totals'),
+                                              item('source_platform', 'Power BI'),
+                                              item('source_description', 'Previously emailed a PDF'),
+                                              item('connection_preference', 'Use the existing connector'),
+                                              item('browser_qa', 'Keep the browser closed'),
+                                              item('tracker', 'Skip the worksheet')]))
+        alias = self.cli('update', dict(revision=current['revision'],
+                                        items=[item('source_platform', 'PBIX', ref='turn-2')]))
+        self.assertIn('Skip the worksheet', json.dumps(alias))
+        request = dict(revision=alias['revision'], items=[item('source_platform', 'Tableau', ref='turn-3'),
+                                                          item('tracker', 'Prepare an inventory', ref='turn-3')])
+        corrected = self.cli('update', request)
+        for text in ('Tableau', 'Preserve monthly totals', 'Prepare an inventory'):
+            self.assertIn(text, json.dumps(corrected))
+        for text in ('PBIX', 'Power BI', 'emailed a PDF', 'existing connector', 'browser closed', 'Skip the worksheet'):
+            self.assertNotIn(text, json.dumps(corrected))
+        swap = dict(revision=corrected['revision'], account_changed=True,
+                    items=[item('source_description', 'User switched accounts', ref='turn-4')])
+        self.cli('update', dict(swap, account_changed=1), 2)
+        self.cli('update', dict(swap, items=[item('source_platform', 'Tableau', ref='turn-4')]), 2)
+        changed = self.cli('update', swap)
+        self.assertIn('Tableau', json.dumps(changed))
+        self.assertNotIn('Prepare an inventory', json.dumps(changed))
+        choices = dict(work_type='migration', source_platform='tableau')
+        preview = draft.transfer(self.folder, changed['revision'], self.project, 'dma', choices)
+        with self.assertRaisesRegex(ValueError, 'preview only'), preview as log:
+            project = dict(id='saved', mode='migration', surfaces=['report'], interview_log=log)
+            self.assertNotIn('Prepare an inventory', json.dumps(draft.notes.context(project)))
+            self.assertNotIn('Prepare an inventory', draft.notes.render(project).decode())
+            self.assertIn('Prepare an inventory', json.dumps(log))
+            self.assertNotIn('User switched accounts', json.dumps(draft.notes.handoff(project)))
+            raise ValueError('preview only')
+        self.assertEqual(self.cli('resume'), changed)
+
+    def test_recap_shows_current_choices_and_one_question_without_changing_revision(self):
+        items = [self.brief, item('goal', 'Find differences'), item('constraints', 'Count every shelf'),
+                 item('source_description', 'Unverified vendor guess'), item('tracker', 'Omit spreadsheet'),
+                 item('connection_preference', 'Private setup question?', 'open'),
+                 item('presentation', 'Suggested design', 'proposed'), self.pending,
+                 item('success', 'How will you verify the results?', 'open')]
+        first = self.cli('save', dict(items=items))
+        saved = self.cli('update', dict(revision=first['revision'],
+                                        items=[item('goal', 'Identify discrepancies', ref='return-1')]))
+        view = draft.notes.recap(saved)
+        self.assertEqual(view['next_question'], self.pending['value'])
+        self.assertEqual([row['value'] for row in view['confirmed']],
+                         [self.brief['value'], 'Identify discrepancies', 'Count every shelf'])
+        self.assertNotIn('turn-1', json.dumps(view))
+        self.assertEqual(self.cli('resume'), saved)
+        self.assertRaises(ValueError, draft.notes.recap, dict(saved, revision=first['revision']))
+
     def test_secrets_and_invalid_choices_leave_no_project(self):
         for row in [item('goal', 'token=example'), item('audience', 'https://example.invalid'),
                     item('source_platform', 'Probably Power BI'), item('work_type', 'unsure'),
@@ -128,6 +223,25 @@ class InterviewDraftTests(unittest.TestCase):
         self.assertNotIn('Explore alternatives', json.dumps(packet))
         self.assertNotIn('Which calendar?', json.dumps(packet))
         self.assertFalse(packet['authorizes_write'])
+        result = draft.find(self.base, dict(name=self.folder.name))
+        self.assertEqual(result['next_action'], 'review_project')
+        self.assertEqual(result['reader'], owner)
+        self.assertEqual(result['project_id'], saved['project_id'])
+        script, option, record = (('analyst_project', '--project', 'project.json') if owner == 'oaa' else
+                                  ('guided_workflow', '--run', 'state.json'))
+        command = [sys.executable, '-I', '-S', '-B', str(SCRIPTS / (script + '.py')),
+                   'interview', option, result['project']]
+        before = (self.project / record).read_bytes()
+        recap = json.loads(subprocess.check_output(command + ['--recap', result['project_id']]))
+        self.assertEqual(recap['coordinator'], owner)
+        self.assertFalse(recap['authorizes_write'])
+        self.assertNotEqual(subprocess.run(command + ['--recap', 'wrong'], capture_output=True).returncode, 0)
+        self.assertEqual(before, (self.project / record).read_bytes())
+        answer = dict(revision=recap['revision'], items=[item('audience', 'Inventory leads', ref='turn-5')])
+        revised = json.loads(subprocess.check_output(command + ['--update-stdin'], input=json.dumps(answer).encode()))
+        self.assertIn('Inventory leads', json.dumps(revised))
+        self.assertNotEqual(recap['revision'], revised['revision'])
+        self.assertEqual(draft.find(self.base, dict(name=self.project.name))['project_id'], saved['project_id'])
         link = self.cli('resume')
         self.assertEqual((link['status'], link['coordinator'], link['project']),
                          ('continued', owner, str(self.project)))

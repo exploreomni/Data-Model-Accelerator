@@ -38,7 +38,13 @@ Turn tangled analytics code into documented, testable warehouse models and an Om
 
 For a move, share the report name or link if you have it. If several tools could be involved, the assistant asks which one to focus on first. You can ask for the [full source list](skills/data-model-accelerator/references/source-catalog.md). If cleanup is part of a planned move, say so. Keep passwords and API keys out of chat.
 
-**Pause anytime during real work.** Say “Save what we know so far.” You can leave the tool, approach and format undecided. The assistant saves a private interview and gives you its location. Next time, reopen the folder or share its location and say “Resume my interview.” You can change an answer in chat.
+**Pause and come back** from either accelerator in the same workspace.
+
+1. Say “Save this as Monday Counts.” You can leave the tool, approach and format undecided.
+2. Later, say “Resume Monday Counts.” You’ll get a short recap and one question about what’s still open.
+3. Correct anything in chat. Try “Actually, include zero counts” or “I’m no longer sure about the format.” The assistant keeps your other answers.
+
+The assistant checks only your chosen local work folder. If two names match or the folder moved, it asks which one to open.
 
 **Switch from a sample** by describing your own goal. Your choices in the example stay in the tour. To continue real work, reopen the original project so the assistant can [review your saved decisions](skills/data-model-accelerator/references/interview-decisions.md) and ask only about missing or conflicting details.
 

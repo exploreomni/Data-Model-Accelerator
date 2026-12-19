@@ -1411,6 +1411,8 @@ def main(argv=None):
     review = sub.add_parser('interview', help='Check or update the project decision summary.')
     review.add_argument('--run', type=Path, required=True)
     change = review.add_mutually_exclusive_group()
+    change.add_argument('--recap', metavar='PROJECT_ID', help='Verify the selected project and show a read-only recap')
+    change.add_argument('--update-stdin', action='store_true', help='Read a revision and corrected interview items')
     change.add_argument('--document', type=Path, help='Reviewed, nonsecret interview changes')
     change.add_argument('--refresh', action='store_true', help='Regenerate after reconciling edits')
     preflight = sub.add_parser('workspace-check', help='Check the local workspace without creating files.')
@@ -1498,8 +1500,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == 'interview':
-            document = _nonsecret_json(args.document, answer_file=True)[0] if args.document else None
-            print(json.dumps(interview_status(args.run, document, refresh=args.refresh), indent=2))
+            import interview_draft
+            document = interview_draft.stdin_document() if args.update_stdin else (
+                _nonsecret_json(args.document, answer_file=True)[0] if args.document else None)
+            result = interview_status(args.run, document, refresh=args.refresh)
+            if args.recap is not None:
+                result = interview_draft.project_recap(result, args.recap)
+            print(json.dumps(result, indent=2))
             return 0
         if args.command == 'workspace-check':
             print(json.dumps(workflow_files.workspace_check(args.workspace, args.run), indent=2))

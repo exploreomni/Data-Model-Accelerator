@@ -281,7 +281,7 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
           work_parent=None, need=(), observed=(), route='auto', release_manifest=None, project_manifest=None,
           saved_work=False, source=None, source_route=None, omni_route=None, operation_route=(),
           connections=None, environment='auto', tour_choices=(), refactor_next=None,
-          report_needed=False, save_only=False, **options):
+          report_needed=False, save_only=False, resume_request=None, **options):
     """Return the next host instruction without opening a project or contacting a service."""
     if intent not in INTENTS or focus not in (None, 'models', 'artifacts'):
         raise ValueError('Unknown work choice.')
@@ -289,6 +289,12 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         raise SetupSelectionError('Use the saved scope on resume. Select a focus only for a work request.')
     if inspect_root is not None and (intent != 'welcome' or focus):
         raise SetupSelectionError('Use --inspect-root by itself to check an installation before starting work.')
+    if resume_request is not None:
+        if (intent != 'resume' or work_parent is None or not Path(work_parent).is_absolute()
+                or connections is not None or source is not None or need or observed
+                or route not in ('auto', 'offline') or source_route or omni_route or operation_route):
+            raise SetupSelectionError('Use the saved name and its approved local work parent without connections.')
+        route = 'offline'
     if save_only:
         if intent in ('welcome', 'tour', 'resume', 'repair') or focus or report_needed or refactor_next:
             raise SetupSelectionError('Use save-only for a new real interview without selecting a workflow.')
@@ -350,8 +356,24 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         return dict(result, next_action='choose', choices=choices,
                     message='Welcome to Omni Accelerators! What would you like to do?')
     if intent == 'resume':
+        if resume_request is not None:
+            result['authorizes_read'] = False
+            task = setup['task']
+            if Path(__file__).parents[1].name not in (NAMES[key] for key in ready):
+                return dict(result, next_action='recover', message='Select a complete copy to check saved work.')
+            if task['first_hold']:
+                return dict(result, next_action='recover', message=task['first_hold']['recovery'])
+            # Only the current package reads local records. The active project's
+            # own verified reader is responsible for any further inspection.
+            spec = importlib.util.spec_from_file_location(
+                '_saved_interview', Path(__file__).with_name('interview_draft.py'))
+            drafts = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(drafts)
+            # Keep setup diagnostics and package inventories out of the recap.
+            result['setup'] = {k: setup[k] for k in ('host', 'pair', 'task')}
+            return dict(result, **drafts.find(task['work_parent'], resume_request))
         return dict(result, next_action='resume_existing',
-                    message='Resume a saved interview with interview_draft.py or the named project with its original version. Ask for its location only if missing.')
+                    message='Which saved interview or project would you like to resume? Its name is enough in this workspace.')
     if setup.get('profile_mismatch'):
         return dict(result, next_action='recover', pending_setup=list(NAMES),
                     message='These copies have missing or different connection guides. Open the matching '
@@ -516,6 +538,8 @@ def main(argv=None):
     parser.add_argument('--intent', choices=INTENTS, default='welcome')
     parser.add_argument('--tour-choice', dest='tour_choices', action='append', default=[],
                         help='Replay a sample choice by key or number. Repeat in order for --intent tour only.')
+    parser.add_argument('--resume-stdin', action='store_true',
+                        help='Look up a saved name in the explicitly selected work parent. Read one JSON object.')
     parser.add_argument('--saved-work', action='store_true', help='Show Resume only for known prior work')
     parser.add_argument('--source', '--source-platform', help='Already named source platform. Never supply a URL or credential.')
     parser.add_argument('--environment', choices=('auto', 'local', 'cloud', 'restricted', 'unknown'),
@@ -547,6 +571,20 @@ def main(argv=None):
         args = vars(parser.parse_args(argv))
         redacted = args.pop('diagnostic')
         stdin = args.pop('connections_stdin')
+        if args.pop('resume_stdin'):
+            if stdin or redacted or args['intent'] != 'resume':
+                raise SetupSelectionError('Use named resume on its own without connections or diagnostics.')
+            raw = sys.stdin.buffer.read(4097)
+            if len(raw) > 4096:
+                raise SetupSelectionError('Use a short saved name.')
+            def unique(pairs):
+                if len(dict(pairs)) != len(pairs):
+                    raise SetupSelectionError('Supply the saved name once.')
+                return dict(pairs)
+            request = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique)
+            if type(request) is not dict:
+                raise SetupSelectionError('Supply a saved name.')
+            args['resume_request'] = request
         if stdin and args['save_only']:
             raise SetupSelectionError('Keep a saved interview offline, without connection details.')
         if stdin and not args['tour_choices'] and args['intent'] in MIGRATIONS and args['source']:
