@@ -25,7 +25,7 @@ BRIEF_FIELDS = {'objective', 'scope_ids', 'summary', 'decisions', 'unknowns',
                 'constraints', 'output_contract', 'stop_conditions'}
 REQUEST_FIELDS = {'schema_version', 'kind', 'task_id', 'role', 'bindings', 'brief',
                   'evidence', 'policy', 'classification', 'mode'}
-OPTIONAL_FIELDS = {'max_packet_bytes', 'budget_reason', 'delta', 'source_type', 'migration_intents', 'design_evidence', 'naming_contract', 'assignment', 'modeling_standards', 'domain_classification'}
+OPTIONAL_FIELDS = {'max_packet_bytes', 'budget_reason', 'delta', 'source_type', 'migration_intents', 'design_evidence', 'naming_contract', 'assignment', 'modeling_standards', 'domain_classification', 'interview'}
 
 
 def _text(value, label):
@@ -153,6 +153,10 @@ def build_packet(root, request, output):
                 excerpts.append({**record, 'text': excerpt})
         data = {key: request[key] for key in ('task_id', 'role', 'bindings', 'mode', 'brief')}
         data['role'] = context_role(request['role'])
+        if 'interview' in request or 'interview' in request['bindings']:
+            from interview_decisions import check_packet
+            check_packet(request.get('interview'), request['bindings'].get('interview'))
+            data['interview'] = request['interview']
         if data['role'] != request['role']:
             data['requested_role'] = request['role']
         if profile:

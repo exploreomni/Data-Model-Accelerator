@@ -67,6 +67,10 @@ class WindowsRoutingDouble:
             raise ValueError('size')
         return body
 
+    def read_private(self, path, maximum):
+        self.check_private_project(path.parent)
+        return self.read_path(path, maximum)
+
     def read(self, root, relative, maximum):
         return self.read_path(root.path / relative, maximum)
 

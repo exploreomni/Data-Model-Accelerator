@@ -126,6 +126,7 @@ class InteractiveTour(unittest.TestCase):
             handoff = self.scene(*path, 'own')
             self.assertEqual(handoff['next_action'], 'handoff')
             self.assertNotIn('Sample', handoff['message'])
+            self.assertEqual(handoff, self.scene('own'))
             if scene['tour_step'] == 'review':
                 self.assertEqual(set(scene['choices']), {'own', 'restart', 'stop'})
                 return 1
@@ -134,10 +135,12 @@ class InteractiveTour(unittest.TestCase):
         self.assertEqual(walk([]), 31)
 
     def test_leave_at_any_step_drops_all_fictional_choices(self):
-        for path, intent in [(('migration', 'edit', 'tracker', 'store'), 'migration'),
-                             (('refactor', 'reuse'), 'refactor'), (('build', 'regions'), 'net-new')]:
+        initial = self.scene('own')
+        self.assertEqual(initial['message'], 'What would you like to do with your report?')
+        self.assertEqual(initial['handoff'], {})
+        for path in [('migration', 'edit', 'tracker', 'store'), ('refactor', 'reuse'), ('build', 'regions')]:
             handoff = self.scene(*path, 'own')
-            self.assertEqual(handoff['handoff'], {'intent': intent})
+            self.assertEqual(handoff, initial)
             self.assertNotIn('tour_choices', handoff)
             self.assertNotIn('Store Summary', json.dumps(handoff))
             self.assertNotIn('workbook', json.dumps(handoff))
@@ -189,18 +192,22 @@ class InteractiveTour(unittest.TestCase):
             cli('--intent', 'net-new', '--tour-choice', 'build', expected=2)
             leave = cli('--intent', 'tour', '--tour-choice', 'migration', '--tour-choice', 'share',
                         '--tour-choice', 'check', '--tour-choice', 'own')
-            result = cli('--intent', leave['handoff']['intent'], '--source', 'Sigma')
+            self.assertEqual(leave['handoff'], {})
+            # Only the real user request selects the next route.
+            result = cli('--intent', 'migration', '--source', 'Sigma')
             self.assertEqual(result['interview']['step'], 'choose_report')
             self.assertNotIn('tour_choices', result)
             self.assertNotIn('configuration', result['interview'])
             self.assertEqual(cli('--intent', 'resume')['next_action'], 'resume_existing')
-            for track, action in [('refactor', 'assess_together'), ('build', 'existing_workflow')]:
+            for track, intent, action in [('build', 'refactor', 'assess_together'),
+                                          ('refactor', 'net-new', 'existing_workflow')]:
                 leave = cli('--intent', 'tour', '--tour-choice', track, '--tour-choice', 'own')
-                real = cli('--intent', leave['handoff']['intent'])
+                self.assertEqual(leave['handoff'], {})
+                real = cli('--intent', intent)
                 self.assertEqual(real['next_action'], action)
                 self.assertNotIn('interview', real)
                 self.assertNotIn('tour_choices', real)
-                self.assertEqual(real['coordinator'], 'dma' if track == 'refactor' else None)
+                self.assertEqual(real['coordinator'], 'dma' if intent == 'refactor' else None)
 
 
 if __name__ == '__main__':

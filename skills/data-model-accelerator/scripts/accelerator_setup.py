@@ -30,6 +30,7 @@ DMA_OPTIONAL = tuple('data-model-' + name for name in
                      'design implement semantic validate deploy package migration-plan'.split())
 SHARED = ('scripts/accelerator_start.py', 'scripts/accelerator_setup.py', 'scripts/windows_files.py',
           'references/start-omni.md', 'references/migration-routing.md',
+          'scripts/interview_decisions.py', 'references/interview-decisions.md',
           'scripts/task_routing.py', 'references/task-routing.md')
 REQUIRED = {
     OAA: SHARED + ('scripts/analyst_project.py', 'scripts/stage_gates.py', 'scripts/migration_route.py',
@@ -781,19 +782,42 @@ def _migration_configuration(result, saved, route, overrides, single, account_pi
     return plan
 
 
+def _unclear_source(value):
+    """Recognize uncertainty without choosing a connector from a partial name.
+
+    Called only for unmatched input. Exact catalog names such as "Qlik Cloud / Sense"
+    and aliases have already been resolved. Keep unlisted single sources as Other.
+    """
+    if re.search(r"\b(or|and|vs|versus|unsure|uncertain|maybe|unknown|not sure|don['’]?t know)\b|[,;&+|/?]",
+                 value, re.IGNORECASE):
+        return True
+    # Two names can also be given with no separator. Use complete words only
+    # and never infer a single source from these matches.
+    words = re.findall(r'\w+', value)
+    matches = {platform_id(' '.join(words[i:i+n])) for i in range(len(words))
+               for n in (1, 2, 3) if i + n <= len(words)}
+    return len(matches - {'other'}) > 1
+
+
 def migration_interview(source, connections, needs, observed, route, overrides, *, guided=False, environment='auto',
                         intent='migration'):
     """Plan one next question. Tool inventory comes from the agent's actual host registry."""
     result = {'authorizes_read':False, 'authorizes_write':False, 'verified_access':False}
-    if source is None:
-        choices = dict(SOURCES)
-        if intent != 'migration':
-            choices.pop('lightdash')
-        return dict(result, step='choose_source', choices=choices, model_sources=list(MODEL_SOURCES),
-                    message='Which BI platform are you moving from? Choose a source or type its name.'), observed
-    platform = platform_id(source)
-    if platform == 'lightdash' and intent != 'migration':
-        platform = 'other'
+    platform = platform_id(source) if source is not None else None
+    if (platform is None and guided and intent == 'migration' and isinstance(connections, dict)
+            and connections.get('selection') == 'single' and 'report' not in connections):
+        return dict(result, step='choose_report',
+                    message='Which report would you like to move? Share its name or link.'), observed
+    if platform is None or (platform == 'other' and _unclear_source(source)):
+        # A detected connection is never a tie-breaker. Do not process account
+        # observations until the user identifies the source for this review.
+        return dict(result, step='choose_source' if platform is None else 'clarify_source',
+                    choices=dict(SOURCES), choices_on_request=True, model_sources=list(MODEL_SOURCES),
+                    message=('Which tool do you use today?' if platform is None else
+                             'Which report or source should we focus on first?')), observed
+    # Cleanup retains the original platform for read-only comparison. Only a
+    # requested report migration can select a pilot or offer migration setup.
+    guided = guided and intent == 'migration'
     if connections is None:
         connections = {}
     sigma = guided and platform == 'sigma'
@@ -810,6 +834,7 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
         if selection not in ('single', 'batch', 'later') and not (selection == 'selected' and not sigma):
             raise ValueError('invalid selection')
     if sigma:
+        result['guide'] = 'references/sigma-interview.md'
         result['execution'] = _api_helper().migration_environment(environment)
         if isinstance(connections, dict) and 'report' in connections:
             connections = dict(connections)

@@ -43,7 +43,12 @@ class GuidedReport(unittest.TestCase):
         self.asset.update(hidden_dependencies=False, custom_sql=False, input_tables='none')
 
     def test_single_report_skips_scope_and_never_grants_a_read(self):
-        self.assertEqual(self.confirm()['confirm'], ['source-read','omni-read','source-definition'])
+        question = self.confirm()
+        self.assertEqual(question['guide'], 'references/sigma-interview.md')
+        guide = (fixture.fixtures.SCRIPTS.parent / question['guide']).read_text(encoding='utf-8')
+        self.assertIn('scope_sha256', guide)
+        self.assertIn('interview.resume', guide)
+        self.assertEqual(question['confirm'], ['source-read','omni-read','source-definition'])
         self.assertEqual(self.question(role='dma')['step'], 'check_read')
         self.asset['checks'] = {k:'checked' for k in ('source-read', 'omni-read', 'source-definition')}
         self.assertEqual(self.question()['step'], 'inspect_report')

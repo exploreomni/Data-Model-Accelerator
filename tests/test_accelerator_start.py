@@ -52,7 +52,7 @@ class StartTests(unittest.TestCase):
         result = START.start()
         name = SCRIPTS.parent.name
         self.assertIn(name, [START.NAMES[key] for key in result['ready_skills']])
-        self.assertEqual(list(result['choices']), ['tour', 'migration', 'pre-migration-refactor', 'net-new', 'unsure'])
+        self.assertEqual(list(result['choices']), ['tour', 'migration', 'refactor', 'net-new', 'unsure'])
         saved = self.cli('oaa', '--saved-work')
         self.assertEqual(list(saved['choices']), [*result['choices'], 'resume'])
         root = SCRIPTS.parents[2]
@@ -61,6 +61,19 @@ class StartTests(unittest.TestCase):
             self.assertIn('Start Omni', path.read_text(encoding='utf-8'))
         rules = (root / '.cursor/rules').glob('*.mdc')
         self.assertTrue(any('references/start-omni.md' in p.read_text(encoding='utf-8') for p in rules))
+
+    def test_clear_goals_skip_the_menu_and_ignore_unrelated_connections(self):
+        for intent in ('refactor', 'net-new', 'repair', 'resume', 'unsure'):
+            with self.subTest(intent=intent):
+                expected = START.start(intent)
+                self.assertEqual(expected, START.start(intent, source='Lightdash', saved_work=True,
+                                                       connections={'source': {'accounts': []}}))
+                self.assertNotIn('interview', expected)
+                self.assertNotIn('pilot', expected)
+                if intent != 'unsure':
+                    self.assertNotIn('choices', expected)
+        self.assertIn('pre-migration-refactor', START.INTENTS)
+        self.assertNotIn('pre-migration-refactor', START.CHOICES)
 
     def test_both_entry_directions_same_result_no_writes(self):
         before = {p: p.read_bytes() for p in self.folder.rglob('*') if p.is_file()}
@@ -241,6 +254,22 @@ class StartTests(unittest.TestCase):
             with patch.dict(verifier.os.environ, OneDrive=str(self.folder)):
                 self.assertEqual(task(self.folder)['first_hold']['step'], 'workspace')
             self.assertFalse(result['workspace_created'] or result['authorizes_write'])
+
+    def test_missing_decision_support_blocks_new_owner_but_does_not_replace_saved_work(self):
+        for role, owner, request in [('dma', 'oaa', 'migration'), ('oaa', 'dma', 'refactor')]:
+            for key in ('scripts/interview_decisions.py', 'references/interview-decisions.md'):
+                target = self.entries[owner].parents[1] / key
+                original = target.read_bytes()
+                target.unlink()
+                try:
+                    new = self.cli(role, '--intent', request)
+                    self.assertEqual(new['next_action'], 'recover')
+                    self.assertEqual(new['setup'][owner]['missing'], [START.NAMES[owner] + '/' + key])
+                    saved = self.cli(role, '--intent', 'resume')
+                    self.assertEqual(saved['next_action'], 'resume_existing')
+                    self.assertNotIn('interview', saved)
+                finally:
+                    target.write_bytes(original)
 
     def test_non_joint_routes_ignore_missing_peer(self):
         self.entries['dma'].parents[3].rename(self.folder / 'other checkout')

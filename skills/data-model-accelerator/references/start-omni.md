@@ -6,26 +6,29 @@ Use this same guide from either accelerator. One host assistant owns the convers
 
 For “Start Omni”, “help me get started” or an unclear first visit, show this once.
 
-> Welcome to Omni Accelerators! I can help you move reports, simplify calculations or build something new. What would you like to do?
+> Welcome to Omni Accelerators! What would you like to do?
 >
 > 1. Show me around with sample data
 > 2. Move my existing reports to Omni
-> 3. Clean up my data and reports before moving them
+> 3. Improve existing data or reports
 > 4. Build something new in Omni
 > 5. I'm not sure. Help me decide.
 >
 > Pick a number or describe your goal in your own words.
 
-Append **6. Resume saved work** only for known prior work (`--saved-work`). Interpret numbers only against the menu the person saw. In earlier menus, 3 could mean a standalone refactor and 5 could mean resume. When the menu is unknown, clarify the goal in words. Skip the menu for a clear goal. Ask one missing question at a time. Never ask the user to choose an accelerator. Preserve their request, scope and constraints.
+Append **6. Resume saved work** only for known prior work (`--saved-work`). Interpret numbers only against the menu the person saw. If that menu is unknown, clarify in words. Skip this menu for a clear request. Ask one missing question at a time. Never ask the user to choose an accelerator.
 
-- **I'm not sure** (`--intent unsure`) stays in chat. Ask “What would you like to be easier for your team?” Use their answer to recommend one next step. Bringing a report from another tool is a migration. Inconsistent numbers before a move suggest a cleanup review. A new question suggests a new build. If they are exploring, show the sample. If they just want to fix something in Omni, follow the existing repair or refactor path. Confirm an ambiguous recommendation before proceeding. Do not connect, create files, or repeat the menu.
-- **Move my reports** selects `--intent migration`. Keep a request to reproduce the original as preservation. Honor explicit redesign. For one report, ask for its name or link **first**, before asking about accounts, formatting or tracking. Reuse any selection the user already gave. If the treatment is still unclear, ask whether to keep the report as it is or improve its design before choosing a delivery path.
-- **Refactor before migrating** selects `--intent pre-migration-refactor`. Start with a read-only review of shared logic and affected reports. Keep the owner and the original behavior baseline. Carry only approved findings into migration under that same project. Do not automatically change a shared definition or begin delivery.
-- **Standalone refactor** still uses `--intent refactor`. Keep it out of migration intake. An explicit new model request uses `--intent net-new --focus models`, and a focused repair uses `--intent repair`.
-
-- **Tour** stays in chat. For “Show me around” or a sample request, follow the [interactive tour](#interactive-tour) one step at a time.
 - **Resume** takes precedence for an existing run, continuation, saved intake or scoped handoff. Read the original run with its pinned copy. Recover its latest valid stage, coordinator, method, scope, destination, wave and decisions. Continue there. Keep the existing continuation and dispatch rules, including prepare-only. Ask for a location only if missing. Never initialize a replacement because setup changed.
-- **Build new** follows the existing model or artifact workflow. An existing data source or Topic alone does not imply migration. A focused fix stays with its current owner. Keep the existing surface and design choices. Skip joint assessment, migration workbooks and migration prompts for both paths.
+- **Tour** stays in chat. For “Show me around” or a sample request, follow the [interactive tour](#interactive-tour) one step at a time.
+- **Move existing reports** (`--intent migration`). For one report, ask for its name or link **first** if missing. Keep a request to reproduce the original as preservation. Honor explicit redesign. If unclear, ask whether to keep the report as it is or improve its design. Establish the source, scope and business constraints before recommending a destination.
+- **Improve existing data or reports** (`--intent refactor`). Ask what should change, what must stay the same and who relies on it, one gap at a time. Keep standalone improvements out of migration intake. Use `--intent repair` for a focused fix with its current owner. Ask about a planned move only when it affects the request.
+- **Improve before moving** (`--intent pre-migration-refactor`) applies when the user identifies a planned migration. Start with a read-only review of the original behavior, shared logic and affected reports. Keep the named source and owner. Carry only approved findings into migration in the same project. Do not automatically change a shared definition or begin delivery.
+- **Build something new** (`--intent net-new`). Ask “What question should this answer?” if missing. Establish who will use it and what decision they need to make. For a new report, clarify how people will use it, such as filtering online or printing, before choosing a format. Use `--focus models` for an explicit model request. Existing data alone does not imply migration. Skip joint assessment, migration prompts and trackers for new builds and focused repairs.
+- **I'm not sure** (`--intent unsure`) stays in chat. Ask “What would you like to be easier for your team?” Recommend one next step from the answer. If they are exploring, show a sample. Confirm an ambiguous recommendation before proceeding. Do not connect, create files or repeat the menu.
+
+For real work and resume, [review and record the user's decisions](interview-decisions.md). Preserve the request, scope, constraints and explicit choices. Treat a suggested destination as a proposal until the user agrees. Reuse viable answers without asking twice. If a choice cannot work, explain the gap and ask before changing it. Keep tours and undecided exploration in chat without creating files.
+
+For the host, pass `--report-needed` with a single report migration when both the name and source are missing. Once the user has described the improvement, use `--refactor-next preserve`, `audience` or `review` for the first remaining gap or the review. Keep planning in chat if a companion is missing. Never ask again for something already answered.
 
 ### Interactive tour
 
@@ -56,7 +59,7 @@ State that West led by **$240** and net sales totaled **$800**. Finish either ex
 
 **Assistant controls.** With the approved local interpreter, use `scripts/accelerator_start.py --intent tour` from the primary skill. Keep only `tour_choices` in conversation. Append the next offered key and replay the ordered keys with one `--tour-choice` each, for example `--intent tour --tour-choice migration --tour-choice edit`. Use the returned shortened list after `back` or `restart`. Use `stop` to end or `own` to leave for a real request. Do not pass raw replies, account information or links. No install is needed for the chat fallback.
 
-**Leave for real work at any step.** Clear the sample. A handoff suggests an intent and grants no access. Follow the person’s explicit real goal, including a saved project or a different workflow, over the sample path. Continue in this conversation without repeating the welcome. For a real report, ask only for the missing source and report name or link. If they already named both, continue directly to normal setup. For a refactor ask what must stay the same. For a new build ask what question it should answer. Use the regular entry with no tour arguments. Preserve existing real decisions. Never carry across example destinations, template choices, access, findings or approval.
+**Leave for real work at any step.** Discard the sample. An empty `handoff` supplies no goal, source, choices or approval. For “Use my own report” alone, ask **“What would you like to do with your report?”** For a question, ask what they want to find out. If they already gave a real request, skip the exit question and follow that request directly, including a different goal or a saved project. Preserve real decisions. Use the regular entry with no tour arguments and no repeated welcome. Never carry sample choices, destinations, access, findings or approvals into real work.
 
 ## 2. Check the selected copies
 
@@ -86,32 +89,28 @@ A missing companion does not block a standalone task or invalidate a saved run. 
 
 ## 3. Identify the source and confirm read access
 
-Only use this section for migrations, including refactoring before migration. Reuse the named source or saved selection. If unknown, ask **“Which BI platform are you moving from?”** Show the entire `interview.choices` catalog and accept free text. Use these groups if the helper is unavailable.
+Use this section only for migrations and explicit cleanup before a move. For a single report, [start with its name or link](#start-with-the-report). Reuse a stated source or saved selection. When missing, ask **“Which tool do you use today?”** Accept a free-text answer. Offer the full `interview.choices` list only on request or if the person needs help. The [source catalog](source-catalog.md) has the same groups for chat without a helper.
 
-- **BI tools and reports** include SAP BusinessObjects, IBM Cognos Analytics, Crystal Reports, Domo, Hex, Lightdash, Looker, Metabase, MicroStrategy / Strategy, Periscope / Sisense CDT, Power BI, Power BI paginated, Qlik Cloud / Sense, Sigma, SSRS, Tableau, ThoughtSpot and WebFOCUS.
-- **Model and data sources** include BigQuery, ClickHouse, Coalesce, Databricks, dbt, Microsoft Fabric, MotherDuck, Redshift, Snowflake and SQL Server / T-SQL.
-- **Other or unsure** accepts the person's description. Preserve it in the project and use reviewed evidence until the correct adapter is identified.
-
-The list identifies source types. Some paths require supplied exports or model evidence. Do not limit it to installed connectors, special destination rules or example platforms. Naming a source never selects an importer or destination.
-
-For a **new Lightdash migration** use the [read-only Lightdash pilot](lightdash-migration.md). Ask which report or project first. Confirm the selected accounts and scope, offer optional browser QA and a prefilled tracker, and keep one coordinator. Have DMA check model and access evidence. Have OAA prepare a private content proposal and check for analyst edits. Offer one authenticated review in chat when ready. Resume the same decision from either accelerator. After acceptance, offer the optional [private comparison](lightdash-migration.md#compare-the-private-pilot) with separate permission to read both reports. Check desktop availability first. Label sample runs and recover [desktop results](lightdash-migration.md#resume-desktop-checks) before repeating a comparison. Stop before building or publishing. Keep any earlier “Other” project on its saved path.
+When the source is ambiguous (`clarify_source`), ask **“Which report or source should we focus on first?”** Keep all stated needs in the brief. Resolve the ambiguity before inspecting connections, choosing an adapter or reading a source guide. A visible connector cannot supply the answer. For a clearly named but unlisted tool, preserve the description with Other and use reviewed evidence until an adapter is identified.
 
 ### Start with the report
 
-For “I want to move one Sigma report,” ask **“Which Sigma report would you like to move? Share its name or link.”** Use the actual source name. Accept a private reference or approved export. Never ask a person to find an ID or paste credentials. If they already gave you the report, confirm only what is unclear. Keep an ambiguous name unresolved until they identify the right report. Do not scan a whole workspace to resolve it.
+For a single report migration with no name or link, ask **“Which report would you like to move? Share its name or link.”** Use the actual source name when known. Accept a private reference or approved export. Never ask a person to find an ID or paste credentials. Reuse any supplied name, link, selection or scope. If a name is ambiguous, ask which report they mean before reading anything. Do not scan a workspace to resolve it.
 
-Keep these host steps invisible. For a new report migration with no name or link yet, pass `"selection":"single"` in the connections summary. Sigma defaults to the early `choose_report` question when its scope is unknown. Carry `"batch"` for several reports or `"later"` for someone who wants to set up connections first. Once the report is known, replace this field with the scoped Sigma `report` below for a single 1:1 Sigma report. For other BI platforms use `"selection":"selected"` and bind the actual scope in the host. Use the regular workflow for a redesign or explicit importer request. Never put links into this summary. Do not start a migration interview during refactoring, a new build or resume.
+For a new report migration only, load the selected `interview.guide` or `interview.pilot.guide` once the source and task are clear. Use the [catalog](source-catalog.md#after-the-source-and-task-are-clear) if the helper is unavailable. Respect each guide's scope. For pre-migration cleanup, retain the source as review context without activating a migration pilot. Skip report selection and migration setup for standalone improvements, new builds, repairs and resume.
+
+Keep these host steps invisible. For a report migration only, pass `"selection":"single"` in the connections summary for one missing report, `"batch"` for several or `"later"` for someone who wants to set up connections first. For a known report bind the scope in the host and use `"selection":"selected"` unless the selected guide specifies a scoped object. Follow the regular workflow for a redesign or explicit importer request. Never put links into this summary.
 
 ### Host steps
 
-1. Supply `--source PLATFORM` when known. Inspect the host's real MCP tools and nonsecret account labels for both that source and Omni before asking for setup. Check a selected CLI or other approved route where applicable. Never discover accounts through a data call. Identify the exact operations each connection exposes. Report an empty account list for an inspected side without matching tools. An omitted side still needs inspection.
-2. Provide account metadata through the host's in-memory `start(..., connections=...)` or pipe one bounded UTF-8 JSON object to `--connections-stdin`. The fictional example below shows the shape. Use short public aliases only. Use the confirmed public API origin only inside a checked profile binding. Keep report URLs, raw responses, emails, credentials and private values out of the input. Use `--diagnostic` for a shareable check.
+1. Supply `--source PLATFORM` only for an identified source. Resolve `choose_source` and `clarify_source` before account setup. Inspect the host's real MCP tools and nonsecret account labels for both that source and Omni before asking for setup. Check a selected CLI or other approved route where applicable. Never discover accounts through a data call. Identify the exact operations each connection exposes. Report an empty account list for an inspected side without matching tools. An omitted side still needs inspection.
+2. Provide account metadata through the host's in-memory `start(..., connections=...)` or pipe one bounded UTF-8 JSON object to `--connections-stdin`. The example shows the shape. Replace `<identified-source>` with the selected catalog key. Use short public aliases only. Use the confirmed public API origin only inside a checked profile binding. Keep report URLs, raw responses, emails, credentials and private values out of the input. Use `--diagnostic` for a shareable check.
 
 ```json
 {
   "source": {
     "accounts": [
-      {"id":"s1","platform":"sigma","label":"Retail · Analyst","route":"mcp","operations":["source-read"]}
+      {"id":"s1","platform":"<identified-source>","label":"Retail · Analyst","route":"mcp","operations":["source-read"]}
     ],
     "api_available":["source-sql"]
   },
@@ -125,7 +124,7 @@ Keep these host steps invisible. For a new report migration with no name or link
 
 3. Present the returned `interview` question, one at a time. Keep the other side's choice when changing one account. For multiple accounts, set the affected side's `selected` map by operation and ID, for example `{"source-read":"s1"}`. Give each distinct account and organization/environment a stable nonsecret ID. Include an optional public `scope` alias when needed to distinguish workspaces. Use the actual host labels. Never substitute the example.
 
-> I found Sigma for Retail · Analyst and Omni for Sales sandbox · Builder. Are these the right accounts, and may I use both for read-only checks?
+> I found [source tool] for Retail · Analyst and Omni for Sales sandbox · Builder. Are these the right accounts, and may I use both for read-only checks?
 >
 > Use both · Change source · Change Omni · Set up another method
 
@@ -170,27 +169,6 @@ For a new BI report migration, after confirming both accounts and resolving requ
 - A skip requires no listing, file or workbook command. If an inventory is already registered, record the skip through the existing workflow. Preserve prior decisions, including a confirmed handoff. Avoid duplicate offers.
 
 **Host steps.** Resolve setup holds first. At `scope` or `assess_destination`, present `interview.configuration.offer` when present before the underlying interview question. Ask one at a time. Use `template_note` once for a single pilot. Use `template_next` only for missing scope or file decisions, then continue to the owning workflow. Never repeat a known answer or delay a progress update. The required step stays available if the user prefers to move on. Reuse explicit answers. Copy `configuration.preferences` into the top-level `configuration` of the next connections summary and set the answered field to its choice key. For example, set `browser_qa` to `setup`, `existing`, `skip` or `unavailable` and `template` to `create`, `use_existing` or `continue`. If the host cannot offer browser access, set `unavailable` before presenting any offer. Retain just these preferences and their returned key in private host context. Keep the choices, including skips, for the same accounts and workspaces when a report is named or revised. On a new report or revision, clear prior checks and grants and ask only for the changed access. Changing accounts, environments or workspaces resets the choices. Preferences never grant tab access, inventory reads or writes. Use `qa_handoff` as instructions only. Never pass browser handles or grants. If the helper is unavailable, ask the same questions in chat within these boundaries.
-
-### One Sigma report
-
-For a **new 1:1 Sigma report** from either entry, use the link or named item already supplied. Start here before the generic scope question. Keep the assistant steps below invisible to the user. Skip this shortcut for a redesign, importer, model-only task, refactor or an existing project.
-
-1. **Confirm the report and accounts.** Show the recognized report, the intended audience when known and the two public account labels once. Confirm read-only checks for the listed operations together. If someone says “edit”, distinguish editing a chart from changing stored rows. Keep the link in approved private context. Select one report and its dependencies. Avoid a broad scan or an Excel prerequisite.
-2. **Check what is actually accessible.** Use the execution environment of the tools, even in desktop chat. Verify identity and a limited read for each required operation. Check hidden pages, linked sources, input tables and any custom SQL behind the selected elements. If stuck, explain the one missing item and offer a working path. For example, “I can see your report, but I still need the calculation behind it. Would you like to use the approved connection or provide one export?” Avoid repeated attempts or requests to paste SQL element by element.
-3. **Confirm the result before building.** Compare existing Omni data and filters. Show the simplest supported choice, who can edit it, what remains unverified and whether a draft can be delivered here. Offer an editable workbook for one verified query, a dashboard for multiple tabs or layout, and an App for editing stored values or a custom workflow. Reuse a compatible explicit choice. Confirm any change. Keep report edits, shared model changes and publication separate.
-
-**Review one report before scaling.** Show one comparison for the agreed destination. Include the initial view, each filter change and reset, the tabs that should stay unchanged and the totals people see. Show how many checks passed, differed or remain unverified. Explain the first issue and a concrete next step. Keep skipped checks unverified. For example, “Five checks passed. After changing the date, the Sales total still showed the full month. I’ll check how the filter reaches that total.”
-
-Keep the Excel tracker optional. After the pilot clears review, offer to plan the next reports. Offer sooner if requested. Reuse the saved choice. Get permission for a named listing before reading other reports. Uploading a tracker, completing a review or planning a batch starts no work.
-
-**Host contract.** For a known selection add a `report` object to the connection summary above. The minimum is `scope_sha256`, a lowercase SHA-256 digest of the stable private source selection and intended destination scope, including revision when available. Compute it in the host. Never ask the user to create it. A changed selection or revision requires fresh checks. Use `--environment auto` unless the execution host is known. Carry `interview.execution.environment` into API planning, preparation and checking. Show `delivery_notice` early when present. For the scoped Sigma dashboard adapter, confirm a named draft and approved delivery method before promising a draft. If unavailable, offer a comparison only.
-
-- Start with the metadata and definition reads. Set `checks` by operation to `checked` only after a successful scoped probe, `unavailable` after a failed one or `export` for reviewed evidence paired with that operation's offline route. Clear stale observations after an account, method, scope or session change. Confirm each `interview.confirm` key together only for the accounts and operations shown. Run internal steps such as `check_read` and `inspect_report` yourself, subject to actual host permissions and setup holds.
-- After inspecting the definition, supply booleans `custom_sql` and `hidden_dependencies`, plus `input_tables` as `none`, `unknown`, `read_only` or `editable`. Lineage and SQL checks follow from these observations. For read-only values verify `input_source` as `governed` or `snapshot_with_owner`. Keep editable input tables editable. Pass `delivery` as `unknown`, `review_only` or `draft_available` based on the approved adapter. These observations authorize no operations.
-- For a missing capability, keep working connections and offer the specific alternative once. If API setup is chosen, use the actual fields from `api_setup.py plan`. The private template prefills `API_ORIGIN` with the confirmed API host. Never infer it from the report URL. Recheck the missing read after setup. A saved file alone proves no access. If declined, use a single approved export, ask an administrator for that read or pause with the scope intact. To revisit a decline on request, update the side's `declined_api` list.
-- Keep the returned `interview.resume` in approved private host storage or hand it back as a small resumable summary before a session switch. Pass it as `report.resume` on return to the same selection. It retains the scope digest, the optional `preference` (`undecided`, `workbook`, `dashboard`, `app`) and declined API operations. Keep the private selection separately. Never transfer consent, checks, credentials or grants. Recheck the local pair and access. A saved project always follows ordinary Resume.
-- Track progress from the user's original request. Set `report.requested_at` to the actual time with an offset, including seconds. Preserve that time and `first_blocked_at` on same-scope resume. If unknown, leave the time unmeasured. Use `interview.progress` to show one useful finding or a specific blocker within five minutes, including setup time. Give a progress update if still waiting. Setup and connection checks alone never count as a result. OAA carries those times into the pilot log once the project exists.
-- At `assess_destination`, pass the verified behavior into the [migration review](migration-routing.md), including tab count, per-control targets, input usage and SQL status. Use the actual source definition and target evidence. Check the existing model first. If a difference is confirmed, show the specific gap and ask separately about that change. The startup summary cannot substitute for evidence or select a destination.
 
 ## 4. Work together on migrations and refactors
 

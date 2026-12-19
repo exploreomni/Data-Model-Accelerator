@@ -1,5 +1,7 @@
 # Targeted specialist context
 
+Use the [current assignment bindings](task-routing.md). When `work-bindings` includes `interview`, include that exact object in the packet request and preserve the corresponding revision in `bindings`. Keep the full private interview with the coordinator.
+
 The coordinator owns intake, inventory, cross-domain reconciliation and stage
 gates. Workers own one bounded question or artifact. Install the complete shared
 runtime, but do not load the entire workflow into every worker's context.

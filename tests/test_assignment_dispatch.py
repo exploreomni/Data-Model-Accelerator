@@ -23,6 +23,26 @@ class AssignmentDispatchTests(unittest.TestCase):
                                               outputs=['design/orders.json'], input_bindings=bindings)
         self.h.request.update(bindings=bindings, assignment=copy.deepcopy(self.request['assignment']))
 
+    def test_dispatch_binds_only_current_worker_interview_answers(self):
+        goal = dict(id='goal', status='confirmed', value='Weekly totals', ref='turn-1')
+        self.state.update(engagement_id='demo', interview_log=[goal])
+        bound = control.assignment_bindings(self.state, self.request)
+        self.request['assignment']['input_bindings'] = bound['input_bindings']
+        self.h.request.update(bindings=bound['input_bindings'], interview=bound['interview'],
+                              assignment=copy.deepcopy(self.request['assignment']))
+        claim = control.claim_work(self.state, self.request)
+        receipt = self.h.build()
+        args = dict(attempt_id='design-1', fingerprint=claim['fingerprint'],
+                    packet_sha256=receipt['packet_sha256'], packet_dir=str(self.h.root / 'packet'))
+        self.state['interview_log'].append(dict(goal, id='tracker', value='Skip', ref='turn-2'))
+        result = control.prepare_dispatch(self.state, args)
+        self.assertEqual(result['interview'], bound['interview'])
+        self.assertIn('Weekly totals', json.dumps(result['interview']))
+        self.assertNotIn('Skip', json.dumps(result['interview']))
+        self.state['interview_log'].append(dict(goal, value='Monthly totals', ref='turn-3'))
+        with self.assertRaises(ValueError):
+            control.prepare_dispatch(self.state, args)
+
     def test_bound_packet_dispatch_provisional_completion_and_reuse(self):
         claim = control.claim_work(self.state, self.request)
         receipt = self.h.build()

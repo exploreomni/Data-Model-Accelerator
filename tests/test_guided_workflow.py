@@ -276,6 +276,18 @@ class GuidedWorkflowTests(unittest.TestCase):
                 self.assertTrue(state['readiness']['generation_ready'])
                 self.assertFalse(state['readiness']['execution_authorized'])
 
+    def test_scope_for_omni_work_does_not_imply_a_move(self):
+        for mode in ('new_model', 'refactor'):
+            with self.subTest(mode=mode):
+                run = self.root / mode
+                state = workflow.start_engagement(self.repo, run,
+                    dict(BASE, engagement_type=mode, semantic_target='omni'), catalogue=self.catalogue)
+                self.assertIn('What should the work cover', state['readiness']['questions'][0]['prompt'])
+                workflow.update_answers(run, {'migration_scope': 'model_semantic'})
+                summary = (run / 'decisions.md').read_text()
+                self.assertIn('**Work scope**', summary)
+                self.assertNotIn('**Migration scope**', summary)
+
     def test_incomplete_source_coverage_cannot_report_generation_ready(self):
         state = self.start(BASE, readiness_options={'test_incomplete': True})
         self.assertTrue(state['readiness']['interview_complete'])

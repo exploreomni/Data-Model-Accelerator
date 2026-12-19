@@ -22,6 +22,7 @@ if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import workflow_files
+import interview_decisions as interview
 
 from platform_matrix import FRAMEWORKS, WAREHOUSES
 
@@ -55,7 +56,7 @@ SECRET_PATH = re.compile(r'(?:^|[._-])(?:credentials?|secrets?|tokens?|service[.
 DEPENDENCIES = {'source', 'catalogue', 'target', 'runtime', 'discovery'}
 STATUSES = {'interview_pending', 'assessment_ready', 'candidate_preparation_ready', 'needs_evidence', 'handoff_prepared'}
 QUESTIONS = {
-    'migration_scope': ('Do you need the warehouse model, the model and semantic layer, or a complete dashboard migration?', ['model_only', 'model_semantic', 'full_dashboard']),
+    'migration_scope': ('What should the work cover — the data model, the model and its business definitions, or the reports as well?', ['model_only', 'model_semantic', 'full_dashboard']),
     'input_handling': ('Which approved input boundary applies to this engagement?', ['metadata_only', 'pre_sanitized', 'protected_environment']),
     'engagement_type': ('What are we doing: migrating, refactoring, designing a new model, or running a blind test?', ['migration', 'refactor', 'new_model', 'blind_test']),
     'priority_domain': ('Which business domain, report, or decision should we handle first?', []),
@@ -359,6 +360,8 @@ def joint_assessment(state):
             if route['coordinator'] == 'oaa':
                 actions['dma'] += ' Return only the named model gaps to the existing OAA project.'
                 actions['oaa'] += ' Keep the selected destination and recheck returned bindings before using them.'
+    if 'interview_log' in state:
+        result['interview'] = interview.context(state, 'joint')
     return {**result, 'actions': actions, 'observations': observations}
 
 
@@ -677,6 +680,15 @@ def _refresh(state, *, catalogue=UNSET, readiness_options=None, stage_progress=T
     invalidated = _invalidate(state)
     missing = _missing(a)
     questions = [{'id': key, 'prompt': QUESTIONS[key][0], 'choices': QUESTIONS[key][1]} for key in missing[:3]]
+    route = state.get('migration_route', {})
+    delegated = route.get('coordinator') == 'oaa' and 'interview' in route
+    if delegated:
+        # Keep readiness gates intact. The originating coordinator resolves
+        # missing model facts from the agreed scope before any follow-up in chat.
+        for question in questions:
+            topic = question['id'].replace('_', ' ')
+            question['prompt'] = (f'What does the OAA interview establish about {topic} for this scope? '
+                                  'Check source evidence and return only unresolved questions to OAA.')
     blockers = [f for f in platform.get('findings', []) if f.get('severity') == 'blocker'
                 and 'generation' in f.get('blocks', ['generation'])]
     if state['inputs']['catalogue'] is None:
@@ -721,7 +733,8 @@ def _refresh(state, *, catalogue=UNSET, readiness_options=None, stage_progress=T
         state['status'] = 'needs_evidence'
     else:
         state['status'] = 'assessment_ready'
-    state['next_actions'] = [{'id': 'answer_' + q['id'], 'action': q['prompt'], 'scope': 'discovery'} for q in questions]
+    pending = questions[:1] if delegated else questions
+    state['next_actions'] = [{'id': 'answer_' + q['id'], 'action': q['prompt'], 'scope': 'discovery'} for q in pending]
     if state['specialist_requests']:
         state['next_actions'].append({'id': 'prepare_omni_modeler', 'scope': 'specialist',
             'action': 'Prepare a pinned Omni Modeler task from approved inputs and invoke the available host adapter. This routing request has not run a specialist.'})
@@ -771,11 +784,18 @@ def _save(run_dir, state, action, *, changed_answers=(), invalidated=()):
     state['history'].append({'revision': state['revision'], 'at': state['updated_at'], 'action': action,
                              'changed_answers': sorted(changed_answers), 'invalidated_evidence': list(invalidated)})
     state.pop('state_sha256', None)
+    if action == 'started':
+        state['interview_log'] = []
+    summary = interview.render(state) if 'interview_log' in state else None
     state['state_sha256'] = _digest(state)
     from engagement_state_store import encode
     payload = encode(run_dir, state)
     _atomic_write(run_dir / revision_path, payload, replace=False)
     _atomic_write(run_dir / 'state.json', payload)
+    if summary is not None:
+        path = _path(run_dir / interview.NAME)
+        if not path.exists() or _read_interview(path) != summary:
+            _atomic_write(path, summary, replace=path.exists())
     return state
 
 
@@ -798,11 +818,43 @@ def _validate_state(run_dir, state):
     return state
 
 
-def load_engagement(run_dir):
+def _read_interview(path):
+    if workflow_files.windows is not None:
+        return workflow_files.windows.read_private(path, interview.MAX_BYTES)
+    return _posix_json_bytes(path)
+
+
+def load_engagement(run_dir, *, check_summary=True):
     run_dir = _path(run_dir)
     if workflow_files.windows is not None:
         workflow_files.windows.check_private_project(run_dir)
-    return _validate_state(run_dir, _json(run_dir / 'state.json'))
+    state = _validate_state(run_dir, _json(run_dir / 'state.json'))
+    if check_summary and 'interview_log' in state:
+        path = _path(run_dir / interview.NAME)
+        interview.verify(state, _read_interview(path) if path.is_file() else None)
+    return state
+
+
+def interview_status(run_dir, document=None, *, refresh=False):
+    run_dir = _path(run_dir)
+    if document is None and not refresh:
+        state = load_engagement(run_dir)
+        return interview.context(state) if 'interview_log' in state else {'status': 'legacy', 'authorizes_write': False}
+    _require(not (refresh and document is not None), 'Review before refreshing the summary.')
+    with _lock(run_dir):
+        state = load_engagement(run_dir, check_summary=not refresh)
+        if 'interview_log' not in state:
+            _require(refresh and not os.path.lexists(run_dir / interview.NAME),
+                     'Retain existing notes separately before creating a summary for an older project.')
+            state['interview_log'] = []
+        elif refresh:
+            path = _path(run_dir / interview.NAME)
+            _atomic_write(path, interview.render(state), replace=path.exists())
+            return interview.context(state)
+        else:
+            _secrets(document)
+            interview.revise(state, document)
+        return interview.context(_save(run_dir, state, 'interview_updated'))
 
 
 def start_engagement(repo, run_dir, answers=None, catalogue=None, engagement_id=None, readiness_options=None, *,
@@ -906,6 +958,12 @@ def resume_engagement(run_dir):
             _validate_state(run_dir, stored)
             _atomic_write(run_dir / 'state.json', _bytes(stored))
             recovered = True
+        # An interrupted initial save can leave the committed revision without
+        # its derived file. Rebuild only a missing file, never adopt an edit.
+        if not os.path.lexists(run_dir / interview.NAME):
+            retained = load_engagement(run_dir, check_summary=False)
+            if 'interview_log' in retained:
+                _atomic_write(run_dir / interview.NAME, interview.render(retained), replace=False)
         state = load_engagement(run_dir)
         invalidated = _refresh(state)
         return _save(run_dir, state, 'resumed_after_interrupted_start' if recovered else 'resumed', invalidated=invalidated)
@@ -1328,6 +1386,11 @@ def stage_action(run_dir, action, *, document=None, entities=None, stage=None,
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
+    review = sub.add_parser('interview', help='Check or update the project decision summary.')
+    review.add_argument('--run', type=Path, required=True)
+    change = review.add_mutually_exclusive_group()
+    change.add_argument('--document', type=Path, help='Reviewed, nonsecret interview changes')
+    change.add_argument('--refresh', action='store_true', help='Regenerate after reconciling edits')
     preflight = sub.add_parser('workspace-check', help='Check the local workspace without creating files.')
     route_check = sub.add_parser('assess-migration', help='Check a scoped migration request before modeling intake.')
     route_check.add_argument('--document', type=Path, required=True)
@@ -1410,6 +1473,10 @@ def main(argv=None):
             p.add_argument('--stage', choices=STAGES, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == 'interview':
+            document = _nonsecret_json(args.document, answer_file=True)[0] if args.document else None
+            print(json.dumps(interview_status(args.run, document, refresh=args.refresh), indent=2))
+            return 0
         if args.command == 'workspace-check':
             print(json.dumps(workflow_files.workspace_check(args.workspace, args.run), indent=2))
             return 0
