@@ -347,8 +347,11 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         hold = setup['task']['first_hold']
         if Path(__file__).parents[1].name not in (NAMES[key] for key in ready):
             return dict(result, next_action='recover', message='Select a complete copy to save this interview.')
+        goal = 'Leave the project type open.' if intent == 'unsure' else 'Keep the user’s stated goal.'
         return dict(result, next_action='recover' if hold else 'save_interview', authorizes_read=False,
-                    message=hold['recovery'] if hold else 'Save the interview locally. Leave the project type open.')
+                    message=hold['recovery'] if hold else (
+                        f'Save the interview locally. {goal} '
+                        'Record confirmed answers and leave undecided choices open.'))
     if intent == 'welcome':
         choices = dict(CHOICES)
         if saved_work is True:

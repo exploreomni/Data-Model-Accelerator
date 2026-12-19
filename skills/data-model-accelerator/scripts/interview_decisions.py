@@ -263,7 +263,7 @@ def context(state, role=None):
 
 
 def recap(view):
-    """A short chat summary of the verified coordinator view, outside its revision."""
+    """Current public facts for a short chat reply, outside the verified revision."""
     _require('questions' in view and view['revision'] == _hash({k: v for k, v in view.items() if k != 'revision'}),
              'Read the current full interview before resuming.')
     choices = {}
@@ -282,14 +282,21 @@ def recap(view):
             questions.append(row['value'])
         elif row['status'] in ('confirmed', 'recorded'):
             choices[key] = dict(label=row['label'], value=row['value'])
-    priority = ('brief', 'goal', 'preserve', 'constraints', 'audience', 'scope',
-                'source_platform', 'treatment', 'destination')
+    # The original request may repeat any number of superseded answers.
+    # Use it only for a first, otherwise empty brief. A withdrawal must not
+    # bring back old wording when there are no other confirmed answers.
+    brief = choices.pop('brief', None)
+    if (brief and not choices and view.get('status') == 'interview_draft'
+            and view['updates'] == len(view['decisions'])):
+        choices['brief'] = brief
+    # Keep all current facts available to the host. Limit the chat response,
+    # never the evidence used to answer a question about a specific field.
+    priority = ('goal', 'source_platform', 'preserve', 'constraints', 'audience', 'scope',
+                'treatment', 'destination')
     confirmed = []
     for key in dict.fromkeys((*priority, *choices)):
         if key in choices and all(c['value'] != choices[key]['value'] for c in confirmed):
             confirmed.append(choices[key])
-        if len(confirmed) == 6:
-            break
     next_question = next((q for q in [*questions, *view['questions']] if q not in private), None)
     return dict(confirmed=confirmed, next_question=next_question)
 
@@ -307,7 +314,8 @@ def _escape(value):
     return re.sub(r'([\\|\x60*_\[\]~])', r'\\\1', html.escape(value, quote=False))
 
 
-def render(state):
+def render(state, *, legacy=False):
+    """Render the summary. Legacy output is used only for exact verification."""
     view = context(state)
     title = ('Interview draft · Resume from the saved folder' if view.get('status') == 'interview_draft'
              else 'Project ' + _escape(str(view['project_id'])) + ' · Coordinator ' + view['coordinator'].upper())
@@ -316,7 +324,8 @@ def render(state):
              'This summary grants no access, execution or publication rights.']
     for status, title in [('recorded', 'Saved project choices'), ('confirmed', 'Confirmed in the interview'),
                           ('proposed', 'Suggestions awaiting a decision'), ('open', 'Open questions')]:
-        subset = [row for row in view['decisions'] if row['status'] == status]
+        subset = [row for row in view['decisions'] if row['status'] == status
+                  and (legacy or row['id'] != 'interview.brief')]
         if not subset:
             continue
         lines.extend(['', '## ' + title, ''])
@@ -330,6 +339,14 @@ def render(state):
     history = state.get('interview_log', [])
     if history:
         lines.extend(['', '## Interview history', ''])
+        if not legacy:
+            # Keep the original words available for context without treating
+            # them as current choices or changing the underlying revision.
+            for row in view['decisions']:
+                if row['id'] == 'interview.brief':
+                    lines.extend(['**Original request** — ' + _escape(row['value']), ''])
+                    if row.get('reason'):
+                        lines.extend([_escape(row['reason']), ''])
         for index, row in enumerate(history, 1):
             lines.append(f"- {index}. {TOPICS.get(row['id']) or DRAFT_TOPICS[row['id']]} · {row['status']} · " + _escape(row['ref']))
     body = ('\n'.join(lines) + '\n').encode()
@@ -338,5 +355,13 @@ def render(state):
 
 
 def verify(state, raw):
-    _require(raw == render(state),
-             'decisions.md is missing or differs from the saved interview. Compare changes, then refresh the summary.')
+    # Existing projects keep their exact saved bytes until a normal update.
+    # Only accept generated versions. Never parse an edited summary as input.
+    for legacy in (False, True):
+        expected = render(state, legacy=legacy)
+        if raw == expected:
+            return
+        if state.get('kind') == DRAFT_KIND and raw == expected.replace(
+                b'Resume from the saved folder', b'No project started', 1):
+            return
+    raise ValueError('decisions.md is missing or differs from the saved interview. Compare changes, then refresh the summary.')

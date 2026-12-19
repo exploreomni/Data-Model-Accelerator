@@ -77,6 +77,14 @@ class WorkspaceTests(unittest.TestCase):
             result = self.cli('oaa', *args, intent)
             self.assertEqual(result, self.cli('dma', *args, intent))
             self.assertEqual(result['next_action'], 'save_interview')
+            self.assertEqual(result['intent'], intent)
+            self.assertIn('Record confirmed answers and leave undecided choices open.', result['message'])
+            if intent == 'unsure':
+                self.assertIn('Leave the project type open.', result['message'])
+                self.assertNotIn('Keep the user’s stated goal.', result['message'])
+            else:
+                self.assertIn('Keep the user’s stated goal.', result['message'])
+                self.assertNotIn('Leave the project type open.', result['message'])
             self.assertFalse(result['paired_assessment'] or result['authorizes_read'])
             self.assertFalse({'coordinator', 'interview', 'joint_assessment'} & result.keys())
             task = result['setup']['task']
@@ -92,6 +100,7 @@ class WorkspaceTests(unittest.TestCase):
                            '--work-parent', self.entries['oaa'].parent)
         self.assertEqual(blocked['next_action'], 'recover')
         self.assertEqual(blocked['setup']['task']['first_hold']['step'], 'workspace')
+        self.assertEqual(blocked['message'], blocked['setup']['task']['first_hold']['recovery'])
         self.assertEqual(list(nested.iterdir()), [])
 
     def test_resume_model_work_and_repairs_keep_the_selected_parent(self):
