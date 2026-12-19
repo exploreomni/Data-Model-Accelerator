@@ -30,7 +30,7 @@ DMA_OPTIONAL = tuple('data-model-' + name for name in
                      'design implement semantic validate deploy package migration-plan'.split())
 SHARED = ('scripts/accelerator_start.py', 'scripts/accelerator_setup.py', 'scripts/windows_files.py',
           'references/start-omni.md', 'references/migration-routing.md',
-          'scripts/interview_decisions.py', 'references/interview-decisions.md',
+          'scripts/interview_decisions.py', 'scripts/interview_draft.py', 'references/interview-decisions.md',
           'scripts/task_routing.py', 'references/task-routing.md')
 REQUIRED = {
     OAA: SHARED + ('scripts/analyst_project.py', 'scripts/stage_gates.py', 'scripts/migration_route.py',
@@ -782,21 +782,33 @@ def _migration_configuration(result, saved, route, overrides, single, account_pi
     return plan
 
 
-def _unclear_source(value):
-    """Recognize uncertainty without choosing a connector from a partial name.
+def _source_question(value):
+    """Clarify guesses and delivery clues before considering an unlisted tool.
 
-    Called only for unmatched input. Exact catalog names such as "Qlik Cloud / Sense"
-    and aliases have already been resolved. Keep unlisted single sources as Other.
+    Exact catalog names and aliases have already been resolved. Never infer a
+    platform from a partial name, delivery method or visible connection.
     """
-    if re.search(r"\b(or|and|vs|versus|unsure|uncertain|maybe|unknown|not sure|don['’]?t know)\b|[,;&+|/?]",
-                 value, re.IGNORECASE):
-        return True
+    text = ' '.join(value.casefold().replace('’', "'").split())
+    if re.search(r'\b(e-?mail(?:ed)?|pdfs?|attachments?)\b', text):
+        return 'When you open it, what service name, if any, appears on the report or email?'
+    if re.search(r'\b(links?|browser|bookmark|website|intranet|click|log in)\b', text):
+        return 'What app or site name do you see when you open it?'
+    uncertain = re.search(r"\b(unsure|uncertain|maybe|unknown|probably|possibly|perhaps|might|could be|"
+                          r"no idea|no clue|not (?:really |100% )?(?:sure|certain)|do(?: not|n'?t) (?:know|remember)|"
+                          r"can(?:not|'?t) (?:tell|remember)|i (?:think|guess|believe|see)|idk|tbd|"
+                          r"connections?|connectors?|or|(?:several|multiple|a few) (?:tools|systems))\b|\?", text)
+    unnamed = re.fullmatch(r'(?:(?:my|our|the|local|some|internal) )*'
+                           r'(?:reports?|dashboards?|systems?|tools?|portal|other|n/a|none)\.?', text)
+    if uncertain or unnamed:
+        return 'How do you usually open it? An app or site name is enough.'
     # Two names can also be given with no separator. Use complete words only
     # and never infer a single source from these matches.
     words = re.findall(r'\w+', value)
     matches = {platform_id(' '.join(words[i:i+n])) for i in range(len(words))
                for n in (1, 2, 3) if i + n <= len(words)}
-    return len(matches - {'other'}) > 1
+    if len(matches - {'other'}) > 1 or re.search(r'\b(and|vs|versus)\b|[,;&+|/]', text):
+        return 'Which report or source should we focus on first?'
+    return None
 
 
 def migration_interview(source, connections, needs, observed, route, overrides, *, guided=False, environment='auto',
@@ -808,13 +820,13 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
             and connections.get('selection') == 'single' and 'report' not in connections):
         return dict(result, step='choose_report',
                     message='Which report would you like to move? Share its name or link.'), observed
-    if platform is None or (platform == 'other' and _unclear_source(source)):
+    question = _source_question(source) if platform == 'other' else None
+    if platform is None or question:
         # A detected connection is never a tie-breaker. Do not process account
         # observations until the user identifies the source for this review.
         return dict(result, step='choose_source' if platform is None else 'clarify_source',
                     choices=dict(SOURCES), choices_on_request=True, model_sources=list(MODEL_SOURCES),
-                    message=('Which tool do you use today?' if platform is None else
-                             'Which report or source should we focus on first?')), observed
+                    message=question or 'Which tool do you use today?'), observed
     # Cleanup retains the original platform for read-only comparison. Only a
     # requested report migration can select a pilot or offer migration setup.
     guided = guided and intent == 'migration'
@@ -1028,7 +1040,7 @@ def _work_parent(path, setup):
         selected = setup[key]['root']
         if selected:
             skills = Path(selected)
-            checkout = (skills.parent.name in ('Data-Model-Accelerator', 'Omni-Artifact-Accelerator')
+            checkout = (setup[key].get('version') or skills.parent.name in ('Data-Model-Accelerator', 'Omni-Artifact-Accelerator')
                         or (skills.parent / '.git').exists() or (skills.parent / 'AGENTS.md').is_file())
             root = skills.parent if skills.name == 'skills' and checkout else skills
             if parent == root or root in parent.parents:
@@ -1043,7 +1055,7 @@ def _work_parent(path, setup):
     return str(parent)
 
 
-def check_task(setup, parent, needs, observed, route, *, overrides=None):
+def check_task(setup, parent, needs, observed, route, *, overrides=None, new_artifact=False):
     overrides = operation_routes(route, operation_route=overrides or {})
     if route not in ROUTES or any(n not in NEEDS for n in needs) or any(o not in OBSERVED for o in observed):
         raise ValueError('unknown operation or route')
@@ -1062,6 +1074,15 @@ def check_task(setup, parent, needs, observed, route, *, overrides=None):
         selected = None
     if not selected:
         hold('workspace', 'Select an existing local project parent outside the checkouts. Keep saved projects in place.')
+    elif new_artifact and setup['oaa']['root']:
+        # Repository entry requires the new project next to the OAA checkout.
+        # A verified package manifest also identifies a renamed checkout.
+        skills = Path(setup['oaa']['root'])
+        if (skills.name == 'skills' and (skills.parent.name == 'Omni-Artifact-Accelerator'
+                                        or setup['oaa'].get('version')) and Path(selected) != skills.parent.parent):
+            selected = None
+            hold('workspace', 'Use the folder containing the Artifact Accelerator checkout for a new project. '
+                 'Keep any saved interview in place.')
     steps = {}
     for key in dict.fromkeys(needs):
         selected_policy = overrides.get(key, route)

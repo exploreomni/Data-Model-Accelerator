@@ -254,6 +254,16 @@ class GuidedWorkflowTests(unittest.TestCase):
         self.assertIn('warehouse', ids)
         self.assertEqual(resumed['history'][-1]['action'], 'resumed')
 
+    def test_warehouse_question_is_neutral_before_user_mentions_gcp(self):
+        answers = dict(BASE)
+        del answers['warehouse']
+        initial = self.start(answers)
+        unknown = workflow.update_answers(self.run, {'warehouse': 'unknown'})
+        for state in (initial, unknown, workflow.resume_engagement(self.run)):
+            self.assertEqual(state['readiness']['missing_answers'], ['warehouse'])
+            self.assertEqual(state['readiness']['questions'][0]['prompt'], 'Which warehouse will the target use?')
+            self.assertFalse(state['readiness']['generation_ready'])
+
     def test_gcp_requires_confirmation_and_never_silently_becomes_bigquery(self):
         answers = dict(BASE, warehouse='gcp')
         state = self.start(answers)

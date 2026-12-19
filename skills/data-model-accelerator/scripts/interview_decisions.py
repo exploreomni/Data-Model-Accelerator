@@ -18,6 +18,9 @@ TOPICS = {
     'tracker': 'Priority workbook', 'source_description': 'Source clarification',
     'destination_reason': 'Reason for the selected output',
 }
+DRAFT_KIND = 'omni_interview_draft.v1'
+DRAFT_TOPICS = {'work_type': 'Work requested', 'source_platform': 'Source tool',
+                'treatment': 'Migration approach', 'destination': 'Output format'}
 PRIVATE = {'brief', 'connection_preference', 'tracker', 'browser_qa', 'source_description', 'destination_reason'}
 SECRET = re.compile(r'(?i)-----BEGIN|://|(?:password|passwd|api[ _-]?key|credential|secret|token|authorization)\s*["\x27]?\s*[:=]|\bbearer\s+\S+|\b(?:AKIA|ASIA)[A-Z0-9]{16}|(?:gh[pousr]_|sk-)[\w-]{12,}')
 REF = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}')
@@ -58,10 +61,11 @@ def _display(value):
     return value.strip()
 
 
-def _validate(item):
+def _validate(item, *, draft=False):
     _require(type(item) is dict and set(item) in (set(('id', 'status', 'value', 'ref')),
              set(('id', 'status', 'value', 'ref', 'reason'))) and isinstance(item['id'], str)
-             and item['id'] in TOPICS and item['status'] in ('confirmed', 'proposed', 'open')
+             and (item['id'] in TOPICS or (draft and item['id'] in DRAFT_TOPICS))
+             and item['status'] in ('confirmed', 'proposed', 'open')
              and isinstance(item['ref'], str) and REF.fullmatch(item['ref']) and not SECRET.search(item['ref']),
              'Expected an interview topic, status, short value and nonsecret evidence reference.')
     _text(item['value'])
@@ -74,7 +78,7 @@ def revise(state, request):
     _require(isinstance(request, dict) and set(request) == {'revision', 'items'}
              and request['revision'] == context(state)['revision'], 'Interview changed. Read current decisions first.')
     items = request['items']
-    _require(isinstance(items, list) and 0 < len(items) <= len(TOPICS), 'Send one update per topic.')
+    _require(isinstance(items, list) and 0 < len(items) <= len(TOPICS) + (len(DRAFT_TOPICS) if state.get('kind') == DRAFT_KIND else 0), 'Send one update per topic.')
     seen = set()
     prior = state['interview_log']
     current = {item['id']: item for item in prior}
@@ -83,7 +87,7 @@ def revise(state, request):
     inherited = {item['id']: item for item in shared.get('items', [])}
     updates = []
     for item in items:
-        _validate(item)
+        _validate(item, draft=state.get('kind') == DRAFT_KIND)
         key = item['id']
         _require(key not in seen, 'Send one update per topic.')
         seen.add(key)
@@ -100,6 +104,7 @@ def revise(state, request):
 
 def handoff(state):
     """Send only current, cross-team decisions. No optional setup, approvals or proposals."""
+    _require(state.get('kind') != DRAFT_KIND, 'Finish the interview before handing off work.')
     selected = {row['id']: row for row in state.get('interview_log', [])}
     rows = [item for key, item in selected.items() if key not in PRIVATE | {'presentation'}
             and item['status'] == 'confirmed']
@@ -117,6 +122,11 @@ def check_handoff(value, origin):
              'Recheck the interview handoff with its original coordinator.')
 
 
+def open_questions(log):
+    current = {item['id']: item for item in log}
+    return [entry['value'] for entry in current.values() if entry['status'] == 'open']
+
+
 def context(state, role=None):
     """Hash the selected decision scope. Operational state and timestamps are excluded."""
     model = 'engagement_id' in state
@@ -130,7 +140,11 @@ def context(state, role=None):
         if value:
             rows.append(dict(id=key, label=label or key.replace('_', ' ').capitalize(), value=value,
                              ref=ref, status='recorded'))
-    if model:
+    draft = state.get('kind') == DRAFT_KIND
+    if draft:
+        _require(role is None, 'An interview draft cannot dispatch work.')
+        coordinator = None
+    elif model:
         answers = state['answers']
         for key in MODEL_FIELDS:
             if role and key in ('priority_domain', 'retained_behavior', 'corrected_behavior', 'audience'):
@@ -163,7 +177,7 @@ def context(state, role=None):
                          'label': 'Coordinator · ' + TOPICS[item['id']]})
     latest = {}
     for entry in state.get('interview_log', []):
-        _validate(entry)
+        _validate(entry, draft=draft)
         latest[entry['id']] = entry
     for key, entry in latest.items():
         if role and (key in PRIVATE or entry['status'] != 'confirmed'):
@@ -172,8 +186,13 @@ def context(state, role=None):
                 'product-owner', 'app-designer', 'dashboard-designer', 'report-designer',
                 'app-engineer', 'report-builder', 'qa-analyst', 'bi-engineer', 'branding', 'design-systems'):
             continue
-        rows.append({**entry, 'label': TOPICS[key], 'id': 'interview.' + key})
+        rows.append({**entry, 'label': TOPICS.get(key) or DRAFT_TOPICS[key], 'id': 'interview.' + key})
     view = dict(project_id=identity, coordinator=coordinator, decisions=rows, authorizes_write=False)
+    if draft:
+        view.update(status='interview_draft', agents_dispatched=False, authorizes_read=False)
+    # Existing summaries are byte-verified. Opt in on transfer so older runs keep their revision.
+    if role is None and (draft or state.get('interview_policy') == 'resumed-v1'):
+        waiting = list(dict.fromkeys([*open_questions(state['interview_log']), *waiting]))
     if role is None:
         view.update(questions=waiting, updates=len(state.get('interview_log', [])))
     return dict(view, revision=_hash(view))
@@ -194,8 +213,9 @@ def _escape(value):
 
 def render(state):
     view = context(state)
-    lines = ['# Project decisions', '', 'Project ' + _escape(str(view['project_id'])) +
-             ' · Coordinator ' + view['coordinator'].upper(), '', 'Revision ' + view['revision'], '',
+    title = ('Interview draft · Resume from the saved folder' if view.get('status') == 'interview_draft'
+             else 'Project ' + _escape(str(view['project_id'])) + ' · Coordinator ' + view['coordinator'].upper())
+    lines = ['# Project decisions', '', title, '', 'Revision ' + view['revision'], '',
              'Generated from the private interview. Correct answers in chat. '
              'This summary grants no access, execution or publication rights.']
     for status, title in [('recorded', 'Saved project choices'), ('confirmed', 'Confirmed in the interview'),
@@ -215,7 +235,7 @@ def render(state):
     if history:
         lines.extend(['', '## Interview history', ''])
         for index, row in enumerate(history, 1):
-            lines.append(f"- {index}. {TOPICS[row['id']]} · {row['status']} · " + _escape(row['ref']))
+            lines.append(f"- {index}. {TOPICS.get(row['id']) or DRAFT_TOPICS[row['id']]} · {row['status']} · " + _escape(row['ref']))
     body = ('\n'.join(lines) + '\n').encode()
     _require(len(body) <= MAX_BYTES, 'Narrow the interview summary before saving.')
     return body
