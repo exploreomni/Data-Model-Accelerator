@@ -144,10 +144,61 @@ class InterviewDraftTests(unittest.TestCase):
         view = draft.notes.recap(saved)
         self.assertEqual(view['next_question'], self.pending['value'])
         self.assertEqual([row['value'] for row in view['confirmed']],
-                         [self.brief['value'], 'Identify discrepancies', 'Count every shelf'])
+                         ['Identify discrepancies', 'Count every shelf'])
         self.assertNotIn('turn-1', json.dumps(view))
         self.assertEqual(self.cli('resume'), saved)
         self.assertRaises(ValueError, draft.notes.recap, dict(saved, revision=first['revision']))
+
+    def test_latest_source_and_rules_survive_a_long_recap(self):
+        brief = item('brief', 'Move a Power BI delivery report. Weeks start on Monday.')
+        saved = draft.save(self.folder, dict(items=[
+            brief, item('work_type', 'migration'), item('source_platform', 'powerbi'),
+            item('scope', 'One delivery report'), item('treatment', 'preserve'),
+            item('preserve', 'Keep the existing layout'), item('audience', 'Shift leads'),
+            item('goal', 'Spot late deliveries'), item('constraints', 'Include zeroes. Start Monday.'),
+            item('success', 'Confirm by email'), self.pending]))
+        updated = draft.resume(self.folder, dict(revision=saved['revision'], items=[
+            item('source_platform', 'Tableau', ref='turn-2'),
+            item('constraints', 'Include zeroes. Start Sunday.', ref='turn-2'),
+            item('success', 'Confirm with dispatch', ref='turn-2')]))
+        named = draft.find(self.base, dict(name=self.folder.name))
+        self.assertEqual(named['revision'], updated['revision'])
+        self.assertEqual(named['recap']['next_question'], self.pending['value'])
+        active, history = self.summary.read_text(encoding='utf-8').split('## Interview history')
+        for current in (json.dumps(named['recap']), active):
+            for word in ('Tableau', 'Sunday', 'zeroes', 'dispatch', 'existing layout'):
+                self.assertIn(word, current)
+            for stale in ('Power BI', 'powerbi', 'Monday', 'email'):
+                self.assertNotIn(stale, current)
+        self.assertIn(brief['value'], history)
+
+    def test_corrected_window_and_reopened_format_do_not_replay_the_brief(self):
+        saved = draft.save(self.folder, dict(items=[
+            item('brief', 'A dashboard for the last 30 days'), item('scope', 'Last 30 days'),
+            item('destination', 'dashboard'), item('constraints', 'Exclude credit notes')]))
+        revised = draft.resume(self.folder, dict(revision=saved['revision'], reopen=['destination'],
+            items=[item('scope', 'Last 60 days', ref='turn-2'), dict(self.pending, ref='turn-2')]))
+        recap = draft.notes.recap(revised)
+        self.assertEqual(recap['next_question'], self.pending['value'])
+        self.assertEqual({r['value'] for r in recap['confirmed']}, {'Last 60 days', 'Exclude credit notes'})
+        self.assertNotIn('dashboard', json.dumps(recap))
+        self.assertNotIn('30 days', json.dumps(recap))
+
+    def test_brief_only_and_legacy_summary_resume_read_only(self):
+        view = draft.save(self.folder, dict(items=[self.brief, self.pending]))
+        state = draft._load(self.folder)
+        self.assertIn(self.brief['value'], json.dumps(draft.notes.recap(view)))
+        old = draft.notes.render(state, legacy=True)
+        self.assertIn(b'## Confirmed in the interview', old)
+        for raw in (old, old.replace(b'Resume from the saved folder', b'No project started', 1)):
+            self.summary.write_bytes(raw)
+            self.assertEqual(self.cli('resume'), view)
+            self.assertEqual(self.summary.read_bytes(), raw)
+            self.summary.write_bytes(raw + b'changed')
+            self.cli('resume', expected=2)
+        self.summary.write_bytes(old)
+        self.cli('update', dict(revision=view['revision'], items=[item('goal', 'Review totals')]))
+        self.assertIn(self.brief['value'], self.summary.read_text(encoding='utf-8').split('## Interview history')[1])
 
     def test_secrets_and_invalid_choices_leave_no_project(self):
         for row in [item('goal', 'token=example'), item('audience', 'https://example.invalid'),
