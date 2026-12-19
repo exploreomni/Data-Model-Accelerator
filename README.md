@@ -38,6 +38,8 @@ Turn tangled analytics code into documented, testable warehouse models and an Om
 
 For a move, share the report name or link if you have it. If several tools could be involved, the assistant asks which one to focus on first. You can ask for the [full source list](skills/data-model-accelerator/references/source-catalog.md). If cleanup is part of a planned move, say so. Keep passwords and API keys out of chat.
 
+**Pause anytime during real work.** Say “Save what we know so far.” You can leave the tool, approach and format undecided. The assistant saves a private interview and gives you its location. Next time, reopen the folder or share its location and say “Resume my interview.” You can change an answer in chat.
+
 **Switch from a sample** by describing your own goal. Your choices in the example stay in the tour. To continue real work, reopen the original project so the assistant can [review your saved decisions](skills/data-model-accelerator/references/interview-decisions.md) and ask only about missing or conflicting details.
 
 **Two optional migration choices** appear after account setup. You can sign in to your source tool and Omni for a read-only comparison of filters, layout and totals. You can also request a prefilled Excel template for the reports you select. Use the yellow cells to tell the team what to migrate first, who owns it and what matters. You can skip either or both.

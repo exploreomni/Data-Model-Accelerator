@@ -95,7 +95,7 @@ def _checkout_workspace(here):
 
 
 def _setup(options, workspace, inspect_root, work_parent, need, observed, route, manifest,
-           source_route, omni_route, operation_route, interview):
+           source_route, omni_route, operation_route, interview, new_artifact=False):
     # Load only the first-party verifier next to this entry, never a script
     # discovered in a companion, reference, customer project or current directory.
     here = Path(__file__).absolute()
@@ -113,6 +113,10 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
         # Never walk upward from an install, scan a home folder or import its peer.
         if options.get('companion_root') is not None:
             raise SetupSelectionError('Choose a workspace or a companion skills directory.')
+        # Expand only the checkout's own parent. Never normalize a supplied
+        # path through a link or discard intermediate components such as link/..
+        if Path(workspace) == Path('..') and Path.cwd() == here.parents[3]:
+            workspace = here.parents[3].parent
         parent = Path(workspace).absolute()
         current = next((key for key, folder in CHECKOUTS.items()
                         if parent / folder / 'skills' == here.parents[2]), None)
@@ -143,7 +147,7 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
             accounts = [key for key, step in guidance.get('operations', {}).items() if 'account' in step]
             need = tuple(dict.fromkeys([*need, *accounts]))
         result['task'] = module.check_task(result, work_parent if work_parent is not None else workspace,
-                                           need, observed, route, overrides=overrides)
+                                           need, observed, route, overrides=overrides, new_artifact=new_artifact)
     return result, guidance
 
 
@@ -277,7 +281,7 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
           work_parent=None, need=(), observed=(), route='auto', release_manifest=None, project_manifest=None,
           saved_work=False, source=None, source_route=None, omni_route=None, operation_route=(),
           connections=None, environment='auto', tour_choices=(), refactor_next=None,
-          report_needed=False, **options):
+          report_needed=False, save_only=False, **options):
     """Return the next host instruction without opening a project or contacting a service."""
     if intent not in INTENTS or focus not in (None, 'models', 'artifacts'):
         raise ValueError('Unknown work choice.')
@@ -285,11 +289,18 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         raise SetupSelectionError('Use the saved scope on resume. Select a focus only for a work request.')
     if inspect_root is not None and (intent != 'welcome' or focus):
         raise SetupSelectionError('Use --inspect-root by itself to check an installation before starting work.')
+    if save_only:
+        if intent in ('welcome', 'tour', 'resume', 'repair') or focus or report_needed or refactor_next:
+            raise SetupSelectionError('Use save-only for a new real interview without selecting a workflow.')
+        if (connections is not None or need or observed or route not in ('auto', 'offline')
+                or source_route or omni_route or operation_route):
+            raise SetupSelectionError('Keep a saved interview offline, without connections or operations.')
+        route = 'offline'
     if intent == 'tour':
         return _guided_tour(tour_choices)
     if tour_choices:
         raise SetupSelectionError('Keep sample choices in the tour. Start real work separately.')
-    if intent == 'unsure':
+    if intent == 'unsure' and not save_only:
         return {'protocol': START_PROTOCOL, 'intent': intent, 'next_action': 'clarify_goal',
                 'paired_assessment': False, 'agents_dispatched': False, 'authorizes_read': False,
                 'authorizes_write': False, 'created_project': False,
@@ -309,12 +320,14 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         if not guided or source is not None:
             raise SetupSelectionError('Use report-needed only for one unnamed report with no source yet.')
         connections = {'selection': 'single'}
-    interview = (source, connections, guided, environment, intent) if intent in MIGRATIONS else None
+    interview = (source, connections, guided, environment, intent) if intent in MIGRATIONS and not save_only else None
+    new_artifact = not save_only and (intent in ('net-new', 'migration') and focus != 'models'
+                                      or intent in ('refactor', 'pre-migration-refactor') and focus == 'artifacts')
     setup, guidance = _setup(options, workspace, inspect_root, work_parent, need, observed, route,
                              manifest=manifest, source_route=source_route, omni_route=omni_route,
-                             operation_route=operation_route, interview=interview)
+                             operation_route=operation_route, interview=interview, new_artifact=new_artifact)
     ready = [key for key in NAMES if setup[key]['status'] == 'ready']
-    paired = intent in (*MIGRATIONS, 'refactor')
+    paired = not save_only and intent in (*MIGRATIONS, 'refactor')
     result = {'protocol': START_PROTOCOL, 'intent': intent, 'setup': setup,
               'ready_skills': ready, 'paired_assessment': paired, 'authorizes_write': False,
               'agents_dispatched': False, 'created_project': False}
@@ -324,6 +337,12 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     if inspect_root is not None:
         return dict(result, next_action='review_installation',
                     message='Review missing or changed files. Select a trusted copy before starting work.')
+    if save_only:
+        hold = setup['task']['first_hold']
+        if Path(__file__).parents[1].name not in (NAMES[key] for key in ready):
+            return dict(result, next_action='recover', message='Select a complete copy to save this interview.')
+        return dict(result, next_action='recover' if hold else 'save_interview', authorizes_read=False,
+                    message=hold['recovery'] if hold else 'Save the interview locally. Leave the project type open.')
     if intent == 'welcome':
         choices = dict(CHOICES)
         if saved_work is True:
@@ -332,7 +351,7 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                     message='Welcome to Omni Accelerators! What would you like to do?')
     if intent == 'resume':
         return dict(result, next_action='resume_existing',
-                    message='Use the named project and its original version. Ask for its location only if missing.')
+                    message='Resume a saved interview with interview_draft.py or the named project with its original version. Ask for its location only if missing.')
     if setup.get('profile_mismatch'):
         return dict(result, next_action='recover', pending_setup=list(NAMES),
                     message='These copies have missing or different connection guides. Open the matching '
@@ -351,6 +370,9 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         owner = {'models': 'dma', 'artifacts': 'oaa'}.get(focus)
         if owner and owner not in ready:
             return dict(result, next_action='recover', coordinator=owner, message=copy_help(owner))
+        hold = setup['task']['first_hold']
+        if new_artifact and hold and hold['step'] == 'workspace' and work_parent is not None:
+            return dict(result, next_action='recover', coordinator=owner, message=hold['recovery'])
         return dict(result, next_action='existing_workflow',
                     coordinator=owner, message='Keep the existing build or focused repair workflow. Use the stated goal.')
     # The entry location never selects the owner. These are new runs only.
@@ -508,6 +530,7 @@ def main(argv=None):
     parser.add_argument('--host', choices=('claude_code', 'codex', 'cursor', 'unknown'), default='unknown')
     parser.add_argument('--workspace', type=Path, help='Approved parent of the two conventionally named checkouts')
     parser.add_argument('--work-parent', type=Path, help='Existing approved project parent outside the selected checkouts')
+    parser.add_argument('--save-only', action='store_true', help='Check only the local folder for a requested interview draft')
     parser.add_argument('--route', default='auto', choices=('auto', 'mcp', 'cli', 'api', 'offline'))
     for side in ('source', 'omni'):
         parser.add_argument('--' + side + '-route', choices=('auto', 'mcp', 'cli', 'api', 'offline'))
@@ -523,7 +546,10 @@ def main(argv=None):
         parser.add_argument('--diagnostic', action='store_true', help='Print only redacted setup state')
         args = vars(parser.parse_args(argv))
         redacted = args.pop('diagnostic')
-        if args.pop('connections_stdin') and not args['tour_choices'] and args['intent'] in MIGRATIONS and args['source']:
+        stdin = args.pop('connections_stdin')
+        if stdin and args['save_only']:
+            raise SetupSelectionError('Keep a saved interview offline, without connection details.')
+        if stdin and not args['tour_choices'] and args['intent'] in MIGRATIONS and args['source']:
             raw = sys.stdin.buffer.read(65537)
             if len(raw) > 65536:
                 raise SetupSelectionError('Use a smaller nonsecret account summary.')

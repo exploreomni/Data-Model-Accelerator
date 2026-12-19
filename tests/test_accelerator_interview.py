@@ -97,9 +97,35 @@ class InterviewTests(unittest.TestCase):
                             self.assertNotIn(key, question)
                         self.assertNotIn('Retail', json.dumps(question))
         for role in self.entries:
-            result = self.cli(role, '--intent', 'migration', '--source', replies[0])
+            result = self.cli(role, '--intent', 'migration', '--source', 'Power BI and Qlik')
             self.assertEqual(result['message'], 'Which report or source should we focus on first?')
             self.assertNotIn('operations', result['interview'])
+
+    def test_source_clues_do_not_identify_a_tool(self):
+        clues = ('no idea', 'I do not know', 'I don’t know', 'no clue', 'Probably Power BI',
+                 'It might be Tableau or Power BI', 'I think it’s Sigma', 'Lightdash?',
+                 'I see a Tableau connection', 'My local reports', 'I get a PDF by email',
+                 'a link in Slack', 'in a browser', 'Other or unsure', 'other', 'I see Tableau on the left',
+                 'we have a few systems', 'I don’t remember', 'I just click the icon')
+        with patch.object(S, '_side', side_effect=AssertionError('inspected accounts')), \
+                patch.object(S, '_api_helper', side_effect=AssertionError('loaded API helper')):
+            for intent in ('migration', 'pre-migration-refactor'):
+                for clue in clues:
+                    with self.subTest(intent=intent, clue=clue):
+                        question, _ = S.migration_interview(clue, self.accounts(), (), (), 'auto', {},
+                                                            guided=True, intent=intent)
+                        self.assertEqual(question['step'], 'clarify_source')
+                        self.assertIn('open', question['message'])
+                        self.assertEqual(question['message'].count('?'), 1)
+                        self.assertTrue(question['choices_on_request'])
+                        self.assertNotIn('Sigma', question['message'])
+                        self.assertFalse(question['authorizes_read'] or question['authorizes_write'])
+                        for key in ('source', 'operations', 'guide', 'pilot', 'configuration', 'execution'):
+                            self.assertNotIn(key, question)
+        for role in self.entries:
+            reply = self.cli(role, '--intent', 'migration', '--source', 'I get a PDF by email')
+            self.assertIn('email', reply['message'])
+            self.assertNotIn('choices', reply)
 
     def test_cleanup_preserves_explicit_sources_without_starting_migration(self):
         for name, label in S.SOURCES.items():
@@ -193,7 +219,8 @@ class InterviewTests(unittest.TestCase):
 
     def test_known_or_free_text_source_skips_question_without_implying_access(self):
         for name, key in [('Power BI','powerbi'), ('Tableau','tableau'), ('Qlik Sense','qlik'),
-                          ('Domo','domo'), ('Looker Studio','other'), ('My local reports','other')]:
+                          ('PBIX','powerbi'), ('IBM Cognos','cognos'), ('T-SQL','sqlserver'),
+                          ('Domo','domo'), ('Looker Studio','other'), ('Acme Portal','other')]:
             result = self.cli('dma', '--intent', 'migration', '--source', name)
             self.assertEqual(result['interview']['source'], key)
             self.assertEqual(result['interview']['step'], 'inspect_tools')

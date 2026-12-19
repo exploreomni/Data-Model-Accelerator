@@ -6,7 +6,7 @@ verified execution, business approval, deployment permission or production statu
 import argparse
 import codecs
 import copy
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -61,7 +61,7 @@ QUESTIONS = {
     'engagement_type': ('What are we doing: migrating, refactoring, designing a new model, or running a blind test?', ['migration', 'refactor', 'new_model', 'blind_test']),
     'priority_domain': ('Which business domain, report, or decision should we handle first?', []),
     'framework': ('How should the target transformations be delivered?', list(FRAMEWORKS)),
-    'warehouse': ('Which warehouse will the target use? If you mean GCP, confirm whether it is BigQuery.', list(WAREHOUSES)),
+    'warehouse': ('Which warehouse will the target use?', list(WAREHOUSES)),
     'semantic_target': ('Should we retain the semantic engine, target a named engine, or leave semantic implementation out of scope?', ['retain_existing', 'omni', 'none']),
     'deliverables': ('Which handoff outputs do you want?', sorted(DELIVERABLES)),
     'delivery_destination': ('Which new version directory should receive the verified handoff? Supply an absolute path.', []),
@@ -680,6 +680,10 @@ def _refresh(state, *, catalogue=UNSET, readiness_options=None, stage_progress=T
     invalidated = _invalidate(state)
     missing = _missing(a)
     questions = [{'id': key, 'prompt': QUESTIONS[key][0], 'choices': QUESTIONS[key][1]} for key in missing[:3]]
+    if warehouse == 'gcp':
+        for question in questions:
+            if question['id'] == 'warehouse':
+                question['prompt'] = 'Do you mean BigQuery or another warehouse on Google Cloud?'
     route = state.get('migration_route', {})
     delegated = route.get('coordinator') == 'oaa' and 'interview' in route
     if delegated:
@@ -784,8 +788,6 @@ def _save(run_dir, state, action, *, changed_answers=(), invalidated=()):
     state['history'].append({'revision': state['revision'], 'at': state['updated_at'], 'action': action,
                              'changed_answers': sorted(changed_answers), 'invalidated_evidence': list(invalidated)})
     state.pop('state_sha256', None)
-    if action == 'started':
-        state['interview_log'] = []
     summary = interview.render(state) if 'interview_log' in state else None
     state['state_sha256'] = _digest(state)
     from engagement_state_store import encode
@@ -858,11 +860,21 @@ def interview_status(run_dir, document=None, *, refresh=False):
 
 
 def start_engagement(repo, run_dir, answers=None, catalogue=None, engagement_id=None, readiness_options=None, *,
-                     workbook_source=None, migration_route=None):
+                     workbook_source=None, migration_route=None, from_interview=None, interview_revision=None):
     repo, run_dir = _path(repo), _path(run_dir)
     _require(repo.is_dir(), 'Input repository must be an existing directory.')
     _outside(run_dir, repo)
     supplied = _answers(answers or {})
+    adoption = nullcontext([])
+    if from_interview is not None or interview_revision is not None:
+        import interview_draft
+        _require(not migration_route or migration_route.get('coordinator') == 'dma',
+                 'Use the originating coordinator’s interview for a scoped handoff.')
+        route = migration_route or {}
+        kind = 'migration' if route else supplied.get('engagement_type')
+        choices = dict(work_type='net-new' if kind == 'new_model' else kind,
+                       **{k: route.get(k) for k in ('source_platform', 'destination', 'treatment')})
+        adoption = interview_draft.transfer(from_interview, interview_revision, run_dir, 'dma', choices)
     if migration_route is not None:
         from migration_routing import scoped_answers
         supplied = scoped_answers(migration_route, supplied)
@@ -892,6 +904,13 @@ def start_engagement(repo, run_dir, answers=None, catalogue=None, engagement_id=
              'Start requires a new or empty run folder; use resume for an existing engagement.')
     identifier = engagement_id or str(uuid.uuid4())
     _require(type(identifier) is str and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}', identifier), 'Invalid engagement_id.')
+    with adoption as interview_log:
+        return _begin(repo, run_dir, identifier, supplied, catalogue, readiness_options,
+                      workbook_source, migration_route, interview_log)
+
+
+def _begin(repo, run_dir, identifier, supplied, catalogue, readiness_options,
+           workbook_source, migration_route, interview_log):
     workflow_files.run_directory(run_dir, parents=True)
     with _lock(run_dir):
         _require(not (run_dir / 'state.json').exists(), 'An engagement already exists; use resume.')
@@ -906,6 +925,9 @@ def start_engagement(repo, run_dir, answers=None, catalogue=None, engagement_id=
             state['migration_route'] = copy.deepcopy(migration_route)
         invalidated = _refresh(state, catalogue=catalogue, readiness_options=readiness_options)
         _observe_workbook_source(state, run_dir, workbook_source)
+        state['interview_log'] = interview_log
+        if interview_log:
+            state['interview_policy'] = 'resumed-v1'
         return _save(run_dir, state, 'started', changed_answers=supplied, invalidated=invalidated)
 
 
@@ -1418,6 +1440,8 @@ def main(argv=None):
         if command in ('init', 'start'):
             p.add_argument('--repo', type=Path, required=True)
             p.add_argument('--migration-route', type=Path, help='Versioned migration decision from the coordinator.')
+            p.add_argument('--from-interview', type=Path, help='Saved interview folder to continue once')
+            p.add_argument('--interview-revision', help='Revision reviewed with the current answers')
         if command in ('init', 'start', 'answer'):
             p.add_argument('--answers', type=Path, help='JSON answers object; never a credentials file.')
             p.add_argument('--set', action='append', metavar='KEY=VALUE')
@@ -1495,7 +1519,8 @@ def main(argv=None):
             route = _nonsecret_json(args.migration_route, answer_file=True)[0] if args.migration_route else None
             _require(not args.migration_route or isinstance(route, dict), 'Expected a migration route object.')
             state = start_engagement(args.repo, args.run, _cli_answers(args), catalogue=args.catalogue,
-                                     readiness_options=_cli_options(args), workbook_source=workbook_source, migration_route=route)
+                                     readiness_options=_cli_options(args), workbook_source=workbook_source, migration_route=route,
+                                     from_interview=args.from_interview, interview_revision=args.interview_revision)
         elif args.command == 'answer':
             state = update_answers(args.run, _cli_answers(args), catalogue=args.catalogue if args.catalogue else UNSET, readiness_options=_cli_options(args), workbook_source=workbook_source)
         elif args.command == 'assess':

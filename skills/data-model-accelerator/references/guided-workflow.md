@@ -8,7 +8,7 @@ This helper supports the POSIX workflow and [native Windows intake, review and h
 
 ## One local start path
 
-Use [Start Omni](start-omni.md) first. Once a modeling run exists, `guided_workflow.py joint-assessment --run RUN` shows both reviews for migration or refactoring without changing state. Review existing consumers even for model-only scope. Artifact production still requires the existing continuation decision.
+Use [Start Omni](start-omni.md) first. For a requested early save, [save the interview](interview-decisions.md#save-before-a-project-exists) without an input repository or selected target. Once model work and its input are confirmed, continue the draft with `start --from-interview DRAFT --interview-revision REVISION` alongside the normal arguments. Once a modeling run exists, `guided_workflow.py joint-assessment --run RUN` shows both reviews for migration or refactoring without changing state. Review existing consumers even for model-only scope. Artifact production still requires the existing continuation decision.
 
 From the accelerator checkout, run:
 
