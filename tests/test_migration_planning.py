@@ -171,6 +171,8 @@ class MigrationPlanningTests(unittest.TestCase):
         packet = planning.context_packet(self.state, 'commerce')
         self.assertIn('work_item:req.orders', packet['available_records'])
         partial = planning.context_packet(self.state, 'commerce', record_ids=['work_item:req.orders'])
+        for task in (packet, partial):
+            self.assertIn(planning.SPECIALIST_RULE, task['qualification'])
         self.assertGreater(partial['omitted_records'], 0); self.assertFalse(partial['reuse_eligible'])
         self.assertEqual(len(partial['plan']['work_items']), 1); self.assertEqual(partial['plan']['models'], [])
         with self.assertRaisesRegex(ValueError, 'Nothing was truncated'): planning.context_packet(self.state, 'commerce', 1024)

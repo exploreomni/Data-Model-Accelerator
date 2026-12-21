@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from ae_common import require, safe_relative
+from diagnostic_policy import DEBUG_RULE
 
 PROTOCOL = 1
 PROTOCOLS = (1, 2)
@@ -361,6 +362,7 @@ def prepare(state, identity, input_root, output, disclosure_reference, *, skills
                    ' as coordinator and retain the method, scope, and tracker decision. Do not start an import or publish.')
         if route['coordinator'] == 'oaa':
             prompt += ' Return to the existing OAA project. Do not initialize another engagement.'
+    prompt += '\n\nStart with static inspection for diagnostics. ' + DEBUG_RULE
     contents['CONTINUE.txt'] = (prompt + '\n').encode()
     require(sum(map(len, contents.values())) <= 16 * 1024 * 1024,
             'Complete handoff exceeds 16 MiB; reduce selected context without dropping dependencies')

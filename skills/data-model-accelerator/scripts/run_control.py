@@ -13,6 +13,7 @@ import stat
 from pathlib import Path
 
 from ae_common import hash_file, hash_json, require, safe_relative
+from diagnostic_policy import TASK_PREFIX, bounded_scope, specialist_policy
 
 ROLES = {'source_specialist', 'catalogue_specialist', 'warehouse_architect',
          'analytics_engineer', 'semantic_modeler', 'validation_analyst',
@@ -314,7 +315,7 @@ def claim_work(state, request):
     ops['attempts'].append(attempt)
     state['operations'] = ops
     result = {'action': 'dispatch', 'attempt_id': attempt['attempt_id'], 'fingerprint': fingerprint,
-            'resumes_attempt_id': attempt['resumes_attempt_id'],
+            'resumes_attempt_id': attempt['resumes_attempt_id'], 'diagnostics': specialist_policy(),
             'qualification': 'Slot reserved only. Invoke the actual host with a bounded packet; this is not execution.'}
     if 'interview' in binding:
         result['interview'] = interview.context(state, request['role'])
@@ -371,7 +372,9 @@ def checkpoint_work(state, request, artifact_root):
 def prepare_dispatch(state, request):
     """Verify the current assignment and actual packet before host invocation."""
     import engagement_stages as stages
-    stages.fields(request, {'attempt_id', 'fingerprint'}, {'packet_sha256', 'packet_dir'})
+    stages.fields(request, {'attempt_id', 'fingerprint'}, {'packet_sha256', 'packet_dir', 'tool_scope'})
+    tools = request.get('tool_scope', ())
+    require(bounded_scope(tools), 'Specialist tools must be limited to file_read and assigned_file_write')
     attempt = next((a for a in (state.get('operations') or {}).get('attempts', [])
                     if a['attempt_id'] == request['attempt_id']), None)
     require(attempt is not None and attempt['status'] == 'active', 'Dispatch needs an active reservation')
@@ -388,13 +391,16 @@ def prepare_dispatch(state, request):
         receipt = _json(_read(root / 'CONTEXT_RECEIPT.json', MAX_CONTEXT_RECEIPT_BYTES))
         pin = hashlib.sha256(packet).hexdigest()
         require(request.get('packet_sha256') == pin, 'Dispatch packet hash differs')
+        require(packet.startswith(TASK_PREFIX.encode('utf-8')),
+                'Refresh the specialist packet with current diagnostic restrictions before dispatch')
         data = _context(receipt, packet, {'task_id': assignment['task_id'], 'packet_sha256': pin})
         require(data.get('assignment') == assignment, 'Dispatch packet assignment differs from reserved work')
         if 'interview' in current:
             require(data.get('interview') == interview.context(state, attempt['role']),
                     'Dispatch interview differs from current decisions')
     result = {'attempt_id': attempt['attempt_id'], 'status': 'ready' if assignment else 'legacy_untracked',
-              'agents_dispatched': False, 'qualification': 'Preflight only; host execution and disclosure review remain separate'}
+              'agents_dispatched': False, 'tool_scope': list(tools), 'diagnostics': specialist_policy(),
+              'qualification': 'Preflight only; host execution and disclosure review remain separate'}
     if 'interview' in current:
         result['interview'] = interview.context(state, attempt['role'])
     if 'migration_first_batch' in current:
@@ -414,7 +420,7 @@ def record_dispatch(state, request):
     from guided_workflow import _now
     stages.fields(request, {'schema_version', 'attempt_id', 'fingerprint', 'execution_mode',
                             'host_run_reference', 'observed_model', 'observed_effort'},
-                  {'requested_model', 'requested_effort', 'packet_sha256', 'fallback_reason', 'packet_dir'})
+                  {'requested_model', 'requested_effort', 'packet_sha256', 'fallback_reason', 'packet_dir', 'tool_scope'})
     require(type(request['schema_version']) is int and request['schema_version'] == 1, 'Unsupported dispatch observation')
     ops = copy.deepcopy(state.get('operations', {}))
     attempt = next((a for a in ops.get('attempts', []) if a['attempt_id'] == request['attempt_id']), None)
@@ -429,7 +435,8 @@ def record_dispatch(state, request):
         _text(request.get(key), 256, nullable=True)
     if request.get('packet_sha256') is not None:
         require(stages.SHA.fullmatch(request['packet_sha256']), 'Invalid packet hash')
-    prepare_dispatch(state, {k: request[k] for k in ('attempt_id', 'fingerprint', 'packet_dir', 'packet_sha256') if k in request})
+    prepare_dispatch(state, {k: request[k] for k in
+                             ('attempt_id', 'fingerprint', 'packet_dir', 'packet_sha256', 'tool_scope') if k in request})
     if request['execution_mode'] == 'inline':
         _text(request.get('fallback_reason'), 1024)
     elif request.get('fallback_reason') is not None:
@@ -510,7 +517,8 @@ def review_work(state, request, artifact_root):
         ops['attempts'].append(successor)
         state['operations'] = ops
         return {'action': 'dispatch', 'attempt_id': identity, 'fingerprint': successor['fingerprint'],
-                'findings': routing.review_decision(attempt['review'], artifacts)['findings'], 'agents_dispatched': False}
+                'findings': routing.review_decision(attempt['review'], artifacts)['findings'],
+                'diagnostics': specialist_policy(), 'agents_dispatched': False}
     else:
         require(action == 'status', 'Unknown review action')
     decision = routing.review_decision(attempt['review'], artifacts)

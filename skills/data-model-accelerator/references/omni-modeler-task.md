@@ -1,5 +1,7 @@
 # Running the Omni specialist
 
+Apply [diagnostic boundaries](diagnostic-execution.md) to every assignment, including inline work and retries. Start with static inspection. This assignment permits only reading assigned evidence and writing assigned outputs. No shell, browser, script injection, network, dependency loading or diagnostic execution. Any executable reproduction requires a separate worker. Never run diagnostics on third-party pages or load scripts from a CDN to debug. Use synthetic data only in an approved, isolated offline runner with outbound traffic blocked. Require explicit approval for exact version and integrity pins before loading dependencies. If unavailable, stop that test and report it unverified. Preserve authorized native Omni App resources and governed QA.
+
 Use this contract when Omni is the semantic target or an existing Omni model is
 being assessed. Read `omni-modeler.md` for the modeling role and load the relevant
 knowledge modules, not every reference. Source specialists still own source

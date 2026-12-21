@@ -78,6 +78,6 @@ Required checks: input shape and declared columns; strict identifier/type/null c
 
 **Ownership:** Unknown: no real business owner, steward, engineering operator, security approver or on-call owner is supplied. The synthetic scenario is not human business approval.
 
-**Unknown in production:** source/warehouse access, ingestion lag, retention/deletion requirements, schedules, incremental strategy, concurrency/publication atomicity, volume/cost/SLA, observability, incident owner, rollback and business acceptance. These gaps require concrete evidence and ownership, not inferred defaults.
+**Unknown in production:** source/warehouse access, ingestion lag, retention/deletion requirements, schedules, incremental strategy, concurrency/publication atomicity, volume/cost/SLA, observability, support escalation owner, rollback and business acceptance. These gaps require concrete evidence and ownership, not inferred defaults.
 
 **Validation boundary:** Documentation was checked against parsed candidate SQL, source catalogue and Omni physical mappings. No Snowflake native execution, deployed constraint introspection or Omni native validation was performed to author this page.

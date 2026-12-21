@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from ae_common import hash_json
+from diagnostic_policy import diagnostic_policy
 from run_control import content_manifest
 
 MAX_ALTERNATIVES = 16
@@ -77,6 +78,7 @@ def preflight(selected_skill=None, *, expected_skill=None, alternative_skills=()
     conflicts = [x['path'] for x in alternatives if x['relation_to_selected'] == 'different_content']
     checker = _identity(Path(__file__).resolve().parent.parent)
     return {'schema_version': 1, 'kind': 'skill_installation_preflight',
+            'diagnostics': diagnostic_policy(),
             'status': 'review_required' if conflicts or any(x['relation_to_selected'] == 'unavailable' for x in alternatives)
                       or (comparison and comparison['status'] != 'match') else 'identified',
             'selected': selected, 'comparison': comparison, 'alternatives': alternatives,

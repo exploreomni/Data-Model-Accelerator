@@ -60,6 +60,7 @@ class RefactorPlannerTests(unittest.TestCase):
         self.spec['shared_paths']['macros/stock.sql'] = 'stock'
         plan = self.plan()
         task = next(item for item in plan['tasks'] if item['domain'] == 'finance')
+        self.assertIn('No shell, browser, script injection', task['prompt'].split('```json')[0])
         payload = json.loads(task['prompt'].split('```json\n', 1)[1].split('\n```', 1)[0])
         self.assertEqual(payload['external_dependencies'], ['source.raw.orders'])
         self.assertEqual(payload['upstream_model_ids'], ['int_orders', 'stg_orders'])

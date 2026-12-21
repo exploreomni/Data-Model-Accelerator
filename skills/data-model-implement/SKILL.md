@@ -5,6 +5,8 @@ description: Generate warehouse or framework code for an already reviewed Data M
 
 # Implement the reviewed design
 
+**For debugging only** — Start with static inspection. Never run diagnostics on third-party pages or load scripts from a CDN to debug. Use synthetic data only in an approved, isolated offline runner with outbound traffic blocked. Require explicit approval for exact version and integrity pins before loading dependencies. If unavailable, stop that test and report it unverified. Preserve authorized native Omni App resources and governed QA. See [diagnostic boundaries](../data-model-accelerator/references/diagnostic-execution.md).
+
 Consume the coordinator's scoped [naming contract](../data-model-accelerator/references/governed-naming.md).
 Preserve original bindings and approved target names in filenames, refs, aliases,
 folders and selected key rules. Check actual outputs; request an explicit override

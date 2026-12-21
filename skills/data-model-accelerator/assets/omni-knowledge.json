@@ -1510,7 +1510,7 @@
     },
     "core": {
       "path": "references/omni-modeler.md",
-      "sha256": "d3413f11fbf3f60a9e0546699e4fe81bc845a1768d52c367e807e3f1402fed4c",
+      "sha256": "28b5a19af03e2aa9972260e163b1942fa25930ab2904260201378dbfeda41a94",
       "source_ids": [
         "layers"
       ],
@@ -1645,7 +1645,7 @@
     "modeler": {
       "description": "Pinned presanitized task callback and installation comparison; no SDK adapter or external-host qualification.",
       "path": "scripts/omni_modeler.py",
-      "sha256": "507d31e8a9034965757e301cd9e4300d1f8c6645f376509d646d320fce04a72e"
+      "sha256": "ea3ddfc5cfae94d51fceca0336bad54516b15b2c71615ba3d147f8d588b89ff2"
     },
     "native": {
       "description": "Signed isolated synthetic-development adapter with optional lifecycle binding; simulated transport tests only.",

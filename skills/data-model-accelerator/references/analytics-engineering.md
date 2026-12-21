@@ -167,7 +167,7 @@ python scripts/run_dbt_project.py --project /absolute/reviewed-candidate \
 `--execute` is deliberate because this command runs project code and writes to
 the selected database. Use a least-privilege development role restricted by the
 warehouse administrator. The allowlist prevents unintended declared placement;
-it cannot sandbox arbitrary SQL, macros, materializations or a compromised dbt
+it cannot sandbox arbitrary SQL, macros, materializations or an untrusted dbt
 installation. Profiles and environment are execution inputs and need trusted host
 controls. Parse also evaluates project code. Approval of a plan is not automatic
 authorization to execute against a customer account.

@@ -5,6 +5,8 @@ description: Validate selected warehouse and semantic candidates in a saved Data
 
 # Validate the selected candidate
 
+**For debugging only** — Start with static inspection. Never run diagnostics on third-party pages or load scripts from a CDN to debug. Use synthetic data only in an approved, isolated offline runner with outbound traffic blocked. Require explicit approval for exact version and integrity pins before loading dependencies. If unavailable, stop that test and report it unverified. Preserve authorized native Omni App resources and governed QA. See [diagnostic boundaries](../data-model-accelerator/references/diagnostic-execution.md).
+
 Delegated workers consume the coordinator's bounded task packet and selected
 contracts under [targeted context](../data-model-accelerator/references/agent-context.md).
 They do not recursively load the full workflow or repeat intake. The coordinator
@@ -16,8 +18,8 @@ Require the complete shared runtime. Resume the engagement, preserve previous
 answers and failed evidence, and check the scoped `validation` stage and task plan.
 
 Use the actual independent analyst role and frozen source-derived expectations.
-Inspect relevant grain, fanout, filters, history, data leakage and semantic cases;
-keep coverage gaps explicit. Run only checks authorized for the selected project
+Check grain, fanout, filters, history and semantics. Verify access boundaries
+on the results and record any coverage gaps. Run only checks authorized for the selected project
 and environment. A host-recorded human design review permits scoped candidate
 work without a signing service; it does not authorize executing repository code.
 

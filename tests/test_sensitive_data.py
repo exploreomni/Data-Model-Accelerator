@@ -1,4 +1,4 @@
-"""Synthetic disclosure regressions; no real customer data or host qualification."""
+"""Synthetic disclosure checks. Host qualification is separate."""
 import base64
 import hashlib
 import io

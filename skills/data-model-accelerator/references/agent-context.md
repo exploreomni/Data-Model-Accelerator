@@ -1,5 +1,7 @@
 # Targeted specialist context
 
+Apply [diagnostic boundaries](diagnostic-execution.md) to every assignment, including inline work and retries. Start with static inspection. This assignment permits only reading assigned evidence and writing assigned outputs. No shell, browser, script injection, network, dependency loading or diagnostic execution. Any executable reproduction requires a separate worker. Never run diagnostics on third-party pages or load scripts from a CDN to debug. Use synthetic data only in an approved, isolated offline runner with outbound traffic blocked. Require explicit approval for exact version and integrity pins before loading dependencies. If unavailable, stop that test and report it unverified. Preserve authorized native Omni App resources and governed QA.
+
 Use the [current assignment bindings](task-routing.md). When `work-bindings` includes `interview`, include that exact object in the packet request and preserve the corresponding revision in `bindings`. Keep the full private interview with the coordinator.
 
 The coordinator owns intake, inventory, cross-domain reconciliation and stage
