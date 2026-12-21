@@ -10,7 +10,7 @@ import re
 import time
 
 from looker_model_impact import classify
-from omni_wave_receipt import digest, encoded, hashed, names, need, looker_selection
+from omni_wave_receipt import checked_governance, digest, encoded, hashed, names, need, looker_selection, promotion_verdict, topic_coverage
 
 
 def exclusion(impact):
@@ -78,7 +78,9 @@ def _plan(value):
 
 def _rows(result):
     rows, measures, ordered = result['rows'], result['numeric_fields'], result['ordered']
-    need(type(rows) is list and names(measures) and type(ordered) is bool, 'looker_row_shape')
+    need(type(rows) is list and type(measures) is list and len(measures) <= 8192
+         and all(isinstance(s, str) and s.strip() for s in measures)
+         and len(set(measures)) == len(measures) and type(ordered) is bool, 'looker_row_shape')
     columns = set(measures)
     values = []
     with localcontext() as ctx:
@@ -123,7 +125,7 @@ def _query(host, context, case, side, phase, deadline, sleep, counters):
         sleep(delay)
 
 
-def _compare(host, context, case, sample, deadline, sleep, counters):
+def _compare(host, context, case, sample, deadline, sleep, counters, promotion=None):
     proof = []
     def read(side, phase):
         result = _query(host, context, case, side, phase, deadline, sleep, counters)
@@ -133,7 +135,7 @@ def _compare(host, context, case, sample, deadline, sleep, counters):
     failure = 'plan_failed'
     try:
         before, after = read('main', 'plan'), read('branch', 'plan')
-        if before == after:
+        if before == after and not promotion:
             return 'same_sql', proof
         if sample:
             # A counterexample invalidates the classification. Never turn a sample into a data run.
@@ -144,14 +146,30 @@ def _compare(host, context, case, sample, deadline, sleep, counters):
         repeat = read('main', 'repeat')
         if current != repeat:
             return 'noise_unstable_today', proof
-        return ('sql_changed_same_rows' if current == proposed else 'DIFFERS'), proof
+        if current != proposed:
+            return 'DIFFERS', proof
+        return (promotion_verdict(promotion) if promotion else 'sql_changed_same_rows'), proof
     except (ValueError, TypeError, KeyError, ArithmeticError, OSError, RuntimeError):
         return failure, proof
 
 
-def assess(plan, branch, host, yaml_parser, sleep):
+def confirm_access(host, context, impact, proof, stamp):
+    """A supplied receipt never substitutes for an independent, current AC-2 check."""
+    if proof is not None or impact['access_topics']:
+        checked_governance(proof, context, impact, stamp)
+    if getattr(host, 'mode', None) == 'qualified_host' or proof is not None:
+        verify = getattr(host, 'verify_private', None)
+        need(proof is not None and proof['kind'] == 'looker_governance.v2'
+             and callable(verify) and verify(deepcopy(proof)) == stamp, 'looker_private_proof_required')
+    if impact['access_topics']:
+        verify = getattr(host, 'verify_restricted', None)
+        need(callable(verify) and verify(deepcopy(context), deepcopy(proof)) is True,
+             'restricted_access_unverified')
+
+
+def assess(plan, branch, host, yaml_parser, sleep, *, start=None):
     """Run pre-merge/read-only checks on the exact branch that passed readback."""
-    start = time.monotonic()
+    start = time.monotonic() if start is None else start
     scope = plan['looker_regression']
     deadline = start + scope['budget_seconds']
     impact = classify(plan['baseline']['resolved'], branch['resolved'], plan['new_files'], yaml_parser=yaml_parser)
@@ -161,6 +179,7 @@ def assess(plan, branch, host, yaml_parser, sleep):
     context['sha256'] = digest(context)
     # The host re-derives dependencies from live bindings, checks all workbook
     # layers, attests prior parity and validates governed fields, even with no candidates.
+    need(time.monotonic() < deadline, 'looker_time_budget')
     checks = host.looker_checks(deepcopy(context), deepcopy(scope), deepcopy(impact))
     need(type(checks) is dict and checks.get('context_sha256') == context['sha256']
          and hashed(checks.get('evidence_sha256'))
@@ -168,6 +187,11 @@ def assess(plan, branch, host, yaml_parser, sleep):
          and all(checks.get(k) is True for k in ('all_workbooks', 'access_verified',
                                                 'bindings_verified', 'prior_parity_verified')),
          'looker_metadata_checks')
+    proof_bundle = checks.get('governance')
+    need(time.monotonic() < deadline, 'looker_time_budget')
+    if getattr(host, 'mode', None) == 'qualified_host' or 'promotions' in scope or 'topic_regression' in scope:
+        need(proof_bundle is not None, 'looker_governance_required')
+    confirm_access(host, context, impact, proof_bundle, checks['evidence_sha256'])
     initial = checks.get('initial_case_ids')
     cases = plan['portfolio']['cases']
     need(names(initial) and set(initial) <= {c['case_id'] for c in cases if c['wave_id'] == plan['wave_id']},
@@ -175,7 +199,12 @@ def assess(plan, branch, host, yaml_parser, sleep):
     # A first-time tile can depend on fields that do not yet exist on main.
     # Its independent source parity runs after merge, outside regression.
     first = set(initial)
-    selected = looker_selection(plan, impact, first)
+    lookup = getattr(host, 'lookup_cases', None)
+    possible = lookup(deepcopy(impact)) if callable(lookup) else None
+    selected = looker_selection(plan, impact, first, lookup=possible)
+    # Both receipt readers replay without an index. No cache can grant an exclusion.
+    if possible is not None:
+        need(selected == looker_selection(plan, impact, first), 'looker_index_disagreement')
     samples = set(selected['samples'])
     counters = {'plan_calls': 0, 'data_calls': 0}
     rows = []
@@ -183,15 +212,20 @@ def assess(plan, branch, host, yaml_parser, sleep):
     for case in cases:
         key = case['case_id']
         verdict, proof = ('initial_parity_required' if key in first else 'unaffected'), []
+        promotion = scope.get('promotions', {}).get(key)
         if key in selected['candidates'] or key in samples:
-            verdict, proof = _compare(host, context, case, key in samples, deadline, sleep, counters)
-            if verdict not in ('same_sql', 'sql_changed_same_rows'):
+            verdict, proof = _compare(host, context, case, key in samples, deadline, sleep, counters, promotion)
+            if verdict not in ('same_sql', 'sql_changed_same_rows', 'promotion_same_rows', 'row_limit_lifted'):
                 passed = False
         row = {'case_id': key, 'verdict': verdict, 'evidence': proof}
+        if promotion:
+            row['promotion'] = deepcopy(promotion)
         if verdict == 'unaffected':
             row['reason'] = exclusion(impact)
         rows.append(row)
     return {'kind': scope['kind'], 'context': context, **selected,
+            **topic_coverage(plan, selected, first, rows),
+            **({'governance': proof_bundle} if proof_bundle is not None else {}),
             'portfolio_sha256': digest(plan['portfolio']), 'checks_sha256': checks['evidence_sha256'],
             'initial_case_ids': initial, 'candidate_count': len(selected['candidates']),
             'cases': rows, **counters, 'elapsed_ms': int((time.monotonic() - start) * 1000),

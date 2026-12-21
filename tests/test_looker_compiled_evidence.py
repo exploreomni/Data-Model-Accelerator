@@ -14,6 +14,7 @@ import frontend_continuation
 import guided_workflow
 import looker_compiled_evidence as evidence
 import test_guided_workflow as fixtures
+from windows_test_support import create_test_link
 
 
 class LookerCompiledEvidenceTests(unittest.TestCase):
@@ -142,8 +143,10 @@ class LookerCompiledEvidenceTests(unittest.TestCase):
                     evidence.inspect_packet(self.path, payload)
                 if problem == 'digest':
                     self.sidecar.write_bytes(self.sidecar.read_bytes().replace(b'zero', b'base'))
+
+    def test_sidecar_symlink_rejected(self):
         self.sidecar.unlink()
-        self.sidecar.symlink_to(self.path)
+        create_test_link(self.sidecar, self.path)
         with self.assertRaises((ValueError, OSError)):
             self.register()
 

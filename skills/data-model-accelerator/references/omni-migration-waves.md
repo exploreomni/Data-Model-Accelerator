@@ -20,10 +20,211 @@ For maintenance also supply `removals: [{id,file,key_path}]` and `use_before_def
 
 ## Scope existing Looker dashboard regression
 
+### Use the packaged host for a checked Looker migration
+
+The operator integration uses `looker_wave_client.LookerWaveClient` and
+`looker_wave_host.LookerWaveHost`. Keep the private input and operator objects in
+the trusted process. No CLI argument, credential, prior receipt or agent-written
+file self-authorizes a live operation. Hold for the operator when a required
+capability is unavailable. Do not build an engagement-specific classifier or
+ask an analyst to run a shell script.
+
+1. Reuse OAA's exact registered portfolio and its in-memory
+   `private_regression_inputs`. Check the main target, saved populations,
+   query and state hashes and independent prior parity. Indicate a first-time
+   wave explicitly. Its tiles still need independent source acceptance.
+2. Bind the client to the approved private Omni API profile, HTTPS instance,
+   principal and connection. Bind `environment_connection_id` for delegated
+   queries to keep both identities on the approved environment. An injected
+   test transport always runs in
+   simulation. An authorized read session can only make GET requests. The
+   operator's request authorizer verifies each exact operation, identity,
+   body, query parameters and context against independent authority. A plan
+   POST, fresh CSV execution, branch creation, YAML staging and cleanup each
+   require their own grant. Use an independently verified effective row limit
+   when the query omits one. Missing limits, clipped or ambiguous CSV and
+   incomplete plans hold the comparison.
+3. From the reviewed integration call
+   `host = LookerWaveHost(plan, client, operator, inputs)` and
+   `omni_migration_wave.execute(plan, host, yaml_parser=approved_parser)`.
+   Use `regress` on a pre-provisioned branch for existing edits. Use a new
+   host for each action. An additive `build` requires a durable reservation,
+   fresh snapshots and a provider-backed exclusive edit lease. Provisioning
+   via `client.create_branch` and deletion via `client.delete_branch` are
+   separate lifecycle operations under approved journal control. Check
+   exact branch identity, owner, merge and draft evidence and verify readback.
+   Do not repeat an uncertain write. The client has no merge endpoint.
+   Only an independently qualified release adapter may be provided via
+   `release_host=` for a separately approved merge and initial parity.
+4. Inspect the redacted `governance` proof with the candidate verdicts.
+   Pure presentation uses a fresh metadata witness twice with zero document
+   reads and zero queries unless a full sweep was explicitly requested.
+   Missing evidence must hold the run. Governance plans are counted separately
+   from tile regression. A stale, altered or incomplete proof blocks recovery.
+
+**Operator contract.** Keep these services outside agent control. Bind the
+environment, signed-in identity, revision and approved scope to every result.
+The synthetic implementation in `tests/test_looker_wave_host.py` exercises
+the protocol and confers no live permissions.
+
+- `inventory(main, inputs_sha256, metadata_only=...)` authenticates an independent,
+  complete population against the OAA handoff on each read. Return the bound
+  main target, revision, inputs digest, evidence digest and document read count.
+  Supply `workbooks` keyed by every registered dashboard ID with all workbook
+  view and qualified field names for shadow checks outside the display path.
+  `resolve_population(binding)` verifies the case, principal and access digest,
+  returning the exact binding digest, evidence digest, user ID (null only for
+  the verified caller) and any reviewed effective limit.
+- `policy(context, impact)` resolves the trusted context digest, every new name
+  and each Topic with added, edited or removed access filters. Each name needs
+  an independent ungoverned determination or reviewed, paired plan probes.
+  Compare exact approved SQL and parameter fingerprints for the bound
+  cases. Keep the original raw validation, shadow results and per-probe
+  evidence private with `retain` and `recall` keyed by the governance digest.
+- For AC-2 use an organization key with distinct approved control and restricted
+  identities through the [query parameter](https://docs.omni.co/api/queries/run-query).
+  Both plans on each side must match independent expected fingerprints that
+  demonstrate the allowed and denied populations. Require `verify_plan` against
+  the private evidence. Matching unrestricted plans never suffice. If the API
+  cannot prove access, use an independently verified manual observation for
+  that Topic and exact revision pair with restricted user, reviewer, date,
+  expiration, observed and expected scope, and evidence digest. `verify_manual`
+  authenticates the recorded decision. Never turn an automated failure into
+  a manual pass. A changed policy needs a new assessment.
+- `authorize`, `has_intent` and `reserve_once` enforce exact build approval and
+  durable exclusivity before any mutation. An existing release adapter owns
+  merge intents, saved reports, reconciliation and first-time comparisons.
+
+### Targeted workbook promotions and optional Topic coverage
+
+These options apply only to a Looker dashboard migration. Leave them out for
+ordinary impact-scoped regression. Pass them as named options to OAA
+`migration_portfolio` or `regression_scope` before preparing the wave. Keep
+saved queries, approval notes and workbook identities private.
+
+- **SM-4.** Use `promotions` keyed by case ID, covering all prior states of
+  each affected physical tile. Each entry contains positive integer
+  `source_limit`, `target_limit`, `comparison_limit` in nondecreasing order
+  and `approval_sha256`. A lower destination cap needs separate review.
+  The operator's `promotion_approval(approval_sha256)` returns the matching
+  private record. Include the three limits, `case_sha256`, `document_id`,
+  `query_id`, `workbook_model_id`, `updated_at`, `ordered`, `approver_ref`
+  and `signoff_note`. Include `cut_sha256` for the independently reviewed
+  original cut when the caps differ. For an implicit target limit, the
+  approved `effective_limit` and population resolver must agree on that limit.
+  Record the intentional departure for sign-off.
+- The client verifies the [saved query](https://docs.omni.co/api/documents/list-document-queries)
+  under a separate `read_promotion` GET grant and checks the [workbook model](https://docs.omni.co/api/models/list-models)
+  identity, base, connection and update stamp. Confirm the query is actually
+  bound to the tile and state before approval. Qualify these shapes on the
+  tenant first. A missing explicit source limit, a different saved query or
+  an unverifiable workbook blocks the comparison.
+  Compare main on that workbook with the shared branch, using the same
+  approved comparison limit. Even equal plans need complete data on both
+  sides and a repeat of main. Caps, drift, mismatched totals, unstable
+  results and lost duplicates hold release. Rank-sensitive bindings retain
+  order. Successful comparisons record `promotion_same_rows` or
+  `row_limit_lifted` with the limit and approval evidence.
+- **SM-5.** To request supplemental checks, set `topic_regression` with a
+  `topics` list and `prior` map. Use an empty map for a fresh run. For
+  each Topic with prior evidence supply its complete verified `case_ids`,
+  `main_sha256` and `branch_sha256` of the exact snapshots, `portfolio_sha256`
+  and `evidence_sha256`. The operator's `workbook_cases(case_ids)` resolves
+  each requested non-promotion case to the private case, document, query,
+  workbook and update pins above. Test that same workbook with and without
+  top-level `branchId`. Only a verified share **above** 85% on that Topic
+  permits skipping supplemental work. Count a physical tile once and require
+  all its states. The report distinguishes eligible, previously verified,
+  newly checked and total verified tiles. All impacted tiles, governance
+  probes and initial parity remain mandatory.
+- For either option, `verify_supplement(evidence)` must independently check
+  the context and private input digests, promotion approvals, current
+  workbook mappings and same-revision prior pass records. Return the exact
+  evidence digest only on success. The host rechecks this approval against
+  retained evidence before merge and during recovery.
+- Each scoped execution gets one monotonic deadline of at most 3,600 seconds,
+  starting before preparation and inventory. The host propagates that
+  deadline to the network client and any operator or release adapter
+  implementing `set_wave_deadline(deadline)`. Those services must honor it
+  inside their own blocking calls. A timeout prevents acceptance and
+  records `wave.looker_time_budget` and `wave_elapsed_ms`. Reconcile any
+  outstanding intent before a retry.
+
+### Reuse the Looker inventory within one wave
+
+For a versioned manifest, each host reuses the trusted operator session's
+`wave_index` and creates it automatically on a writable operator. For a
+read-only operator, pass the same `looker_wave_index.LookerWaveIndex()`
+as `index=` to each new host.
+Use it serially and discard it when the operator session ends. Reuse the
+private OAA handoff only while its bindings and independent evidence are current.
+No global cache or agent-owned disk file is involved. Hosts with only the
+original complete `inventory` method retain full verification without caching.
+
+For a dedicated migration folder, implement the following trusted hooks.
+
+1. `manifest_scope(target, wave_id, inputs_sha256)` authenticates all three
+   inputs and returns them with the authorized `folder_id`, main `revision`,
+   `identity_sha256` for the current caller, roles, permissions and environment,
+   a stable `population_sha256` for the source scope, and a `mapping` from Omni
+   identifiers to source `dashboard_id`, current integer `workbook_revision`
+   and `version_sha256` for each binding and permission version. Obtain these
+   independently of the plan. A missing freshness signal blocks reuse.
+2. The client obtains each [document list page](https://docs.omni.co/api/documents/list-documents)
+   under a separate `list_wave_documents` GET grant. It requests the approved folder,
+   follows the cursor, checks the connection and counts all identifiers, including
+   records with equal timestamps. Treat extra, unmapped, missing or inaccessible
+   documents as a reconciliation task. The list alone cannot establish workbook revision.
+3. `document_bindings(target, row)` reads only a new or changed document and checks
+   the same version and destination. Return `target`, the exact `document` row,
+   the independently derived case `bindings`, all `workbook_names` and a private
+   `evidence_sha256`. Include view names and qualified field names. Never filter
+   the workbook population to the sampled tiles.
+
+For multiple folders, an operator may instead implement
+`manifest_page(target, wave_id, inputs_sha256, cursor)` and the same
+`document_bindings` hook. Supply the same identity, population and revision
+fields, a consistent `snapshot_sha256`, `cursor`, `next_cursor`, `total`,
+`complete` on the last page and `documents` with `document_id`, `dashboard_id`,
+timezone-aware `updatedAt`, `workbook_revision` and `version_sha256`.
+The host repeats the manifest after assessment and records page count, reads,
+hits, refreshes and elapsed milliseconds on each `portfolio_bound` step.
+The index carries no SQL, data rows or grants. Model reachability is recomputed
+from the current revisions. Both readers verify the selection without a cache.
+
+### Check governed paths
+
+The operator's current `policy` must cover the exact candidate IDs in `cases`
+and every bound state on Topics with changed access filters. Mark independently
+verified ungoverned candidates with `ungoverned`. Every affected access path
+needs a paired probe. Each governed `new_names` entry needs a list of probes
+covering the registered states that reference it.
+
+A probe binds `case_id`, `user_id` and two objects, `main` and `branch`.
+Each contains a reviewed `plan_sha256` for the complete plan and parameters,
+and `predicates`, an ordered list per statement with one exact required
+predicate per SELECT in source order. For a new column, a separate reviewed
+`baseline_case_id` can supply an existing control on main with identical
+population, Topic, timezone and non-field query options. Missing controls hold
+the comparison. A predicate must be an independent WHERE conjunct in the
+supported equality or IN form. A null entry is permitted only on a wrapper
+that reads one already-checked derived SELECT. Unrecognized SQL, incomplete
+coverage and ambiguous restrictions hold for review. A different predicate
+or parameter set requires `verify_predicate_delta` to authenticate the exact
+observation, context and probe against a separately approved change and return
+its digest. Recheck that authorization on recovery. Keep AC-2 independent.
+
+The paired readers replay earlier receipts with their original rules.
+New qualified runs require `looker_governance.v2` and matching private
+evidence on assessment, release and recovery. The [read-only branch audit](../../../docs/looker-branch-audit.md)
+has a separate scope and never authorizes cleanup.
+
+### Register and review the complete portfolio
+
 For Looker dashboard migrations use OAA's `omni_wave_parity.migration_portfolio(groups)` by default. Keep all waves, filter states and access populations. Pass the registration intact to `looker_workbook_plan.prepare_branch`. When assembling a standalone Looker migration request, move its `looker_regression` member to the top level beside the remaining three-key `portfolio`. Preserve the same registration on build and merge. A saved untyped wave retains its original checks. Never relabel mixed portfolios or switch a failed scoped run to an untyped request.
 
 1. Inspect `looker_selection` from `wave-plan`. It compares the resolved baseline to the proposed complete effective model. The executor verifies the authored and effective readback and recomputes selection on the actual branch. For pre-existing edits to SQL, joins or filters, use a separate read-only `regress` request with the exact proposed files. Only additive builds and merges are authorized through this workflow.
-2. A safe addition has no regression candidates. The default sample compares plans for up to three existing tiles per edited Topic. Set `sample_size=0` to disable sampling. Only an explicit `full_sweep=True` selects every tile. An unknown dependency widens planning. A changed sample holds the change for review.
+2. A safe addition has no regression candidates. The default sample compares plans for up to three distinct existing tiles per edited Topic and per Topic using an added view or field through its base, joins, aliases or inheritance. Review `topic_samples` for eligible and sampled counts and zero-sample reasons. Plan every selected state once. Set `sample_size=0` to disable sampling. Only an explicit `full_sweep=True` selects every tile. An unknown dependency widens planning. A changed sample holds the change for review without running a data query.
 3. Compare generated SQL and parameters for the same workbook, identity, filters, connection and timezone on main and branch. Keep `same_sql` and `sql_changed_same_rows`. Review `DIFFERS`, `noise_unstable_today`, `plan_failed` and `FAIL_BRANCH` before proceeding. A changed plan requires rows from main, branch and a repeat of main. Preserve duplicate counts, declared ordering and exact identifiers. Round measures only to six significant digits. The shared time budget defaults to 3,600 seconds.
 4. Keep the JSON `regression` report with the receipt. It lists classifications, selected cases, reasons, exclusions, sample IDs, call counts and evidence hashes. Check `initial_parity` separately for first-time Looker comparisons. An exclusion does not establish new source parity.
 

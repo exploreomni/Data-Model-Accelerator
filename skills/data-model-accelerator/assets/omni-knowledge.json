@@ -1600,7 +1600,7 @@
     "checker": {
       "description": "Bounded omni-static-v2-2026-10-05 core/query static contract; local synthetic tests, no native acceptance.",
       "path": "scripts/omni_contract.py",
-      "sha256": "87f5664332a3440979cf5c84da4e7a011ec41c0bbb694808d8ee707c8a7c7cb1"
+      "sha256": "773388e9da3ec2cae7831fe735217c384eb61b092ffec09eba47156b7744ec0d"
     },
     "destination_capture": {
       "description": "Scoped authored/effective capture and byte pins for existing destinations.",
@@ -1630,17 +1630,17 @@
     "looker_model_impact": {
       "description": "Resolved Looker migration dependencies for scoped regression.",
       "path": "scripts/looker_model_impact.py",
-      "sha256": "85588fb3849fa4b021271fe1c952b56b891dc7f4828825b67a94709d711f27bc"
+      "sha256": "905010e3286b61d25f69c8847f06dd4147881b4ae22d5039185dcab995ad9907"
     },
     "looker_regression": {
       "description": "Bounded Looker model comparisons using a qualified host.",
       "path": "scripts/looker_regression.py",
-      "sha256": "b3679276d3416c8b3c112e73e99fda3706dff30ad59ed3a1649f6b45839e0532"
+      "sha256": "f2edd201d70c98dcc9eeb5888609132d42e4fe397a478c3a72a41e14b9558264"
     },
     "migration_wave": {
       "description": "Scoped migration-wave planning, readback and adapter protocol; simulated host qualification.",
       "path": "scripts/omni_migration_wave.py",
-      "sha256": "c087e7a5fe1b257aedf89d43d085ce2af629f8e2dc6540b8312ba358257b3171"
+      "sha256": "a73b6e7fa7bab75f3468477453b056ea939b08fe769191ec35f3b837591da88e"
     },
     "modeler": {
       "description": "Pinned presanitized task callback and installation comparison; no SDK adapter or external-host qualification.",
@@ -1675,7 +1675,7 @@
     "wave_receipt": {
       "description": "Portable migration-wave evidence binding for both accelerators; supplied evidence is advisory.",
       "path": "scripts/omni_wave_receipt.py",
-      "sha256": "5efedf9abeb9c6a1bf13e8fcc97e2e14b515e17e77281e6cd034c02596f7ebd1"
+      "sha256": "65334c7a6aa45403c3279ec66a53e4b79fca0444672e9833d8290e955b2d485a"
     }
   },
   "schema_version": 1,

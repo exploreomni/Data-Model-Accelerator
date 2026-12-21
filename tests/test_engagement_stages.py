@@ -18,6 +18,7 @@ import guided_workflow as guided
 import engagement_stages as stages
 from ae_common import _json_bytes, hash_json
 from test_guided_workflow import collector, BASE
+from windows_test_support import create_test_link
 
 try:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -286,9 +287,11 @@ class StageTests(unittest.TestCase):
         self.assertEqual(self.state['workflow']['approvals'], [])
         self.assertEqual(self.state['workflow']['migration'], 'legacy_adopted_without_approval')
 
-    def test_sources_symlinks_and_credential_slices_rejected(self):
-        (self.repo / 'linked.sql').symlink_to(self.repo / 'orders.sql')
+    def test_source_symlink_rejected(self):
+        create_test_link(self.repo / 'linked.sql', self.repo / 'orders.sql')
         with self.assertRaises(ValueError): stages._source_hash(self.state, 'linked.sql')
+
+    def test_credential_slice_rejected(self):
         (self.repo / '.env').write_text('not a real secret')
         with self.assertRaises(ValueError): stages._source_hash(self.state, '.env')
 

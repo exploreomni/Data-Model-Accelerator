@@ -83,6 +83,46 @@ def _scoped_views(shared, overrides):
     return result
 
 
+def unfiltered_scope(source_sha256, mapping):
+    """Bind the exact, privately reviewed source semantics to one access mapping."""
+    return digest([source_sha256, mapping['source_field'], mapping['source_attribute'],
+                   mapping['nulls'], mapping['target']])
+
+
+def _unfiltered(row, mapping, issue):
+    values = mapping['target'].get('values_for_unfiltered', [])
+    proof = mapping.get('unfiltered_approval')
+    if values == [] and proof is None:
+        return
+    if (type(values) is not list or not all(type(v) is str and v.strip() for v in values)
+            or len(set(values)) != len(values) or type(proof) is not dict
+            or proof.get('scope_sha256') != unfiltered_scope(row['source_sha256'],mapping)
+            or not _same(proof.get('approved_values'), values)
+            or not isinstance(proof.get('owner_decision_sha256'),str)
+            or not SHA.fullmatch(proof['owner_decision_sha256'])):
+        issue('unfiltered_source_semantics_required')
+
+
+def topic_only_fields(topics, shared):
+    """Use resolved model names. A same-name local override is not a new field."""
+    kinds = ('dimensions','measures','filters')
+    result = set()
+    for topic in topics.values():
+        overrides = topic.get('views')
+        if type(overrides) is not dict:
+            continue
+        for view, definition in overrides.items():
+            if type(definition) is not dict:
+                continue
+            original = shared.get(view,{})
+            for kind in kinds:
+                if type(definition.get(kind)) is dict:
+                    for field in definition[kind]:
+                        if not any(type(original.get(k)) is dict and field in original[k] for k in kinds):
+                            result.add(f'{view}.{field}')
+    return result
+
+
 def _check(row, topic, views, links, issue, reachable):
     source_row = row['source']
     src = source_row['details']
@@ -104,6 +144,7 @@ def _check(row, topic, views, links, issue, reachable):
                 or not isinstance(m['target'],dict) or not {'field','user_attribute'} <= set(m['target'])):
             issue('access_mapping_unverified');continue
         native = m['target']
+        _unfiltered(row, m, issue)
         expected.append(native)
         if m['nulls'] == 'exclude' and not _same(always.get(native['field']), {'not':None}):
             issue('access_null_guard_required')

@@ -63,3 +63,11 @@ Each JSON update includes `entry_id`, `revision` (begin at 1), `previous_sha256`
     python -I -S migration_work_log.py report --directory team-log --platform Tableau --instance example-site --output qa-handoff.xlsx
 
 Use the same import config for record that was used for confirm. Create the private team directory before recording. Each revision is create-only. A same-content retry returns the retained entry. A conflict keeps the last accepted revision and asks the worker to reconcile. The report produces work history, mappings, open issues and QA summaries. The optional new XLSX is a local companion to the team’s tracker. A source connection grants no tracker write access. The existing release workflow verifies destination URLs and migrated dates, and an attributable business reviewer owns UAT. Shared spreadsheet edits use the existing separate approval and readback rules.
+
+## Optional Looker inventory review
+
+With read access and the customer's agreement, attach a fresh `looker_review` object to the private Looker inventory before preview. Use schema `looker-source-status.v1`, matching `instance`, `scope` and `captured_at`, the target `model_id` and `model_revision`, and an `evidence_sha256` for the retained observation. The collector must verify the source and model captures. Supply `live_topics` only for a complete list and `stale_after_days` only when the customer defines a positive threshold.
+
+In `observations`, identify each row by `asset_type` and exact `asset_id` including leading zeros. Bind the same capture date. Record known `topics`, `source_status` (present, confirmed_missing or unknown), and either `last_used` or a verified `never_seen` flag when known. A distinct `retire_marker` flags an existing recommendation. Use ISO dates in a consistent calendar. Age must exceed the threshold to count as stale.
+
+Review the returned `source_review` with the owner. Missing history stays unknown. Overlap, missing sources and staleness never alter prioritization, authorize retirement or add a row to a wave. Keep the same evidence for resume. Treat a newer capture as a new preview.

@@ -168,6 +168,12 @@ access_filters:
 
 Omni uses plural `access_filters`; `user_attribute` names an attribute configured outside this YAML. Missing values raise errors; matching is exact unless SQL-like wildcards are enabled. Do not invent a top-level `user_attributes` registry or bypass values. In SQL contexts that support attributes, documented interpolation is `{{ omni_attributes.<name> }}`; use the declarative access filter for this example. [Access filters](https://docs.omni.co/modeling/topics/parameters/access-filters), [data access control](https://docs.omni.co/modeling/develop/data-access-control), [topic relationships and attribute syntax](https://docs.omni.co/modeling/topics/parameters/relationships)
 
+## Looker migration checks
+
+For each access mapping with `values_for_unfiltered`, retain the owner's reviewed source semantics. Include `unfiltered_approval` with the exact ordered `approved_values`, the retained `owner_decision_sha256` and `scope_sha256` from `looker_model_assurance.unfiltered_scope(source_sha256, mapping)`. Verify the decision independently before use. This check detects missing or mismatched bindings. Restricted-user proof remains separate.
+
+Keep fields that require Topic-only definitions within the correct Topic. A shared definition cannot depend on them. The dialect parser flags subqueries in join `on_sql` for modeling review. Unavailable parsing or unresolved scope requires review before release.
+
 ## SQL references and evidence limits
 
 Model expressions use `${view.field}` or same-view `${field}`. Omni SQL is an abstraction over dialect SQL; SQL tabs run directly against the database and bypass the model. Preserve whether evidence came from a modeled query or a raw SQL tab. Never present raw SQL parity as proof of topic security. [Writing SQL in Omni](https://docs.omni.co/analyze-explore/sql), [SQL generation](https://docs.omni.co/analyze-explore/sql/generation)

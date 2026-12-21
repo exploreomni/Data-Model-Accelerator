@@ -281,7 +281,8 @@ class Scoped(unittest.TestCase):
         with patch('looker_regression.time.monotonic', side_effect=[0, 4000, 4000]):
             result = run(plan, h)
         self.assertEqual(result['status'], 'blocked')
-        self.assertEqual(result['regression']['plan_calls'], 0)
+        self.assertEqual(result['finding'], 'wave.looker_time_budget')
+        self.assertIsNone(result['regression'])
         self.assertEqual(h.main, plan['baseline'])
 
     def test_select_whole_merged_tile_and_reject_incomplete_report(self):
@@ -348,8 +349,25 @@ class Scoped(unittest.TestCase):
         self.assertIn('looker_regression',request)
         h=branch(request)
         h.mode='qualified_host'  # Only test the receipt shape using fake responses.
+        self.assertEqual(run(request,h)['finding'], 'wave.looker_governance_required')
+        def recorded_checks(context, scope, impact):
+            checks = Host.looker_checks(h, context, scope, impact)
+            proof = dict(kind='looker_governance.v2', context_sha256=context['sha256'],
+                         document_reads=2, governance_plan_calls=0, access={},
+                         inventory_sha256=W.digest(scope), validation_sha256=W.digest([]),
+                         shadow_sha256=W.digest({}), predicates_sha256=W.digest({}))
+            return dict(checks, governance=proof, evidence_sha256=W.digest(proof))
+        h.looker_checks = recorded_checks
+        self.assertEqual(run(request,h)['finding'], 'wave.looker_private_proof_required')
+        h.verify_private = W.digest  # Simulated store for receipt shape only.
         result=run(request,h)
         self.assertEqual(result['status'],'merged_verified',result)
+        incomplete = deepcopy(result)
+        incomplete['regression'].pop('governance')
+        incomplete.pop('receipt_sha256')
+        incomplete['receipt_sha256'] = W.digest(incomplete)
+        with self.assertRaisesRegex(ValueError, 'looker_governance_required'):
+            W.verify_receipt(incomplete, dict(request, action='merge'))
         bound=pilot.planner.assess_dependencies(audit,base,h.main,build=request,merge_receipt=result,
                                                 verify=lambda b: b['document_id']=='second')
         self.assertTrue(bound['assets']['second']['model_prerequisites_met'])
