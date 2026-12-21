@@ -10,6 +10,7 @@ import re
 import sys
 
 from ae_common import hash_json, load_json, require, safe_relative, snapshot, write_json
+from diagnostic_policy import SPECIALIST_RULE
 
 IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_.:-]{0,199}\Z')
 DOMAIN = re.compile(r'[a-z][a-z0-9_-]{0,63}\Z')
@@ -152,7 +153,7 @@ def make_plan(project, specification):
                        'upstream_model_ids': sorted((relevant & set(models)) - set(task_models)),
                        'depends_on': task['depends_on'], 'external_dependencies': sorted(external & relevant)}
             task['prompt'] = (
-                '# Planned analytics-engineer task\n\n'
+                '# Planned analytics-engineer task\n\n' + SPECIALIST_RULE + '\n\n' +
                 'This plan does not prove an agent ran or grant execution/deployment authority. '
                 'The coordinator supplies a bounded TASK.md prepared with scripts/agent_context.py. '
                 'Use fresh task context and the scoped design, owned files and upstream interfaces; '

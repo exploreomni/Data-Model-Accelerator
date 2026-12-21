@@ -32,6 +32,38 @@ class ModelerTests(unittest.TestCase):
             host='codex', mode='simulation', runner=lambda *args: {'execution_id': 'synthetic-run',
             'result': self.result() if result is None else result}, **kw)
 
+    def test_direct_callbacks_receive_pinned_guard_for_every_intent(self):
+        prompt = modeler.request_prompt(modeler.plan_request('a' * 64))
+        self.assertIn(modeler.SPECIALIST_RULE, prompt.split('Routing metadata')[0])
+        for intent in modeler.INTENTS:
+            with self.subTest(intent=intent):
+                self.task = modeler.prepare_task('trial-1', self.projection, self.classification, self.policy,
+                                                 intent=intent, warehouse='snowflake')
+                seen = []
+                def runner(task, projection, knowledge):
+                    seen.append((task, next(m['content'] for m in knowledge['modules'] if m['id'] == 'core')))
+                    return {'execution_id': 'synthetic-run', 'result': self.result()}
+                runner.tool_scope = ('file_read', 'assigned_file_write')
+                result = modeler.run_task(self.task, self.projection, self.classification, self.policy,
+                                          host='codex', runner=runner, mode='simulation')
+                self.assertTrue(result['receipt']['runner_invoked'])
+                self.assertEqual(len(seen), 1)
+                task, core = seen[0]
+                self.assertIs(task['permissions']['diagnostic_execution'], False)
+                self.assertIs(task['permissions']['browser_script_injection'], False)
+                self.assertIn(modeler.SPECIALIST_RULE, core)
+
+    def test_broad_host_tools_block_before_invocation_in_every_mode(self):
+        attempts = []
+        def runner(*args):
+            attempts.append(True)
+        runner.tool_scope = ['assigned_file_write', 'shell']
+        for mode in ('inline', 'delegated', 'simulation'):
+            with self.assertRaisesRegex(modeler.ModelerError, 'unsafe_tool_scope'):
+                modeler.run_task(self.task, self.projection, self.classification, self.policy,
+                                 host='codex', runner=runner, mode=mode)
+        self.assertEqual(attempts, [])
+
     def test_planning_never_claims_execution_or_deployment(self):
         self.assertEqual(self.task['state'], 'planned')
         self.assertFalse(any(self.task['permissions'].values()))

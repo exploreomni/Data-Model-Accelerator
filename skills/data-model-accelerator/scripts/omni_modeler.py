@@ -13,6 +13,7 @@ import re
 import time
 
 from omni_contract import _bounded, canonical_hash, check_model
+from diagnostic_policy import SPECIALIST_RULE, bounded_scope
 from omni_knowledge import load_knowledge, KnowledgeError
 from privacy_contract import evaluate_disclosure
 from sensitive_data import scan_bytes
@@ -89,11 +90,13 @@ def plan_request(source_snapshot_sha256, *, warehouse=None):
             'source_snapshot_sha256': source_snapshot_sha256, 'warehouse': warehouse,
             'prompt_path': 'tasks/omni-modeler.md', 'specialist_executed': False,
             'next_action': 'Prepare the approved projection and pinned task, then invoke an available host adapter.',
-            'permissions': {'source_writes': False, 'external_writes': False, 'deployment': False}}
+            'permissions': {'source_writes': False, 'external_writes': False, 'deployment': False,
+                            'diagnostic_execution': False, 'browser_script_injection': False}}
 
 
 def request_prompt(request):
-    return ('# DMA Omni Modeler task\n\nThis is a planned role, not an executed specialist.\n\n'
+    return ('# DMA Omni Modeler task\n\n' + SPECIALIST_RULE + '\n\n' +
+            'This is a planned role, not an executed specialist.\n\n'
             'Read references/omni-modeler.md relative to the installed accelerator. '
             'Reuse discovery answers. Prepare only the reviewed pre-sanitized projection '
             'using scripts/omni_modeler.py. Do not send the source repository wholesale. '
@@ -126,7 +129,8 @@ def prepare_task(run_id, projection, classification, policy, *, intent, warehous
             'pins': pins, 'knowledge_manifest_sha256': knowledge['manifest_sha256'],
             'knowledge_sha256': knowledge['knowledge_sha256'], 'knowledge_as_of': knowledge['as_of'],
             'upstream_revision': knowledge['upstream_revision'],
-            'permissions': {'source_writes': False, 'external_writes': False, 'deployment': False}}
+            'permissions': {'source_writes': False, 'external_writes': False, 'deployment': False,
+                            'diagnostic_execution': False, 'browser_script_injection': False}}
     task['task_sha256'] = digest(task)
     _scan_envelope(task)
     return task
@@ -227,9 +231,12 @@ def run_task(task, projection, classification, policy, *, host, runner=None,
         receipt['code'] = 'modeler.host_adapter_unavailable'
         return {'receipt': receipt, 'result': None}
     need(callable(runner), 'modeler.runner')
+    need(bounded_scope(getattr(runner, 'tool_scope', ())), 'modeler.unsafe_tool_scope')
     knowledge = load_knowledge(task['objects'], task['operations'], [task['warehouse']],
                                root=knowledge_root, expected_manifest_sha256=task['knowledge_manifest_sha256'],
                                expected_upstream_commit=task['upstream_revision'])
+    need(any(module['id'] == 'core' and SPECIALIST_RULE in module['content']
+             for module in knowledge['modules']), 'modeler.missing_diagnostic_policy')
     _scan_envelope({'task': task, 'projection': projection, 'knowledge': knowledge})
     receipt['events'].append('running'); receipt['runner_invoked'] = True
     started = time.monotonic()

@@ -55,3 +55,7 @@ proposals do not auto-merge.
   provenance or lock hashes must receive the same review as executable code.
 
 See [the reproducible Linux setup](CONTRIBUTING.md#reproduce-the-hardened-linux-ci-environment).
+
+## Diagnostic work across every source and stage
+
+**For debugging only** — Start with static inspection. Never run diagnostics on third-party pages or load scripts from a CDN to debug. Use synthetic data only in an approved, isolated offline runner with outbound traffic blocked. Require explicit approval for exact version and integrity pins before loading dependencies. If unavailable, stop that test and report it unverified. Preserve authorized native Omni App resources and governed QA. See [diagnostic boundaries](skills/data-model-accelerator/references/diagnostic-execution.md).

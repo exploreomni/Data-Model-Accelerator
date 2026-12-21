@@ -12,6 +12,7 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'
 sys.path.insert(0, str(SCRIPTS))
 import agent_context as context
+from diagnostic_policy import TASK_PREFIX, specialist_policy
 from disclosure_fixtures import synthetic_disclosure
 from specialist_profiles import load_profile, SOURCES, ROLE_ALIASES
 
@@ -50,6 +51,9 @@ class AgentContextTests(unittest.TestCase):
     def test_only_selected_lines_disclosed_with_exact_pins_and_byte_counts(self):
         receipt = self.build()
         packet = (self.root / 'packet/TASK.md').read_bytes()
+        self.assertTrue(packet.startswith(TASK_PREFIX.encode()))
+        manifest = json.loads((self.root / 'packet/AGENT_INPUT_MANIFEST.json').read_bytes())
+        self.assertEqual(manifest['diagnostics'], specialist_policy())
         self.assertIn(self.content.splitlines()[1], packet)
         for unrelated in (b'unrelated model', b'unrelated definition', b'UNRELATED_PROJECT_CONTENT'):
             self.assertNotIn(unrelated, packet)
@@ -79,6 +83,7 @@ class AgentContextTests(unittest.TestCase):
                 self.request['bindings']['specialist_profile'] = selected['sha256']
                 receipt = self.build(source)
                 packet = (self.root / source / 'TASK.md').read_text()
+                self.assertTrue(packet.startswith(TASK_PREFIX))
                 data = json.loads(packet.split('## Task data and selected evidence\n\n')[1])
                 self.assertEqual(data['specialist_profile'], selected)
                 self.assertNotIn('UNRELATED_PROJECT_CONTENT', packet)

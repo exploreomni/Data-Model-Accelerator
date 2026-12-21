@@ -1,5 +1,6 @@
 """Assignment checks use the actual packet, not only caller-supplied hash syntax."""
 import copy
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -7,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'))
 import run_control as control
+from diagnostic_policy import SPECIALIST_RULE, specialist_policy
 import test_agent_context as fixtures
 from test_task_routing import assignment
 
@@ -22,6 +24,26 @@ class AssignmentDispatchTests(unittest.TestCase):
         self.request['assignment'] = assignment(task_id='orders-design', stage='design', role='warehouse_architect',
                                               outputs=['design/orders.json'], input_bindings=bindings)
         self.h.request.update(bindings=bindings, assignment=copy.deepcopy(self.request['assignment']))
+
+    def test_policy_precedes_evidence_and_is_required_even_on_rehashed_tasks(self):
+        claim = control.claim_work(self.state, self.request)
+        self.assertEqual(claim['diagnostics'], specialist_policy())
+        receipt = self.h.build()
+        root = self.h.root / 'packet'
+        args = dict(attempt_id='design-1', fingerprint=claim['fingerprint'],
+                    packet_sha256=receipt['packet_sha256'], packet_dir=str(root))
+        ready = control.prepare_dispatch(self.state, dict(args, tool_scope=['file_read']))
+        self.assertEqual(ready['diagnostics'], specialist_policy())
+        self.assertEqual(ready['tool_scope'], ['file_read'])
+        with self.assertRaisesRegex(ValueError, 'Specialist tools'):
+            control.prepare_dispatch(self.state, dict(args, tool_scope=['file_read', 'browser']))
+        task = root / 'TASK.md'
+        raw = task.read_bytes().replace(SPECIALIST_RULE.encode(), b'x' * len(SPECIALIST_RULE))
+        task.write_bytes(raw)
+        args['packet_sha256'] = receipt['packet_sha256'] = hashlib.sha256(raw).hexdigest()
+        (root / 'CONTEXT_RECEIPT.json').write_text(json.dumps(receipt))
+        with self.assertRaisesRegex(ValueError, 'diagnostic restrictions'):
+            control.prepare_dispatch(self.state, args)
 
     def test_dispatch_binds_only_current_worker_interview_answers(self):
         goal = dict(id='goal', status='confirmed', value='Weekly totals', ref='turn-1')
@@ -85,6 +107,7 @@ class AssignmentDispatchTests(unittest.TestCase):
         reserved = control.review_work(self.state, {'attempt_id': 'design-1', 'action': 'correct',
                                                     'correction_attempt_id': 'correction-1'}, out)
         previous = self.state['operations']['attempts'][0]
+        self.assertEqual(reserved['diagnostics'], specialist_policy())
         dispatch = {k: v for k, v in previous['dispatch_observation'].items()
                     if k not in {'assurance', 'execution_verified', 'recorded_at'}}
         dispatch.update(attempt_id='correction-1', host_run_reference='synthetic://new-builder')

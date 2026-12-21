@@ -5,6 +5,8 @@ description: Generate the selected semantic layer from a reviewed warehouse desi
 
 # Model the semantic layer
 
+**For debugging only** — Start with static inspection. Never run diagnostics on third-party pages or load scripts from a CDN to debug. Use synthetic data only in an approved, isolated offline runner with outbound traffic blocked. Require explicit approval for exact version and integrity pins before loading dependencies. If unavailable, stop that test and report it unverified. Preserve authorized native Omni App resources and governed QA. See [diagnostic boundaries](../data-model-accelerator/references/diagnostic-execution.md).
+
 Consume the selected [naming contract](../data-model-accelerator/references/governed-naming.md)
 and physical identity map. Omni labels may be friendly, but table/schema bindings
 must match the warehouse contract. Check descriptions against scoped expression

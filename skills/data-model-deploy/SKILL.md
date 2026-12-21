@@ -5,6 +5,8 @@ description: Prepare or carry out separately authorized publication and deployme
 
 # Release the reviewed delivery
 
+**For debugging only** — Start with static inspection. Never run diagnostics on third-party pages or load scripts from a CDN to debug. Use synthetic data only in an approved, isolated offline runner with outbound traffic blocked. Require explicit approval for exact version and integrity pins before loading dependencies. If unavailable, stop that test and report it unverified. Preserve authorized native Omni App resources and governed QA. See [diagnostic boundaries](../data-model-accelerator/references/diagnostic-execution.md).
+
 Delegated workers consume the coordinator's bounded task packet and selected
 contracts under [targeted context](../data-model-accelerator/references/agent-context.md).
 They do not recursively load the full workflow or repeat intake. The coordinator

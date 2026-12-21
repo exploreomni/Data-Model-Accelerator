@@ -56,6 +56,7 @@ class ContinuationTests(unittest.TestCase):
         packet = json.loads((output / 'continuation.json').read_bytes())
         self.assertEqual(packet['topic_readback']['sha256'], row['sha256'])
         self.assertEqual(packet['target_surfaces'], ['dashboard','app'])
+        self.assertIn(frontend.DEBUG_RULE, (output / 'CONTINUE.txt').read_text())
         self.assertIsNone(packet['native_validation'])
         readback.write_text('{"example":"changed"}')
         with self.assertRaisesRegex(ValueError, 'evidence bytes changed'):
@@ -159,6 +160,7 @@ class ContinuationTests(unittest.TestCase):
         (output / 'CONTINUE.txt').unlink()
         frontend.prepare(self.state, identity, self.inputs, output, 'synthetic://disclosure')
         self.assertTrue((output / 'CONTINUE.txt').is_file())
+        self.assertIn(frontend.DEBUG_RULE, (output / 'CONTINUE.txt').read_text())
         data = json.loads(raw)
         self.assertNotIn(str(self.root), raw.decode())
         for file in data['files']:

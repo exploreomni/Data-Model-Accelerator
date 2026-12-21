@@ -12,6 +12,7 @@ import re
 import shutil
 import tempfile
 
+from diagnostic_policy import TASK_PREFIX
 from ae_common import _path, hash_json, load_json, require, write_json
 from prepare_agent_input import prepare
 from specialist_profiles import ROLES, context_role, load_profile
@@ -182,7 +183,7 @@ def build_packet(root, request, output):
             data['migration_intents'] = request['migration_intents']
             data['design_evidence'] = intent_evidence
         instructions = (
-            '# Bounded specialist task\n\n'
+            TASK_PREFIX +
             'Use this briefing and selected evidence only. The coordinator owns full discovery, '
             'cross-domain reconciliation and dispatch. Do not reload the parent conversation, '
             'entire skill, full repository, global inventory or unrelated platform guides. '

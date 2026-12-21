@@ -12,6 +12,7 @@ import shutil
 import stat
 
 import workflow_files
+from diagnostic_policy import specialist_policy
 from ae_common import load_json, require, write_json, _path, hash_json
 from plan_specialists import is_secret
 from privacy_contract import evaluate_disclosure
@@ -78,7 +79,7 @@ def prepare(root, request, output):
                 stream.write(content)
         manifest = {'schema_version': 1, 'kind': 'agent_input_projection',
                     'request_sha256': hash_json(request), 'host_isolation_verified': False,
-                    'protected_inputs_allowed': False,
+                    'protected_inputs_allowed': False, 'diagnostics': specialist_policy(),
                     'files': [{'path': name, 'sha256': digest} for name, _, digest in captured],
                     'assurance': 'Scanned pre-sanitized projection under declared policy; does not sandbox a host.'}
         require(not (output/'AGENT_INPUT_MANIFEST.json').exists(), 'Reserved output name collision')

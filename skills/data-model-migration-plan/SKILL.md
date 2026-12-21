@@ -5,6 +5,8 @@ description: Turn an existing Data Model Accelerator domain design and historica
 
 # Plan the migration
 
+**For debugging only** — Start with static inspection. Never run diagnostics on third-party pages or load scripts from a CDN to debug. Use synthetic data only in an approved, isolated offline runner with outbound traffic blocked. Require explicit approval for exact version and integrity pins before loading dependencies. If unavailable, stop that test and report it unverified. Preserve authorized native Omni App resources and governed QA. See [diagnostic boundaries](../data-model-accelerator/references/diagnostic-execution.md).
+
 Use the same saved engagement and sibling runtime at
 [data-model-accelerator](../data-model-accelerator/SKILL.md). Coordinators follow
 [migration-planning.md](../data-model-accelerator/references/migration-planning.md).

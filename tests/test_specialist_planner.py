@@ -125,6 +125,7 @@ class SpecialistPlannerTests(unittest.TestCase):
         self.assertFalse((output / "results").exists())
         for task in plan["tasks"]:
             prompt = (output / task["prompt_path"]).read_text()
+            self.assertIn('No shell, browser, script injection', prompt.split('```json')[0])
             self.assertIn('"schema_version": 1', prompt)
             self.assertIn("source-specialists.md", prompt)
             self.assertIn("semantic-placement.md", prompt)

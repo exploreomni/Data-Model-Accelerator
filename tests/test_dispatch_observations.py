@@ -21,6 +21,18 @@ class DispatchObservationTests(unittest.TestCase):
                 'execution_mode': mode, 'host_run_reference': 'synthetic://host/worker-1',
                 'observed_model': None, 'observed_effort': None}
 
+    def test_untracked_work_keeps_static_only_policy_and_checks_tool_declarations(self):
+        request = self.request()
+        preflight = control.prepare_dispatch(self.h.state, {key: request[key] for key in ('attempt_id', 'fingerprint')})
+        self.assertEqual(preflight['status'], 'legacy_untracked')
+        self.assertFalse(preflight['diagnostics']['execution_authorized'])
+        self.assertEqual(preflight['tool_scope'], [])
+        with self.assertRaisesRegex(ValueError, 'Specialist tools'):
+            control.record_dispatch(self.h.state, dict(request, tool_scope=['shell']))
+        receipt = control.record_dispatch(self.h.state, dict(request, tool_scope=['file_read']))
+        self.assertEqual(receipt['tool_scope'], ['file_read'])
+        self.assertFalse(receipt['execution_verified'])
+
     def test_reservation_is_not_execution(self):
         request = self.request()
         self.assertEqual(control.public_summary(self.h.state)['dispatch_counts']['unobserved'], 1)

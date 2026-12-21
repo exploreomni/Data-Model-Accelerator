@@ -19,6 +19,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from raw_csv_source import inspect_csv
+from diagnostic_policy import SPECIALIST_RULE
 from platform_matrix import adapter_registry
 from looker_source import is_looker_dashboard
 from source_adapters.registry import SOURCES as ADAPTER_SOURCES
@@ -507,7 +508,7 @@ def specialist_prompt(task, inventory, snapshot_hash, run_root):
                "assets": [{key: asset[key] for key in ("asset_id", "path", "sha256", "size_bytes", "status", "source_types")} for asset in assets]}
     if 'specialist_profile' in task:
         payload['specialist_profile'] = task['specialist_profile']
-    return ("# Source specialist assessment task\n\n"
+    return ("# Source specialist assessment task\n\n" + SPECIALIST_RULE + "\n\n" +
             "This is a planned task, not evidence that any specialist has executed.\n\n"
             "The coordinator prepares a bounded TASK.md using scripts/agent_context.py before dispatch. "
             "Use fresh task context without parent history where supported. For a task with specialist_profile, "

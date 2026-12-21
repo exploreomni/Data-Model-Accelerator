@@ -217,6 +217,8 @@ Generated reports, run logs, delivery ZIPs and internal planning notes stay out 
 
 ## Further reading
 
+For troubleshooting in any source platform, use the [diagnostic boundaries](skills/data-model-accelerator/references/diagnostic-execution.md). Start with static inspection and keep executable reproductions separate from governed validation.
+
 [Architecture](docs/architecture.md) · [Engineer/analyst coordination](docs/analytics-engineering-workflow.md) · [Guided CLI](docs/guided-start.md) · [Raw catalogue](skills/data-model-accelerator/references/raw-catalogue.md) · [Metadata delivery](skills/data-model-accelerator/references/warehouse-metadata.md) · [Sensitive-data handling](skills/data-model-accelerator/references/sensitive-data.md)
 
 The optional Hex schema is acquired explicitly from its publisher with checksum verification. Review the [security policy](SECURITY.md) before using customer inputs.
