@@ -229,6 +229,8 @@ def preview(inventory, tracker, config=None):
               'inventory_sha256': P.digest(inventory), 'tracker_sha256': hashlib.sha256(raw).hexdigest(),
               'config_sha256': P.digest(config), 'proposed': proposed,
               'held': sorted(held, key=lambda item: (item['asset_type'], item['asset_id']))}
+    if inventory['platform'].casefold() == 'looker' and 'looker_review' in inventory:
+        report['source_review'] = tracker_tools.looker_review(inventory)
     return {**report, 'preview_sha256': P.digest(report)}
 
 

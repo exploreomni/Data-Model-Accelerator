@@ -1,0 +1,239 @@
+"""Versioned, synthetic DMA check groups. Run with python -I -S -B."""
+import argparse
+from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from time import monotonic
+import unittest
+
+
+TESTS = Path(__file__).resolve().parent
+SCRIPTS = TESTS.parent / 'skills/data-model-accelerator/scripts'
+VERSION = 'dma_windows_smoke.v1'
+DEFAULT = ('IR', 'SM', 'WB', 'DMA')
+# Test selectors describe candidate evidence, not a declaration of coverage.
+GROUPS = {
+    'IR': ('test_looker_model_impact', 'test_looker_regression', 'test_omni_migration_wave'),
+    'SM': ('test_omni_migration_wave', 'test_looker_promotion', 'test_looker_regression'),
+    'WB': ('test_looker_promotion', 'test_looker_workbook_plan'),
+    'DMA': ('test_engagement_stages', 'test_migration_batch_intake', 'test_migration_register',
+            'test_migration_work_log', 'test_looker_migration_assurance', 'test_looker_compiled_evidence',
+            'test_modeling_lints'),
+    'PHASE2': ('test_looker_wave_client', 'test_looker_wave_host', 'test_looker_wave_index',
+               'test_looker_predicates', 'test_looker_branch_audit', 'test_windows_smoke'),
+}
+REQUIREMENTS = {
+    **{f'IR-{i}': ('test_looker_model_impact',) for i in (1, 2, 3)},
+    **{f'IR-{i}': ('test_looker_regression',) for i in (4, 5, 6, 7)},
+    'IR-8': ('test_looker_regression', 'test_looker_predicates', 'test_looker_wave_host'),
+    **{f'IR-{i}': ('test_looker_regression', 'test_omni_migration_wave') for i in (9, 10)},
+    **{f'SM-{i}': ('test_omni_migration_wave',) for i in (1, 6)},
+    **{f'SM-{i}': ('test_looker_promotion',) for i in (2, 3)},
+    **{f'SM-{i}': ('test_looker_regression', 'test_omni_migration_wave') for i in (4, 5)},
+    **{f'WB-{i}': ('test_looker_workbook_plan',) for i in (1, 2, 3, 4)},
+    **{f'WB-{i}': ('test_looker_promotion',) for i in (5, 6)},
+    **{f'DMA-{i}': GROUPS['DMA'] for i in range(1, 11)},
+    'RG-1': ('test_looker_wave_client', 'test_looker_wave_host'),
+    'RG-2': ('test_looker_wave_index', 'test_looker_regression'),
+    'RG-3': ('test_looker_wave_index',),
+    'RG-4': ('test_looker_predicates', 'test_looker_wave_host'),
+    'GV-1': ('test_looker_wave_host', 'test_looker_predicates'),
+    'GV-2': ('test_looker_branch_audit', 'test_looker_wave_client'),
+    'WT-7': ('test_engagement_stages', 'test_looker_compiled_evidence', 'test_windows_smoke'),
+    'WT-8': ('test_windows_smoke',),
+}
+SUITES = {**GROUPS, **REQUIREMENTS}
+KNOWN = tuple(dict.fromkeys(module for group in GROUPS.values() for module in group))
+BUDGET = 600
+SIGNING = 'Optional cryptography dependency is required for signed review tests'
+YAML = 'Optional YAML parser unavailable'
+SIGNING_CASES = {
+    'test_component_changes_and_per_plan_source_cache', 'test_cosmetic_change_keeps_approval',
+    'test_decision_roundtrip_stale_rejected_and_answer_not_approval', 'test_effort_binding_and_stale_reassessment',
+    'test_end_to_end_plan_preserves_original_runs_and_tamper_invalidates_children',
+    'test_scoped_source_and_definition_changes_keep_unrelated_scope',
+    'test_semantic_entrypoint_requires_actual_physical_outputs_and_current_guidance',
+    'test_semantic_only_decision_does_not_block_warehouse_design',
+}
+YAML_CASES = {
+    'test_clean_page_passes', 'test_command_line_reports_and_exits_non_zero_on_a_failed_gate',
+    'test_malformed_unsupported_and_wrong_shape_yaml_leave_the_gate_unverified',
+    'test_native_and_packaged_semantic_files_are_checked_in_any_layout',
+    'test_placement_flags_stored_ratios_and_query_time_fixed_rules',
+    'test_semantic_descriptions_reject_migration_language', 'test_semantic_placement_uses_the_canonical_view_id',
+}
+LINK_CASES = {
+    'test_engagement_stages.StageTests.test_source_symlink_rejected',
+    'test_looker_compiled_evidence.LookerCompiledEvidenceTests.test_sidecar_symlink_rejected',
+}
+
+
+def selection(groups):
+    return list(dict.fromkeys(module for key in groups for module in SUITES[key]))
+
+
+def skip_status(key, reason):
+    from windows_test_support import LINK_REASON
+    module, _, name = key.rpartition('.')
+    if ((module == 'test_engagement_stages.StageTests' and reason == SIGNING and name in SIGNING_CASES)
+            or (module == 'test_modeling_lints.ModelingLintTests' and reason == YAML and name in YAML_CASES)):
+        return 'runtime_pending'
+    if sys.platform == 'win32' and reason == LINK_REASON and key in LINK_CASES:
+        return 'platform_skipped'
+    return 'unexpected_skip'
+
+
+def run_module(name):
+    """One isolated process, returning only known test identifiers and counts."""
+    with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+        suite = unittest.TestLoader().discover(str(TESTS), pattern=name + '.py')
+        count = suite.countTestCases()
+        result = unittest.TestResult()
+        suite.run(result)
+    skipped = []
+    for case, reason in result.skipped:
+        status = skip_status(case.id(), reason)
+        skipped.append(dict(case=case.id(), status=status, reason=reason if status != 'unexpected_skip' else 'unexpected'))
+    failures = [getattr(test, 'test_case', test).id() for test, _ in result.failures]
+    failures += [test.id() for test in result.unexpectedSuccesses]
+    errors = [getattr(test, 'test_case', test).id() for test, _ in result.errors]
+    failed, errored = sorted(set(failures)), sorted(set(errors))
+    incomplete = (count == 0 or count != result.testsRun or result.expectedFailures
+                  or any(s['status'] == 'unexpected_skip' for s in skipped))
+    passed = result.testsRun - len(skipped) - len(set(failed + errored)) - len(result.expectedFailures)
+    status = ('ERROR' if errors else 'FAILED' if failures else 'INCOMPLETE' if incomplete
+              else 'PENDING' if skipped else 'PASSED')
+    return dict(module=name, status=status, discovered=count, executed=result.testsRun - len(skipped),
+                passed=max(0, passed), failed=failed, errors=errored, skipped=skipped)
+
+
+def _windows(args, env, root, timeout):
+    sys.path.insert(0, str(SCRIPTS))
+    import windows_files
+    import windows_process
+    work = root / 'private'
+    windows_files.mkdir_private(work)
+    git = shutil.which('git.exe')
+    system = Path(os.environ['SYSTEMROOT']) / 'System32'
+    env.update(PATH=os.pathsep.join(dict.fromkeys([str(system)] + ([str(Path(git).parent)] if git else []))),
+               WINDIR=str(system.parent), USERPROFILE=str(work), TEMP=str(work), TMP=str(work),
+               HOME=str(work), LOCALAPPDATA=str(work))
+    try:
+        return windows_process.run(args, env=env, cwd=work, timeout=timeout, max_stdout=1024*1024,
+                                   max_stderr=1024*1024, expected_sha256=sha256(Path(args[0]).read_bytes()).hexdigest())
+    except windows_process.ProcessError as exc:
+        if str(exc) == 'windows_process.timeout':
+            raise subprocess.TimeoutExpired(args, timeout) from None
+        raise
+
+
+def isolated(name, timeout):
+    args = [sys.executable, '-I', '-S', '-B', str(Path(__file__).resolve()), '--module', name]
+    with tempfile.TemporaryDirectory(prefix='dma-') as td:
+        root = Path(td).resolve()
+        env = dict(HOME=str(root), TMPDIR=str(root), PATH=os.defpath, GIT_CONFIG_NOSYSTEM='1',
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT='0')
+        if sys.platform == 'win32':
+            result = _windows(args, env, root, timeout)
+        else:
+            with subprocess.Popen(args, env=env, cwd=root, start_new_session=True, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+                try:
+                    stdout, _ = child.communicate(timeout=timeout)
+                except (KeyboardInterrupt, subprocess.TimeoutExpired):
+                    try:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    raise
+                result = subprocess.CompletedProcess(args, child.returncode, stdout)
+    try:
+        report = json.loads(result.stdout)
+        if (type(report) is dict and report['module'] == name
+                and result.returncode == exit_code(report['status'])):
+            return dict(report, exit_code=result.returncode)
+    except (ValueError, KeyError, TypeError):
+        pass
+    return dict(module=name, status='ERROR', exit_code=result.returncode, reason='invalid_module_result')
+
+
+def exit_code(status):
+    return {'PASSED': 0, 'PENDING': 0, 'INCOMPLETE': 2, 'ERROR': 1, 'FAILED': 1}[status]
+
+
+def run(groups, *, launch=isolated, emit=print):
+    modules = selection(groups)
+    results = []
+    started = monotonic()
+    for index, name in enumerate(modules):
+        before = monotonic()
+        remaining = BUDGET - (before - started)
+        if remaining <= 0:
+            break
+        emit(f'[{index + 1}/{len(modules)}] {name}', flush=True)
+        try:
+            report = launch(name, remaining)
+        except KeyboardInterrupt:
+            report = dict(module=name, status='INTERRUPTED')
+        except subprocess.TimeoutExpired:
+            report = dict(module=name, status='TIMEOUT')
+        except (OSError, ValueError, KeyError, RuntimeError):
+            report = dict(module=name, status='ERROR', reason='launcher_or_cleanup_error')
+        report['seconds'] = round(monotonic() - before, 3)
+        results.append(report)
+        emit(json.dumps(report, sort_keys=True), flush=True)
+        if report['status'] in ('INTERRUPTED', 'TIMEOUT'):
+            break
+    elapsed = monotonic() - started
+    statuses = {result['status'] for result in results}
+    unrun = modules[len(results):]
+    incomplete_modules = [r['module'] for r in results if 'discovered' not in r or r['status'] == 'INCOMPLETE']
+    summary = dict(version=VERSION, groups=groups, seconds=round(elapsed, 3), under_ten_minutes=elapsed < BUDGET,
+                   completed=len(results) - len(incomplete_modules), incomplete=incomplete_modules, unrun=unrun,
+                   omitted=[m for m in KNOWN if m not in modules],
+                   discovered=sum(r.get('discovered', 0) for r in results),
+                   executed=sum(r.get('executed', 0) for r in results),
+                   passed=sum(r.get('passed', 0) for r in results),
+                   failures=sum(len(r.get('failed', [])) for r in results),
+                   errors=sum(len(r.get('errors', [])) or int(r['status'] == 'ERROR') for r in results),
+                   runtime_pending=sum(item['status'] == 'runtime_pending' for r in results for item in r.get('skipped', [])),
+                   platform_skipped=sum(item['status'] == 'platform_skipped' for r in results for item in r.get('skipped', [])),
+                   skipped=sum(len(r.get('skipped', [])) for r in results))
+    incomplete = unrun or not results or elapsed >= BUDGET or statuses & {'INCOMPLETE', 'INTERRUPTED', 'TIMEOUT'}
+    summary['status'] = ('INCOMPLETE' if incomplete else 'FAILED' if statuses & {'FAILED', 'ERROR'}
+                         else 'PENDING' if 'PENDING' in statuses else 'PASSED')
+    emit(json.dumps(summary, sort_keys=True), flush=True)
+    return summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description='DMA Windows offline smoke, ' + VERSION)
+    parser.add_argument('groups', nargs='*', help='IR SM WB DMA (default), PHASE2, or selected requirement IDs')
+    parser.add_argument('--list', action='store_true', help='print the versioned test map')
+    parser.add_argument('--module', choices=KNOWN, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.list:
+        outside = sorted(p.stem for p in TESTS.glob('test_*.py') if p.stem not in KNOWN)
+        print(json.dumps(dict(version=VERSION, groups=GROUPS, requirements=REQUIREMENTS, outside_map=outside), indent=2))
+        return 0
+    if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
+        parser.error('use python -I -S -B tests/run_windows_smoke.py')
+    if args.module:
+        result = run_module(args.module)
+        print(json.dumps(result))
+        return exit_code(result['status'])
+    if any(group not in SUITES for group in args.groups):
+        parser.error('unknown selector, use --list')
+    return exit_code(run(args.groups or DEFAULT)['status'])
+
+
+if __name__ == '__main__':
+    sys.exit(main())

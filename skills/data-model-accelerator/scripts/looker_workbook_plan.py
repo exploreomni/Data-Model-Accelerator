@@ -98,6 +98,23 @@ def _document(doc, requests, helpers):
         holds.append('confirm_audience')
     if doc['drafts']:
         holds.append('resolve_drafts')
+    if 'access_inspection' in doc:
+        observed = doc['access_inspection']
+        expected = {'TOPIC_CHANGES', 'FORBIDDEN_OPERATOR', 'UNPARSEABLE_CAST', 'OTHER'}
+        need(isinstance(observed, dict) and observed.get('scope_sha256') == doc['scope_sha256']
+             and observed.get('status') in ('clean', 'warnings', 'unavailable')
+             and type(observed.get('counts')) is dict and observed['counts'].keys() == expected
+             and all(type(n) is int and n >= 0 for n in observed['counts'].values()), 'access_inspection_scope')
+        total = sum(observed['counts'].values())
+        pin = observed.get('warnings_sha256')
+        if observed['status'] == 'clean':
+            need(total == 0 and pin == digest([]), 'unproven_clean_access')
+        elif observed['status'] == 'warnings':
+            need(total > 0 and hashed(pin) and pin != digest([]), 'missing_warning_evidence')
+            holds.append('review_workbook_warnings')
+        else:
+            need(total == 0 and pin is None, 'conflicting_access_inspection')
+            holds.append('verify_workbook_access')
     for kind in ('tiles', 'helpers'):
         for name, check in doc[kind].items():
             need(check['scope_sha256'] == doc['scope_sha256'], 'wrong_observation_scope')
@@ -135,6 +152,53 @@ def _document(doc, requests, helpers):
     return {'scope_sha256': doc['scope_sha256'], 'source': doc['source'], 'target': doc['target'],
             'binding_sha256': digest([doc['tiles'], doc['controls_sha256'], doc['access_sha256']]),
             'steps': tasks, 'holds': holds, 'topics': doc['topics']}
+
+
+def plan_generator_fields(main, package, *, verify, yaml_parser=None):
+    """Review an external generator's proposed fields *before* workbook authoring.
+
+    The trusted operator authenticates producer, owner, revision and the complete
+    evidence chain outside this process. This is a private proposal, never an
+    authorization to create a branch, publish a workbook or mutate main.
+    """
+    package = deepcopy(package)
+    target = {k:main[k] for k in ('instance_url','model_id')}
+    need(type(package) is dict and package.keys() == {
+         'schema_version','mode','platform','surface','target','baseline_sha256','producer','fields'}
+         and package['schema_version'] == 'looker-generator-fields.v1'
+         and (package['mode'],package['platform'],package['surface']) == ('migration','looker','dashboard')
+         and package['target'] == target and package['baseline_sha256'] == digest(main)
+         and type(package['fields']) is list and 0 < len(package['fields']) <= wave.MAX_CASES,
+         'generator_scope')
+    producer = package['producer']
+    need(type(producer) is dict and producer.keys() == {'owner','version','generator_id','evidence_sha256'}
+         and all(isinstance(v,str) and v.strip() for v in producer.values())
+         and hashed(producer['evidence_sha256']), 'generator_provenance')
+    requests, lineage = [], {}
+    for item in package['fields']:
+        need(type(item) is dict and item.keys() == {'source','source_revision','field_id','id',
+             'view','name','kind','definition','context','consumers','visibility','evidence_sha256'},
+             'generator_field_shape')
+        source = item['source']
+        need(type(source) is dict and source.keys() in (
+             {'platform','origin','dashboard_id'}, {'platform','origin','look_id'})
+             and source['platform']=='looker' and all(isinstance(v,str) and v.strip() for v in source.values())
+             and ident(item['id']) and item['id'] not in lineage and hashed(item['evidence_sha256'])
+             and all(isinstance(item[k],str) and item[k].strip() for k in ('field_id','source_revision'))
+             and type(item['consumers']) is list and item['consumers'] and all(ident(v) for v in item['consumers'])
+             and len(set(item['consumers'])) == len(item['consumers']) and item['visibility']=='hidden',
+             'generator_lineage')
+        lineage[item['id']] = {k:item[k] for k in ('source','source_revision','field_id','consumers','evidence_sha256')}
+        requests.append(dict(asset=digest(source), **{k:item[k] for k in
+                             ('id','view','name','kind','definition','context')}))
+    pin = digest(package)
+    need(callable(verify) and verify(deepcopy(producer),pin) is True, 'generator_authentication')
+    model = looker_promotion.plan_fields(main, requests, yaml_parser=yaml_parser)
+    return dict(schema_version='looker-generator-review.v1', package_sha256=pin, model=model,
+                producer=producer, lineage=lineage, authorization_granted=False,
+                next_step='resolve_dependencies' if model['blocked'] else
+                    'approved_branch_wave' if model['changes'] else 'verify_existing_model',
+                recapture_required=True, workbook_changes={})
 
 
 def plan(audit, main, *, yaml_parser=None):

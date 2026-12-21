@@ -448,11 +448,20 @@ def check_model(files, context=None, *, _scoped=False, _known_topics=None):
                 elif category=='measures' and not _text(definition.get('sql')) and definition.get('aggregate_type')!='count':
                     issue('field.definition_unresolved',path,loc,True)
 
+    local_only = set()
+    if 'looker_migration' in context and not _scoped:
+        from looker_model_assurance import topic_only_fields
+        local_only = topic_only_fields(resolved_topics,resolved)
+
     def reference(text, current, path, loc, scope=None):
         match=FIELD.fullmatch(text) if type(text) is str else None
         if not match: issue('reference.invalid',path,loc); return None
         view=match['view'] or current; target=(view or '')+'.'+match['field']
-        if target not in fields: issue('reference.unresolved',path,loc); return None
+        if target not in fields:
+            if target in local_only and (path in paths.values() or path=='relationships'):
+                issue('migration.shared_reference_to_topic_field',path,loc)
+            issue('reference.unresolved',path,loc)
+            return None
         if scope is not None and view not in scope: issue('reference.view_outside_topic',path,loc)
         if match['time']:
             if match['time'].lower() not in TIMEFRAMES: issue('reference.timeframe',path,loc)
@@ -487,6 +496,10 @@ def check_model(files, context=None, *, _scoped=False, _known_topics=None):
             issue('sql.invalid_expression',path,loc); return
         if len(trees)!=1 or trees[0] is None: issue('sql.single_expression_required',path,loc); return
         tree=trees[0]
+        if ('looker_migration' in context and loc.endswith('/on_sql')
+                and any(isinstance(n,(exp.Query,exp.Subquery)) for n in tree.walk())):
+            issue('migration.join_subquery_requires_review',path,loc,True)
+            return
         if 'looker_migration' in context and any(n.key == 'corr' for n in tree.walk()):
             qualify_feature('sql.corr',path,loc,'migration.unsupported_correlation')
         if any(isinstance(n,(exp.Query,exp.DDL,exp.DML,exp.Command,exp.Subquery)) for n in tree.walk()):

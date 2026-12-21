@@ -112,6 +112,7 @@ class _Analysis:
 
     def __init__(self):
         self.changes, self.new, self.edited = [], set(), set()
+        self.access_topics = set()
         self.consumers, self.children = defaultdict(set), defaultdict(set)
         self.seeds, self.implicit = set(), set()
         self.uncertain = False
@@ -119,6 +120,38 @@ class _Analysis:
         self.added_edges = []
         self.first_join = []
         self.existing = defaultdict(set)
+        # Sampling follows reachable Topics in the proposed model. Keep this
+        # graph separate from semantic impact, which spans both revisions.
+        self.topic_views = {}
+        self.topic_children = defaultdict(set)
+        self.sample_views = set()
+
+    def index_topic(self, name, body):
+        base = body.get('base_view', name)
+        if not _id(base):
+            return
+        for parent in _list(body.get('extends', [])):
+            if _id(parent):
+                self.topic_children[parent].add(name)
+        explicit = _join_tree(body.get('joins'), base)
+        self.topic_views[name] = (base, explicit)
+
+    def sampling(self):
+        if self.seeds or not any(c['classification'] == 'addition' for c in self.changes):
+            return []
+        topics = set(self.edited)
+        touched = set()
+        for view in self.sample_views:
+            touched.update(_reachable(self.children, view))
+        implicit = set()
+        for view in sorted(touched):
+            if view not in implicit:
+                implicit.update(_reachable(self.links, view))
+        for topic, (base, joins) in self.topic_views.items():
+            if base in touched or (joins is None and base in implicit) or (joins and touched.intersection(joins)):
+                topics.add(topic)
+        # A derived Topic may inherit a join that was not repeated in its file.
+        return sorted({child for t in topics for child in _reachable(self.topic_children, t)})
 
     def record(self, path, classification, kind, name, reason, *, target=None):
         self.changes.append(dict(path=path, classification=classification, kind=kind,
@@ -279,6 +312,8 @@ class _Analysis:
                     tag, reason, target = 'semantic', 'field_scope', owner
                 elif f not in left:
                     tag, reason = 'addition', 'new_field'
+                    if scope is None:
+                        self.sample_views.add(view)
                 else:
                     tag, reason = 'semantic', 'field_logic'
                 self.record(path, tag, 'field', name, reason, target=target)
@@ -325,6 +360,8 @@ class _Analysis:
                     self.seeds.update(('view', view) for view in connected)
             else:
                 tag, reason = 'addition', 'new_relationship'
+                if scope is None:
+                    self.sample_views.update(pair)
             target = ('topic', scope) if scope else ('relationship', pair)
             self.record(path, tag, 'relationship', list(pair), reason, target=target)
             self.links[a].add(b)
@@ -342,6 +379,8 @@ class _Analysis:
                     self.seeds.add(('field', row['name']))
 
     def compare(self, path, kind, name, old, new):
+        if kind == 'topic' and new is not None:
+            self.index_topic(name, new)
         if kind == 'relationships':
             self.relation_changes(path, old or [], new or [])
             return
@@ -352,6 +391,10 @@ class _Analysis:
                     index(name, obj)
         if old is None and kind != 'model':
             self.record(path, 'addition', kind, name, 'new_file')
+            if kind == 'topic':
+                self.edited.add(name)
+            else:
+                self.sample_views.add(name)
             views = new.get('views', {}) if kind == 'topic' else {name: new}
             for view, definition in views.items():
                 self.new.update(view + '.' + f for group in _GROUPS for f in definition.get(group, {}) if _id(f))
@@ -425,6 +468,8 @@ class _Analysis:
             for alias in _reachable(self.children, view):
                 self.new.add(alias + dot + field)
         result = dict(changes=sorted(self.changes, key=encoded), new_names=sorted(self.new),
+                      sample_topics=self.sampling(),
+                      access_topics=sorted(self.access_topics),
                       edited_topics=sorted(self.edited), additions_only=not reached,
                       global_impact=any(k == 'model' for k, _ in reached) or (bool(reached) and self.uncertain))
         for kind in ('field', 'view', 'topic', 'relationship', 'route'):
@@ -456,6 +501,11 @@ def classify(before, after, new_files, *, yaml_parser=None):
         old = parse_document(before[path], yaml_parser) if path in before else None
         new = old if before.get(path) == after.get(path) else (
             parse_document(after[path], yaml_parser) if path in after else None)
+        if kind == 'topic':
+            # Include new and removed Topics, and distinguish an omitted rule from null.
+            left, right = (body if isinstance(body, dict) else {} for body in (old, new))
+            if 'access_filters' in _changed(left, right):
+                analysis.access_topics.add(name)
         if not (_recognized(kind, old) and _recognized(kind, new)):
             analysis.record(path, 'unknown', 'model', name, 'unknown_shape')
             continue

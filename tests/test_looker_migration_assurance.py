@@ -83,12 +83,25 @@ class SourceTests(unittest.TestCase):
             target={**d,'values_for_unfiltered':['approved scope']}
             row['access'].append({'source_field':d['field'],'source_attribute':d['user_attribute'],'target':target,
                                   'evidence_sha256':PIN,'nulls':'exclude'})
+            row['access'][-1]['unfiltered_approval'] = dict(
+                scope_sha256=assurance.unfiltered_scope(row['source_sha256'],row['access'][-1]),
+                owner_decision_sha256='b'*64, approved_values=['approved scope'])
             topic['access_filters'].append(copy.deepcopy(target))
             topic['always_where_filters'][d['field']]={'not':None}
         def findings():
             out=[]
             assurance.check({'schema_version':1,'topics':{'reporting':row}},{'reporting':topic},views,[],out.append)
             return out
+        self.assertEqual(findings(),[])
+        # Editing the target and its expected mapping together cannot extend access.
+        for mapping in (topic['access_filters'][1],row['access'][1]['target']):
+            mapping['values_for_unfiltered']=['other']
+        self.assertIn('migration.unfiltered_source_semantics_required',findings())
+        for mapping in (topic['access_filters'][1],row['access'][1]['target']):
+            mapping['values_for_unfiltered']=['approved scope']
+        original = row['access'][1].pop('unfiltered_approval')
+        self.assertIn('migration.unfiltered_source_semantics_required',findings())
+        row['access'][1]['unfiltered_approval']=original
         self.assertEqual(findings(),[])
         del topic['always_where_filters']['activity.team']
         topic['access_filters'][1]['values_for_unfiltered']=['different']
@@ -106,6 +119,12 @@ class SourceTests(unittest.TestCase):
                        {'views':{'activity':{'dimensions':{'private':{'mask':'redact'}}}}}):
             with self.assertRaisesRegex(ValueError,'preserve_target_governance'):
                 assurance.guard_topic_governance(policy,{'label':'changed'})
+
+    def test_shared_and_topic_only_aliases_are_distinct(self):
+        shared = {'base':{'dimensions':{'old':{}}}}
+        topics = {'a':{'views':{'alias':{'extends':['base'],'dimensions':{'id':{}}},
+                                'base':{'dimensions':{'old':{'label':'display'},'id':{}}}}}}
+        self.assertEqual(assurance.topic_only_fields(topics,shared),{'alias.id','base.id'})
 
     def test_retired_field_cannot_survive_as_another_native_kind(self):
         _, source = exported(source_files())

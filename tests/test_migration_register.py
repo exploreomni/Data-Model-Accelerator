@@ -35,6 +35,42 @@ class RegisterTest(unittest.TestCase):
     def preview(self):
         return R.preview(self.inventory, self.book)
 
+    def test_looker_status_handoff_preserves_confirmed_scope_and_typed_ids(self):
+        self.records[0].update({'Scope decision':'Migrate','Business owner':'Team','Priority tier':'Tier 1',
+                                'Priority order':'1'})
+        self.records[1]['Scope decision']='Retire'
+        self.save()
+        base = self.preview()
+        meta = self.inventory['looker_review'] = dict(schema='looker-source-status.v1',instance='source-a',
+            scope='Shared',captured_at='2026-12-15',model_id='model',model_revision='v7',evidence_sha256='a'*64,
+            live_topics=['orders'],stale_after_days=10,observations=[
+                dict(asset_type='Dashboard',asset_id='0007',topics=['orders','items'],captured_at='2026-12-15',
+                     source_status='present',last_used='2026-12-04'),
+                dict(asset_type='Look',asset_id='0007',never_seen=True,captured_at='2026-12-15')])
+        result = self.preview()
+        confirmed = R.confirm(self.inventory,self.book,None,result['preview_sha256'],'owner')
+        self.assertEqual(confirmed['assets'],base['proposed'])
+        self.assertEqual(confirmed['source_review'],result['source_review'])
+        rows = {(r['asset_type'],r['asset_id']):r for r in result['source_review']['assets']}
+        self.assertEqual(rows['dashboard','0007']['covered_topics'],['orders'])
+        self.assertEqual(rows['dashboard','0007']['uncovered_topics'],['items'])
+        self.assertEqual(rows['dashboard','0007']['review_reasons'],['source_stale'])
+        self.assertFalse(rows['dashboard','0007']['retirement_authorized'])
+        self.assertEqual(rows['look','0007']['usage'],'never_seen')
+        self.assertEqual(rows['look','2']['usage'],'unknown')
+        for value in ('false', True):
+            meta['observations'][0]['never_seen'] = value
+            with self.assertRaises(ValueError):
+                self.preview()
+        del meta['observations'][0]['never_seen']
+        meta['observations'].append(meta['observations'][0].copy())
+        with self.assertRaisesRegex(ValueError,'duplicate_stale'):
+            self.preview()
+        meta['observations'].pop()
+        meta['observations'][0]['captured_at']='2026-12-13'
+        with self.assertRaisesRegex(ValueError,'duplicate_stale'):
+            self.preview()
+
     def test_first_wave_needs_exact_approval(self):
         for i, record in enumerate(self.records, 1):
             record.update({'Scope decision': 'Migrate', 'Business owner': 'Team', 'Priority tier': 'Tier 1',

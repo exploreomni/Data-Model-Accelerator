@@ -128,6 +128,25 @@ class OmniContractTests(unittest.TestCase):
         candidate['relationships']=candidate['relationships'].replace('groups.id','groups.missing')
         self.assertEqual(self.check(candidate,binding)['status'],'failed')
 
+    def test_looker_join_subquery_and_topic_only_reference_are_scoped(self):
+        candidate, binding = files(), context()
+        binding['bindings']['groups'] = copy.deepcopy(binding['bindings']['events'])
+        binding['bindings']['groups']['namespace']['table'] = 'GROUPS'
+        candidate['groups.view'] = candidate['events.view'].replace('EVENTS','GROUPS')
+        candidate['activity.topic'] += '\nviews:\n  events:\n    dimensions:\n      inside:\n        sql: 1\n'
+        candidate['events.view'] = candidate['events.view'].replace('sql: ${value}', 'sql: ${events.inside}')
+        candidate['relationships'] = ('- join_from_view: events\n  join_to_view: groups\n  join_type: left\n'
+            '  relationship_type: many_to_one\n  on_sql: ${events.id} = (SELECT MAX(${groups.id}))\n')
+        def codes():
+            return {r['code'] for r in self.check(candidate,binding)['findings']}
+        diagnostic = 'migration.join_subquery_requires_review'
+        self.assertNotIn(diagnostic,codes())
+        binding['looker_migration'] = {'schema_version':1,'topics':{}}
+        self.assertIn(diagnostic,codes())
+        self.assertIn('migration.shared_reference_to_topic_field',codes())
+        candidate['relationships'] = candidate['relationships'].split('on_sql:')[0] + "on_sql: ${events.id} = 'SELECT MAX(id)'"
+        self.assertNotIn(diagnostic,codes())
+
     def test_access_filter_shape_and_user_attribute_resolution(self):
         for before,after in [('user_attribute: tenant_id','user_attribute: missing'),
                               ('field: events.tenant_id','field: events.count')]:

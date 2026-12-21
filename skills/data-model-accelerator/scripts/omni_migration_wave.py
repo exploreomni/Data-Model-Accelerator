@@ -17,7 +17,7 @@ import time
 from omni_wave_receipt import (
     ACTIONS, MAX_CASES, RECEIPT, VERSION, checked_portfolio, checked_target,
     digest, encoded, hashed, ident, need, verify_receipt,
-    checked_looker_scope, checked_looker_report, initial_portfolio,
+    checked_looker_scope, checked_looker_report, display_only, initial_portfolio,
 )
 
 
@@ -266,7 +266,7 @@ def _checked_approval(host, phase, binding):
     return {'phase':phase, 'binding_sha256':digest(binding), 'reference':value['reference']}
 
 
-def regress(portfolio, target, model_revision, host, *, sleep=time.sleep):
+def regress(portfolio, target, model_revision, host, *, sleep=time.sleep, deadline=None):
     """Read only the main model. A retried 429 consumes the same worker slot."""
     cases = checked_portfolio(portfolio)['cases']
     main = {**target, 'branch_id':None}
@@ -275,6 +275,7 @@ def regress(portfolio, target, model_revision, host, *, sleep=time.sleep):
                  'status':'unverified','attempts':0}
         try:
             for attempt in range(1,4):
+                need(deadline is None or time.monotonic() < deadline, 'looker_time_budget')
                 entry['attempts'] = attempt
                 capture = host.compare_main(main.copy(),deepcopy(case),model_revision)
                 need(type(capture) is dict and capture.get('target') == main and capture.get('case_sha256') == digest(case)
@@ -285,6 +286,7 @@ def regress(portfolio, target, model_revision, host, *, sleep=time.sleep):
                     delay = capture.get('retry_after_seconds',2**(attempt-1))
                     if type(delay) not in (int,float) or not (0 <= delay <= 30) or attempt == 3:
                         break
+                    need(deadline is None or time.monotonic() + delay < deadline, 'looker_time_budget')
                     sleep(delay)
                     continue
                 need(capture.get('http_status') == 200 and hashed(capture.get('actual_sha256'))
@@ -308,6 +310,7 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
     and apply checksum/version preconditions. An unresolved intent is read-only on retry.
     A trusted host independently enumerates portfolio, branch ownership and dependencies.
     """
+    start = time.monotonic() if 'looker_regression' in plan else None
     plan = deepcopy(plan)
     prepared = prepare(plan,yaml_parser)
     target, action, baseline = plan['target'], plan['action'], plan['baseline']
@@ -315,11 +318,16 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
                'request_sha256':prepared['request_sha256'],'target':dict(target),'started_at':utc(),
                'steps':[],'status':'blocked','approvals':[],'validation':None,'regression':None,
                'native_verified':False,'external_authorization_conferred':False}
+    deadline = start + plan['looker_regression']['budget_seconds'] if start is not None else None
+    def in_time():
+        need(deadline is None or time.monotonic() < deadline, 'looker_time_budget')
     def step(event, **fields):
         receipt['steps'].append({'event':event,'at':utc(),**fields})
     def read(branch):
+        in_time()
         return snapshot(host.read_snapshot(dict(target),branch),target,branch)
     def permit(phase):
+        in_time()
         binding = {'request_sha256':prepared['request_sha256'],'target':dict(target),'phase':phase}
         value = _checked_approval(host,phase,binding)
         if value not in receipt['approvals']:
@@ -340,6 +348,7 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
                'expected_main_sha256':digest(baseline) if phase in ('build','merge') else None}
         if file is not None:
             cmd.update(file=file, yaml=raw)
+        in_time()
         token = operation_id(phase,operation,file)
         try:
             # Reused intents must never be resubmitted after ambiguous responses.
@@ -349,22 +358,55 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
             step(operation,operation_id=token,attempt='outcome_unknown',file=file)
         # All paths continue with independent readback, even on an HTTP or Git sync error.
     def validate(branch):
+        in_time()
         result = host.validate_model(dict(target),branch)
         need(type(result) is dict and result.get('target') == {**target,'branch_id':branch}
              and result.get('status') in ('passed','failed') and hashed(result.get('evidence_sha256')), 'validation_unavailable')
         receipt['validation'] = {k:result[k] for k in ('target','status','evidence_sha256')}
         step('validated',target=dict(result['target']),status=result['status'],evidence_sha256=result['evidence_sha256'])
         return result['status'] == 'passed'
+    scoped = 'looker_regression' in plan
+    display = (scoped and not plan['looker_regression']['full_sweep']
+               and display_only(prepared['looker_selection']['impact']))
     def portfolio():
-        actual = host.portfolio_inventory(dict(target))
+        in_time()
+        if display:
+            inspect = getattr(host, 'presentation_inventory', None)
+            need(callable(inspect), 'presentation_inventory_required')
+            actual = inspect(dict(target))
+            need(isinstance(actual, dict) and actual.get('document_reads') == 0,
+                 'presentation_inventory_required')
+        else:
+            actual = host.portfolio_inventory(dict(target))
         need(type(actual) is dict and actual.get('target') == {**target,'branch_id':None}
              and actual.get('complete') is True and hashed(actual.get('evidence_sha256'))
              and digest(checked_portfolio(actual['portfolio'])) == prepared['portfolio_sha256'], 'portfolio_inventory_drift')
-        step('portfolio_bound',evidence_sha256=actual['evidence_sha256'])
-    scoped = 'looker_regression' in plan
+        stats = {}
+        if scoped and 'index' in actual:
+            counters = actual['index']
+            need(type(counters) is dict and set(counters) == {'list_pages','document_reads','index_hits',
+                 'refreshed_entries','elapsed_ms'} and all(type(v) is int and v >= 0 for v in counters.values())
+                 and counters['list_pages'] and counters['document_reads'] == counters['refreshed_entries']
+                 == actual['document_reads'], 'looker_index_metrics')
+            stats['index'] = dict(counters)
+        step('portfolio_bound',evidence_sha256=actual['evidence_sha256'], **stats)
+    def current_proof(report):
+        in_time()
+        from looker_regression import confirm_access
+        expected = prepared['looker_selection']['impact']['access_topics']
+        if mode == 'qualified_host':
+            need('governance' in report, 'looker_governance_required')
+        need(report['impact'].get('access_topics', []) == expected, 'restricted_topic_drift')
+        need(report['impact'].get('sample_topics') == prepared['looker_selection']['impact']['sample_topics'],
+             'looker_sampling_drift')
+        if expected or 'governance' in report:
+            confirm_access(host, report['context'], report['impact'], report.get('governance'),
+                           report['checks_sha256'])
+
     def inspect_branch(branch):
+        in_time()
         from looker_regression import assess
-        report = assess(plan, branch, host, yaml_parser, sleep)
+        report = assess(plan, branch, host, yaml_parser, sleep, start=start)
         receipt['regression'] = report
         checked_looker_report(report, plan)
         need(report['status'] == 'matched', 'looker_regression_pending')
@@ -386,6 +428,8 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
         mode = host.mode
         need(mode in ('simulation','qualified_host'), 'host_mode')
         receipt['execution_mode'] = mode
+        if scoped and callable(getattr(host, 'set_wave_deadline', None)):
+            host.set_wave_deadline(deadline)
         main = read(None)
         if action in ('build','maintenance'):
             need(digest(main) == digest(baseline), 'main_changed_since_baseline')
@@ -422,6 +466,7 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
                     # intent. The old baseline can no longer be queried on main.
                     report = host.load_looker_report(operation_id('merge','merge_branch'))
                     checked_looker_report(report, plan)
+                    current_proof(report)
                     need(report['status'] == 'matched', 'looker_regression_pending')
                     receipt['regression'] = report
                     step('looker_regression_recovered', report_sha256=digest(report))
@@ -434,6 +479,8 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
                     need(host.save_looker_report(operation_id('merge','merge_branch'), deepcopy(proof))
                          == digest(proof), 'looker_report_not_persisted')
                 need(digest(read(None)) == digest(baseline), 'main_changed_since_baseline')
+                if scoped:
+                    current_proof(proof)
                 perform('merge','merge_branch',branch)
                 main = read(None)
             receipt['readback'] = diff_readback(plan,main,yaml_parser)
@@ -447,7 +494,7 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
                 matched = True
                 if initial:
                     receipt['initial_parity'] = regress(initial_portfolio(plan['portfolio'], initial),
-                                                        target, main['revision'], host, sleep=sleep)
+                                                        target, main['revision'], host, sleep=sleep, deadline=deadline)
                     matched = receipt['initial_parity']['status'] == 'matched'
             else:
                 receipt['regression'] = regress(plan['portfolio'],target,main['revision'],host,sleep=sleep)
@@ -520,6 +567,11 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
             raise
         code = str(exc)
         receipt['finding'] = code if re.fullmatch(r'wave\.[a-z0-9_]+',code) else 'wave.host_operation_unverified'
+    if scoped:
+        end = time.monotonic()
+        receipt['wave_elapsed_ms'] = int((end - start) * 1000)
+        if end >= deadline:
+            receipt.update(status='blocked', finding='wave.looker_time_budget')
     receipt['finished_at'] = utc()
     receipt['receipt_sha256'] = digest(receipt)
     return receipt

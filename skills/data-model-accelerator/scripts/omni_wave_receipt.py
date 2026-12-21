@@ -70,7 +70,7 @@ def checked_portfolio(portfolio):
 def checked_looker_scope(scope, portfolio):
     """A typed Looker dashboard migration carries an exact, independently verified roster."""
     cases = checked_portfolio(portfolio)['cases']
-    need(type(scope) is dict and set(scope) == {
+    need(type(scope) is dict and set(scope) - {'promotions', 'topic_regression'} == {
         'kind', 'platform', 'mode', 'surface', 'bindings', 'sample_size', 'budget_seconds', 'full_sweep'
     } and scope['kind'] == 'looker_model_regression.v1' and scope['mode'] == 'migration'
         and scope['platform'] == 'looker' and scope['surface'] == 'dashboard'
@@ -87,7 +87,81 @@ def checked_looker_scope(scope, portfolio):
         } and binding['case_sha256'] == digest(case) and ident(binding['tile_id'])
             and type(binding['complete']) is bool
             and all(names(binding[k]) for k in ('topics', 'fields', 'views')), 'looker_case_binding')
+    if 'promotions' in scope:
+        items = scope['promotions']
+        need(type(items) is dict and items and items.keys() <= bindings.keys(), 'looker_promotion_cases')
+        for item in items.values():
+            limits = {'source_limit', 'target_limit', 'comparison_limit'}
+            need(type(item) is dict and set(item) == limits | {'approval_sha256'}
+                 and hashed(item['approval_sha256'])
+                 and all(type(item[k]) is int and 0 < item[k] <= 1000000 for k in limits)
+                 and item['comparison_limit'] >= item['target_limit'] >= item['source_limit'],
+                 'looker_promotion_limits')
+    if 'topic_regression' in scope:
+        extra = scope['topic_regression']
+        need(type(extra) is dict and set(extra) == {'topics', 'prior'}
+             and names(extra['topics']) and extra['topics'] and type(extra['prior']) is dict
+             and extra['prior'].keys() <= set(extra['topics']), 'looker_topic_scope')
+        for item in extra['prior'].values():
+            pins = {'main_sha256', 'branch_sha256', 'portfolio_sha256', 'evidence_sha256'}
+            need(type(item) is dict and set(item) == pins | {'case_ids'}
+                 and all(hashed(item[k]) for k in pins)
+                 and item['portfolio_sha256'] == digest(portfolio)
+                 and names(item['case_ids']) and item['case_ids'], 'looker_topic_evidence')
     return scope
+
+
+def _supplement(plan, tiles, candidates, samples, rows=()):
+    # A physical tile earns credit only if every registered state passed.
+    scope = plan['looker_regression']
+    promotions = scope.get('promotions', {})
+    extra = scope.get('topic_regression', {})
+    passed = {r['case_id'] for r in rows if r['verdict'] in
+              ('same_sql', 'sql_changed_same_rows', 'promotion_same_rows', 'row_limit_lifted')}
+    need(set(promotions) <= {k for group in tiles.values() for k in group}, 'looker_initial_promotion')
+    eligible = {topic: [] for topic in extra.get('topics', [])}
+    for group in tiles.values():
+        if set(group).intersection(promotions):
+            need(set(group) <= promotions.keys(), 'looker_partial_promotion')
+            for k in group:
+                candidates[k] = sorted(set(candidates.get(k, [])) | {'workbook_promotion'})
+        for topic in {t for k in group for t in scope['bindings'][k]['topics']}.intersection(eligible):
+            eligible[topic].append(set(group))
+    coverage = {}
+    for topic, groups in eligible.items():
+        prior = set(extra['prior'].get(topic, {}).get('case_ids', []))
+        verified = [g for g in groups if g <= prior]
+        need(prior == {k for group in verified for k in group}, 'looker_mixed_topic_prior')
+        # Do not use an aggregate percentage or round up at the threshold.
+        exempt = len(verified) * 100 > len(groups) * 85 and not scope['full_sweep']
+        if not exempt:
+            for group in groups:
+                for key in group:
+                    candidates.setdefault(key, ['supplemental_topic'])
+        coverage[topic] = dict(eligible=len(groups), prior_verified=len(verified), exception_used=exempt)
+    samples.difference_update(candidates)
+    if rows:
+        # A current failure cannot borrow a prior pass, even across Topics.
+        for topic, groups in eligible.items():
+            item = coverage[topic]
+            prior = set(extra['prior'].get(topic, {}).get('case_ids', []))
+            credited = prior - candidates.keys() - samples if item['exception_used'] else set()
+            item['verified_now'] = sum(group <= passed for group in groups)
+            verified = credited | passed
+            item['verified'] = sum(group <= verified for group in groups)
+    return coverage
+
+
+def topic_coverage(plan, selected, initial, rows):
+    scope = plan['looker_regression']
+    if 'topic_regression' not in scope:
+        return {}
+    tiles = defaultdict(list)
+    for case in plan['portfolio']['cases']:
+        key = case['case_id']
+        if key not in initial:
+            tiles[case['dashboard_id'], scope['bindings'][key]['tile_id']].append(key)
+    return {'topic_coverage': _supplement(plan, tiles, dict(selected['candidates']), set(selected['samples']), rows)}
 
 
 def looker_reasons(impact, binding):
@@ -123,7 +197,38 @@ def looker_reasons(impact, binding):
     return sorted(result)
 
 
-def looker_selection(plan, impact, initial=()):
+def display_only(impact):
+    # Older receipts predate the access inventory. Replay their original sampling rule.
+    return (impact.get('access_topics') == [] and impact['additions_only']
+            and not impact['new_names'] and bool(impact['changes'])
+            and all(c['classification'] == 'presentation' for c in impact['changes']))
+
+
+def checked_governance(proof, context, impact, stamp):
+    """Verify redacted proof bindings. Authentication stays with the operator."""
+    fields = {'inventory_sha256', 'validation_sha256', 'shadow_sha256', 'predicates_sha256'}
+    need(type(proof) is dict and set(proof) == fields | {
+        'kind', 'context_sha256', 'document_reads', 'access', 'governance_plan_calls'}
+        and proof['kind'] == ('looker_governance.v2' if 'sample_topics' in impact else 'looker_governance.v1')
+        and digest(proof) == stamp and proof['context_sha256'] == context['sha256']
+        and all(hashed(proof[k]) for k in fields)
+        and all(type(proof[k]) is int and proof[k] >= 0
+                for k in ('document_reads', 'governance_plan_calls')), 'looker_governance_proof')
+    topics = impact['access_topics']
+    need(names(topics) and type(proof['access']) is dict and set(proof['access']) == set(topics),
+         'restricted_topic_coverage')
+    for topic, row in proof['access'].items():
+        need(type(row) is dict and set(row) == {
+            'kind', 'context_sha256', 'topic', 'user_sha256', 'evidence_sha256', 'checked_on'}
+            and row['kind'] in ('restricted_plan', 'manual')
+            and row['context_sha256'] == context['sha256'] and row['topic'] == topic
+            and hashed(row['user_sha256']) and hashed(row['evidence_sha256'])
+            and isinstance(row['checked_on'], str)
+            and datetime.strptime(row['checked_on'], '%Y-%m-%d').date().isoformat() == row['checked_on'],
+            'restricted_proof')
+
+
+def looker_selection(plan, impact, initial=(), *, lookup=None):
     """Select whole tiles. Replay the identical selection in both receipt verifiers."""
     scope = plan['looker_regression']
     bindings = scope['bindings']
@@ -135,12 +240,44 @@ def looker_selection(plan, impact, initial=()):
             groups[case['dashboard_id'], case['wave_id'], bindings[key]['tile_id']].append(key)
     candidates = {}
     for group in groups.values():
+        if lookup is not None and not scope['full_sweep'] and lookup.isdisjoint(group):
+            continue
         hits = sorted({why for key in group for why in looker_reasons(impact, bindings[key])})
         if scope['full_sweep'] or hits:
             for key in group:
                 candidates[key] = ['explicit_full_sweep'] if scope['full_sweep'] else hits
     samples = set()
-    if impact['additions_only'] and not candidates and scope['sample_size']:
+    if 'sample_topics' in impact:
+        topics = impact['sample_topics']
+        need(names(topics) and topics == sorted(topics)
+             and (not topics or impact['additions_only'] and not display_only(impact)), 'looker_sample_topics')
+        counts = {topic: {'eligible': 0, 'sampled': 0} for topic in topics}
+        # More than one state or prior wave can describe the same physical
+        # tile. Count that tile once per Topic and plan every registered state.
+        tiles = defaultdict(list)
+        for (doc, _, tile), group in groups.items():
+            tiles[doc, tile].extend(group)
+        for identity in sorted(tiles):
+            group = tiles[identity]
+            used = {t for key in group for t in bindings[key]['topics']}
+            for topic in used.intersection(counts):
+                item = counts[topic]
+                item['eligible'] += 1
+                if not candidates and item['sampled'] < scope['sample_size']:
+                    item['sampled'] += 1
+                    samples.update(group)
+        for item in counts.values():
+            item['reason'] = ('full_sweep' if scope['full_sweep'] else
+                              'disabled' if not scope['sample_size'] else
+                              'sampled' if item['sampled'] else 'no_existing_tiles')
+        if 'promotions' in scope or 'topic_regression' in scope:
+            need(not display_only(impact), 'looker_display_expansion')
+            _supplement(plan, tiles, candidates, samples)
+        return {'impact': impact, 'candidates': candidates, 'samples': sorted(samples),
+                'topic_samples': counts}
+    need('promotions' not in scope and 'topic_regression' not in scope, 'looker_missing_governance')
+    # Historic v1 reports only knew about directly edited Topics.
+    if impact['additions_only'] and not display_only(impact) and not candidates and scope['sample_size']:
         per_topic = Counter()
         edited = set(impact['edited_topics'])
         for identity in sorted(groups):
@@ -153,6 +290,10 @@ def looker_selection(plan, impact, initial=()):
     return {'impact': impact, 'candidates': candidates, 'samples': sorted(samples)}
 
 
+def promotion_verdict(item):
+    return 'row_limit_lifted' if item['source_limit'] != item['target_limit'] else 'promotion_same_rows'
+
+
 def checked_looker_report(report, plan):
     """Account for every case, including exclusions. Never count exclusions as parity executions."""
     scope = checked_looker_scope(plan['looker_regression'], plan['portfolio'])
@@ -162,14 +303,26 @@ def checked_looker_report(report, plan):
          and hashed(report.get('checks_sha256')), 'looker_report')
     context = report['context']
     selected = {k: report[k] for k in ('impact', 'candidates', 'samples')}
+    if 'topic_samples' in report:
+        selected['topic_samples'] = report['topic_samples']
     need(context['target'] == plan['target'] and context['request_sha256'] == digest(plan)
          and context['main_revision'] == plan['baseline']['revision'] and hashed(context['branch_sha256'])
          and context['impact_sha256'] == digest(selected['impact'])
          and context['sha256'] == digest({k: v for k, v in context.items() if k != 'sha256'}),
          'looker_report_context')
+    if 'promotions' in scope or 'topic_regression' in scope:
+        need('governance' in report and 'sample_topics' in report['impact'], 'looker_governance_required')
+        for item in scope.get('topic_regression', {}).get('prior', {}).values():
+            need(item['main_sha256'] == digest(plan['baseline'])
+                 and item['branch_sha256'] == context['branch_sha256'], 'looker_stale_topic_prior')
+    if 'governance' in report or report['impact'].get('access_topics'):
+        checked_governance(report.get('governance'), context, report['impact'], report['checks_sha256'])
+        if display_only(report['impact']) and not scope['full_sweep']:
+            proof = report['governance']
+            need(proof['document_reads'] == proof['governance_plan_calls'] == 0, 'display_scope_expanded')
     need(names(report['initial_case_ids']), 'looker_initial_cases')
     first = set(report['initial_case_ids'])
-    need(selected == looker_selection(plan, selected['impact'], first), 'looker_selection_changed')
+    need(encoded(selected) == encoded(looker_selection(plan, selected['impact'], first)), 'looker_selection_changed')
     ids = set(scope['bindings'])
     candidates, samples = report['candidates'], report['samples']
     need(type(candidates) is dict and set(candidates) <= ids
@@ -184,6 +337,8 @@ def checked_looker_report(report, plan):
          and type(report['cases']) is list and len(report['cases']) == len(cases), 'looker_report_scope')
     counts = {'unaffected': 0, 'initial_parity_required': 0, 'same_sql': 0, 'sql_changed_same_rows': 0, 'DIFFERS': 0,
               'FAIL_BRANCH': 0, 'plan_failed': 0, 'noise_unstable_today': 0}
+    if 'promotions' in scope:
+        counts.update(promotion_same_rows=0, row_limit_lifted=0)
     selected_ids = set(candidates).union(samples)
     grouped = {}
     for case, row in zip(cases, report['cases']):
@@ -195,14 +350,28 @@ def checked_looker_report(report, plan):
              and type(proof) is list and all(hashed(v) for v in proof) and len(proof) <= 5
              and (verdict != 'same_sql' or len(proof) == 2)
              and (verdict != 'sql_changed_same_rows' or len(proof) == 5), 'looker_report_case')
+        promotion = scope.get('promotions', {}).get(key)
+        if promotion:
+            accepted = promotion_verdict(promotion)
+            need(verdict in (accepted, 'FAIL_BRANCH', 'plan_failed', 'noise_unstable_today', 'DIFFERS')
+                 and encoded(row.get('promotion')) == encoded(promotion)
+                 and (verdict != accepted or len(proof) == 5),
+                 'looker_promotion_evidence')
+        else:
+            need(verdict not in ('promotion_same_rows', 'row_limit_lifted') and 'promotion' not in row,
+                 'looker_unrequested_promotion')
         group = case['dashboard_id'], case['wave_id'], scope['bindings'][key]['tile_id']
         need(grouped.setdefault(group, key in first) == (key in first), 'looker_partial_initial_tile')
         counts[verdict] += 1
-    passed = len(first) + sum(counts[k] for k in ('unaffected', 'same_sql', 'sql_changed_same_rows')) == len(cases)
+    compared = counts['sql_changed_same_rows'] + counts.get('promotion_same_rows', 0) + counts.get('row_limit_lifted', 0)
+    passed = len(first) + counts['unaffected'] + counts['same_sql'] + compared == len(cases)
+    coverage = topic_coverage(plan, selected, first, report['cases'])
+    need(encoded(report.get('topic_coverage')) == encoded(coverage.get('topic_coverage')),
+         'looker_topic_coverage_changed')
     need(report['status'] == ('matched' if passed else 'pending_or_mismatched'), 'looker_report_status')
     if passed:
         need(2 * len(selected_ids) <= report['plan_calls'] <= 6 * len(selected_ids)
-             and 3 * counts['sql_changed_same_rows'] <= report['data_calls'] <= 9 * counts['sql_changed_same_rows'],
+             and 3 * compared <= report['data_calls'] <= 9 * compared,
              'looker_report_counts')
     return counts
 
@@ -257,6 +426,11 @@ def verify_receipt(value, plan):
                 'regress':['regression_verified','regression_pending'], 'maintenance':['rolled_back','maintenance_verified'],
                 'cleanup':['cleanup_verified']}
     status = value.get('status')
+    if scoped and ('wave_elapsed_ms' in value or 'topic_regression' in plan['looker_regression']
+                   or 'promotions' in plan['looker_regression']):
+        need(type(value.get('wave_elapsed_ms')) is int and value['wave_elapsed_ms'] >= 0
+             and (status == 'blocked' or value['wave_elapsed_ms'] <= 1000 * plan['looker_regression']['budget_seconds']),
+             'looker_time_budget')
     need(status in ['blocked', *statuses[plan['action']]], 'receipt_status')
     def when(stamp):
         t = datetime.fromisoformat(stamp.replace('Z','+00:00'))
@@ -291,8 +465,12 @@ def verify_receipt(value, plan):
     assessment = value.get('regression')
     if scoped and plan['action'] in ('regress', 'merge') and (assessment is not None or status != 'blocked'):
         counts = checked_looker_report(assessment, plan)
+        if value['execution_mode'] == 'qualified_host' and 'sample_topics' in assessment['impact']:
+            need('governance' in assessment, 'looker_governance_required')
         if status != 'blocked':
             need(assessment['status'] == 'matched', 'looker_premerge_required')
+            need(assessment['elapsed_ms'] <= 1000 * plan['looker_regression']['budget_seconds'],
+                 'looker_time_budget')
             if plan['action'] == 'merge':
                 matched = _initial_parity(value, plan, assessment)
                 need(matched == (status == 'merged_verified'), 'looker_initial_status')

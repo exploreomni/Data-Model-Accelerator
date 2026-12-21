@@ -56,6 +56,49 @@ class Pilot(unittest.TestCase):
     def branch(self):
         return planner.prepare_branch(seal(self.audit), self.base, 'dev', 'current', waves.example()['portfolio'])
 
+    def test_inspection_warning_and_unknown_cannot_be_clean(self):
+        record = self.doc['access_inspection'] = dict(status='unavailable', warnings_sha256=None,
+            scope_sha256=self.doc['scope_sha256'], counts=dict.fromkeys(
+                ['TOPIC_CHANGES','FORBIDDEN_OPERATOR','UNPARSEABLE_CAST','OTHER'], 0))
+        def holds():
+            return planner.plan(seal(self.audit), self.base)['assets']['second']['holds']
+        self.assertIn('verify_workbook_access', holds())
+        record.update(status='clean', warnings_sha256=digest([]))
+        self.assertEqual(holds(), [])
+        record['counts']['OTHER'] = 1
+        with self.assertRaisesRegex(ValueError, 'unproven_clean'):
+            holds()
+        record.update(status='warnings', warnings_sha256=digest(['other']))
+        self.assertIn('review_workbook_warnings', holds())
+        record.update(scope_sha256=digest('another'))
+        with self.assertRaisesRegex(ValueError, 'inspection_scope'):
+            holds()
+
+    def test_external_generator_pinned_owner_and_source_contract(self):
+        row = fields.request()
+        del row['asset']
+        row.update(source=self.doc['source'],source_revision='s1',field_id='sales.total',
+                   consumers=['tile'],visibility='hidden',evidence_sha256=digest('field'))
+        payload = dict(mode='migration',platform='looker',surface='dashboard',schema_version='looker-generator-fields.v1',
+                       target=self.audit['target'],baseline_sha256=digest(self.base), fields=[row],
+                       producer=dict(owner='generator-owner',generator_id='external',version='1',
+                                     evidence_sha256=digest('origin')))
+        pin = digest(payload)
+        def inspect():
+            return planner.plan_generator_fields(self.base,payload,verify=lambda producer,p:p==pin)
+        result = inspect()
+        self.assertEqual(result['next_step'],'approved_branch_wave')
+        self.assertEqual(result['workbook_changes'],{})
+        self.assertFalse(result['authorization_granted'])
+        self.assertTrue(json.loads(result['model']['changes']['orders.view'])['measures']['total']['hidden'])
+        self.assertEqual(result['lineage']['r1']['consumers'],['tile'])
+        row['definition']['sql']='amount + 1'
+        with self.assertRaisesRegex(ValueError,'authentication'):
+            inspect()
+        payload['platform']='sigma'
+        with self.assertRaisesRegex(ValueError,'generator_scope'):
+            inspect()
+
     def test_only_audited_looker_dashboard_migrations(self):
         for key, value in (('platform', 'sigma'), ('mode', 'refactor'), ('mode', 'net-new'), ('surface', 'app'),
                            ('surface', 'workbook'), ('authorization_granted', True)):
