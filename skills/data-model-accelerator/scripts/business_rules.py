@@ -127,7 +127,7 @@ def summary(state, allowed_models=None):
     rows, conflicts = [], []
     for rule in pack['rules']:
         linked = [m['id'] for m in models if applies(rule, m)]
-        # A package must not leak a rule applying to an unselected model.
+        # Exclude rules that apply to unselected models.
         if allowed_models is not None and (not linked or not set(linked) <= allowed):
             continue
         rows.append({**copy.deepcopy(rule), 'status': status(state, rule), 'model_ids': linked})

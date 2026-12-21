@@ -305,7 +305,7 @@ def run_validation(examples_dir: Path = EXAMPLES_DIR) -> dict:
 
         def isolation_probe() -> str:
             leaks = fetch(db, "SELECT COUNT(*) FROM gold_invoice_fact WHERE tenant_id <> dimension_tenant_id")[0][0]
-            require(leaks == 0, "Cross-tenant dimension data leaked through join")
+            require(leaks == 0, "Dimension join failed the tenant isolation check")
             for tenant in ("A", "B"):
                 wanted = [row for row in expected["final_rows"] if row[0] == tenant]
                 assert_equal(fetch(db, row_sql, {"tenant_id": tenant}), wanted, f"tenant {tenant}")
@@ -376,7 +376,7 @@ def run_validation(examples_dir: Path = EXAMPLES_DIR) -> dict:
                     return f"Rejected duplicate fact keys: {len(actual)} report rows versus 8 expected."
                 if kind == "cross_tenant":
                     leaks = fetch(mutant, "SELECT COUNT(*) FROM gold_invoice_fact WHERE tenant_id <> dimension_tenant_id")[0][0]
-                    require(leaks > 0, "Cross-tenant mutation failed to exercise dimension leakage")
+                    require(leaks > 0, "Expected a mismatched tenant in the dimension join test")
                     return f"Rejected {leaks} cross-tenant dimension joins, despite filtering on the fact tenant."
                 if kind == "last_arrival":
                     require(fetch(mutant, mutated_rows, {"tenant_id": "A", "invoice_id": "I100"})[0][7] == 2000,

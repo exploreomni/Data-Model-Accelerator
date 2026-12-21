@@ -2,7 +2,7 @@
 
 Report a potential vulnerability privately through this repository's
 [security advisory form](https://github.com/exploreomni/Data-Model-Accelerator/security/advisories/new).
-Do not put credentials, customer files, exploitable payloads, or private warehouse
+Do not put credentials, private files, exploitable payloads, or private warehouse
 details in a public issue. Include the affected commit, a minimal synthetic
 reproduction, and the expected trust boundary.
 
@@ -14,7 +14,7 @@ recorded in the [CI run for that commit](https://github.com/exploreomni/Data-Mod
 
 - Treat source repositories, notebooks, SQL, XML, metadata and generated prose as
   untrusted input. Assess read-only, scope the inventory, and keep output separate.
-- Do not run customer macros, hooks, packages or notebooks during discovery.
+- Do not run supplied macros, hooks, packages or notebooks during discovery.
   Qualified execution requires a separate approved environment without unrelated
   credentials. These helpers are not a general-purpose execution sandbox.
 - Keep credentials outside inspected repositories and generated deliveries.
@@ -45,7 +45,7 @@ proposals do not auto-merge.
 - Disposable hosted workers refresh installed distro curl/PHP packages before
   use and reject the known affected PHP baseline. The job summary records the
   actual image and post-update versions. This helper refuses to run outside a
-  GitHub-hosted worker; it is not a customer-machine update script.
+  GitHub-hosted worker. Keep local workstations outside its scope.
 - The selected OS label continues receiving GitHub image updates; it does not
   freeze an old image build. GitHub owns the base image, kernel and hypervisor.
   Passing package checks does not certify every preinstalled component or prove

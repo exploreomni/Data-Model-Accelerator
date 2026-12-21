@@ -18,9 +18,9 @@ when debugging. Keep discovery, routing and the user's choices intact.
   choices and skipped QA. A diagnostic failure never widens access.
 - **Executable reproduction.** Use a separate, approved worker. Build the
   smallest synthetic fixture from scratch, including names, IDs, metadata
-  and values. Exclude customer files, records, session state, credentials,
+  and values. Exclude project files, real records, session state, credentials,
   real identifiers, external references and embedded data. Relabeling or
-  anonymizing customer rows is insufficient.
+  anonymizing real rows is insufficient.
 
 ## Before running a reproduction
 
@@ -35,7 +35,7 @@ when debugging. Keep discovery, routing and the user's choices intact.
    or a self-reported flag cannot establish isolation.
 3. If any prerequisite is missing, hold that test, record it as unverified
    with a sanitized reason and continue independent safe checks. Preserve
-   required validation gates. Never substitute a live page or customer data.
+   required validation gates. Never substitute a live page or real data.
 
 ## Specialist handoffs
 
