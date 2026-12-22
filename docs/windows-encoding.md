@@ -30,7 +30,7 @@ Hosted Windows Server cannot qualify secure desktop file handling. Until there i
 ```powershell
 python -I -S -B tests/test_text_recovery.py
 if ($LASTEXITCODE -ne 0) { throw 'Guided intake checks failed.' }
-python -I -S -B tests/test_product_encoding.py
+python -I -S -B -m unittest discover -s tests -p "test_product_encoding.py" -v
 if ($LASTEXITCODE -ne 0) { throw 'Product text checks failed.' }
 python -I -S -B tests/run_windows_smoke.py IR SM WB DMA PHASE2
 if ($LASTEXITCODE -ne 0) { throw 'Smoke checks failed.' }

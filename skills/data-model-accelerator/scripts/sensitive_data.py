@@ -69,7 +69,7 @@ class _UnsupportedDocument(ValueError):
     """Only fixed, value-free reason codes may cross the scanner boundary."""
 
 
-def _validate_exif(value):
+def _validate_exif(value, metadata):
     data = value[6:]
     if len(data) < 8 or data[:2] not in (b'II', b'MM'):
         raise _UnsupportedDocument('coverage.invalid_image_metadata')
@@ -95,6 +95,11 @@ def _validate_exif(value):
             size = sizes[kind] * length
             if size > len(data) or (size > 4 and (pointer < 8 or pointer + size > len(data))):
                 raise _UnsupportedDocument('coverage.invalid_image_metadata')
+            if kind in (1, 2, 7):
+                # Scan individual fields as well as the full APP1 block. Adjacent
+                # values can otherwise hide a match at a word boundary.
+                start = pointer if size > 4 else at + 8
+                metadata.add(data[start:start + size])
             if tag in (34665, 34853, 40965):
                 if kind != 4 or length != 1:
                     raise _UnsupportedDocument('coverage.invalid_image_metadata')
@@ -117,6 +122,97 @@ def _validate_icc(profile):
             raise _UnsupportedDocument('coverage.unsupported_image_metadata')
 
 
+class _ImageMetadata:
+    """Bound decoded text as it is collected, including repeated metadata tags."""
+
+    def __init__(self):
+        self.texts = []
+        self.remaining = MAX_BYTES
+
+    def add(self, value):
+        if not value:
+            return
+        if isinstance(value, bytes):
+            if len(value) > self.remaining:
+                raise _UnsupportedDocument('coverage.image_metadata_limit')
+            for encoding in ('utf-8', 'latin-1', 'utf-16-be', 'utf-16-le'):
+                self.add(value.decode(encoding, errors='replace'))
+            return
+        self.remaining -= len(value.encode('utf-8'))
+        if self.remaining < 0:
+            raise _UnsupportedDocument('coverage.image_metadata_limit')
+        self.texts.append(value)
+
+    def png_text(self, kind, value):
+        keyword, payload = value.split(b'\0', 1)
+        if not 1 <= len(keyword) <= 79:
+            raise _UnsupportedDocument('coverage.invalid_image_metadata')
+        self.add(keyword)
+        if kind == b'tEXt':
+            self.add(payload)
+            return
+        if kind == b'iTXt':
+            if payload[:2] not in (b'\0\0', b'\1\0'):
+                raise _UnsupportedDocument('coverage.invalid_image_metadata')
+            compressed = payload[0]
+            language, translated, payload = payload[2:].split(b'\0', 2)
+            self.add(language.decode('ascii'))
+            self.add(translated.decode('utf-8'))
+        else:
+            if payload[:1] != b'\0':
+                raise _UnsupportedDocument('coverage.invalid_image_metadata')
+            compressed, payload = True, payload[1:]
+        if compressed:
+            stream = zlib.decompressobj()
+            limit = min(1024 * 1024, self.remaining)
+            payload = stream.decompress(payload, limit + 1)
+            if len(payload) > limit:
+                raise _UnsupportedDocument('coverage.image_metadata_limit')
+            if not stream.eof or stream.unused_data:
+                raise _UnsupportedDocument('coverage.invalid_image_metadata')
+        self.add(payload.decode('utf-8' if kind == b'iTXt' else 'latin-1'))
+
+
+def _check_dimensions(width, height):
+    if (min(width, height) <= 0 or max(width, height) > MAX_IMAGE_DIMENSION
+            or width * height > MAX_IMAGE_PIXELS):
+        raise _UnsupportedDocument('coverage.image_pixel_limit')
+
+
+def _validate_png_pixels(png, body, compressed):
+    # Verify the complete stream against the exact scanline lengths before
+    # handing it to the decoder, including interlaced (Adam7) images.
+    reader = png.Reader(bytes=body)
+    width, height, rows, info = reader.read()
+    _check_dimensions(width, height)
+    passes = ((0, 0, 1, 1),)
+    if info['interlace']:
+        passes = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+                  (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+    expected = 0
+    for x, y, dx, dy in passes:
+        cols = len(range(x, width, dx))
+        if cols:
+            row_bytes = (cols * info['planes'] * info['bitdepth'] + 7) // 8
+            expected += len(range(y, height, dy)) * (1 + row_bytes)
+    stream = zlib.decompressobj()
+    for block in compressed:
+        while block:
+            expected -= len(stream.decompress(block, min(65536, expected + 1)))
+            if expected < 0 or stream.unused_data:
+                raise _UnsupportedDocument('coverage.invalid_image')
+            block = stream.unconsumed_tail
+    if expected or not stream.eof:
+        raise _UnsupportedDocument('coverage.invalid_image')
+    count = 0
+    for row in rows:
+        count += 1
+        if len(row) != width * info['planes'] or count > height:
+            raise _UnsupportedDocument('coverage.invalid_image')
+    if count != height:
+        raise _UnsupportedDocument('coverage.invalid_image')
+
+
 def _image_text(body, suffix):
     """Validate passive raster framing, metadata and decoded pixel bounds.
 
@@ -125,17 +221,31 @@ def _image_text(body, suffix):
     Textual metadata is scanned in common encodings, never returned in reports.
     """
     try:
-        from PIL import Image
-        from PIL import __version__ as pillow_version
-    except ImportError:
+        import png
+        import simplejpeg
+        import numpy
+    except (ImportError, OSError):
         raise _UnsupportedDocument('coverage.image_dependency_missing') from None
-    if pillow_version != '13.0.0':
+    if (getattr(png, '__version__', None) != '0.20220715.0'
+            or getattr(simplejpeg, '__version__', None) != '1.10.1'
+            or getattr(numpy, '__version__', None) != '2.5.5'):
         raise _UnsupportedDocument('coverage.image_dependency_unqualified')
-    metadata, icc_parts = [], {}
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            return _inspect_raster(body, suffix, png, simplejpeg)
+    except _UnsupportedDocument:
+        raise
+    except Exception:
+        raise _UnsupportedDocument('coverage.invalid_image') from None
+
+
+def _inspect_raster(body, suffix, png, simplejpeg):
+    metadata, icc_parts = _ImageMetadata(), {}
     if suffix == '.png':
         if not body.startswith(b'\x89PNG\r\n\x1a\n'):
             raise _UnsupportedDocument('coverage.invalid_image')
-        pos, chunks = 8, []
+        pos, chunks, compressed = 8, [], []
         allowed = {b'IHDR', b'PLTE', b'IDAT', b'IEND', b'tRNS', b'sRGB', b'gAMA',
                    b'cHRM', b'pHYs', b'bKGD', b'tEXt', b'zTXt', b'iTXt'}
         while pos < len(body):
@@ -148,12 +258,17 @@ def _image_text(body, suffix):
             value = body[pos + 8:end - 4]
             if zlib.crc32(kind + value) & 0xffffffff != struct.unpack_from('>I', body, end - 4)[0]:
                 raise _UnsupportedDocument('coverage.invalid_image')
+            if kind == b'IHDR':
+                if size != 13 or chunks:
+                    raise _UnsupportedDocument('coverage.invalid_image')
+                _check_dimensions(*struct.unpack_from('>II', value))
+            if kind == b'IDAT':
+                if compressed and chunks[-1] != b'IDAT':
+                    raise _UnsupportedDocument('coverage.invalid_image')
+                compressed.append(value)
             chunks.append(kind)
-            if kind == b'tEXt':
-                metadata.append(value)
-            if kind in (b'zTXt', b'iTXt'):
-                # Pillow supplies decoded text with its own decompression bounds.
-                metadata.append(value.split(b'\0', 1)[0])
+            if kind in (b'tEXt', b'zTXt', b'iTXt'):
+                metadata.png_text(kind, value)
             pos = end
             if kind == b'IEND':
                 if size or pos != len(body):
@@ -162,6 +277,7 @@ def _image_text(body, suffix):
         if (not chunks or chunks[0] != b'IHDR' or chunks[-1] != b'IEND'
                 or chunks.count(b'IHDR') != 1 or b'IDAT' not in chunks):
             raise _UnsupportedDocument('coverage.invalid_image')
+        _validate_png_pixels(png, body, compressed)
     else:
         if not body.startswith(b'\xff\xd8'):
             raise _UnsupportedDocument('coverage.invalid_image')
@@ -192,16 +308,16 @@ def _image_text(body, suffix):
                 if marker == 0xe0 and (len(value) < 14 or len(value) != 14 + 3 * value[12] * value[13]):
                     raise _UnsupportedDocument('coverage.invalid_image_metadata')
                 if marker == 0xe1:
-                    _validate_exif(value)
+                    _validate_exif(value, metadata)
                 if marker == 0xe2:
                     if len(value) < 14 or value[12] in icc_parts or not 1 <= value[12] <= value[13]:
                         raise _UnsupportedDocument('coverage.invalid_image_metadata')
                     icc_parts[value[12]] = (value[13], value[14:])
                 if marker == 0xee and len(value) != 12:
                     raise _UnsupportedDocument('coverage.invalid_image_metadata')
-                metadata.append(value)
+                metadata.add(value)
             elif marker == 0xfe:
-                metadata.append(value)
+                metadata.add(value)
             elif marker not in {0xc0, 0xc1, 0xc2, 0xc4, 0xdb, 0xdd, 0xda}:
                 raise _UnsupportedDocument('coverage.unsupported_image_encoding')
             if marker == 0xda:
@@ -220,39 +336,16 @@ def _image_text(body, suffix):
             if (set(icc_parts) != set(range(1, len(icc_parts) + 1))
                     or any(total != len(icc_parts) for total, _ in icc_parts.values())):
                 raise _UnsupportedDocument('coverage.invalid_image_metadata')
-            _validate_icc(b''.join(icc_parts[index][1] for index in sorted(icc_parts)))
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter('error')
-            with Image.open(io.BytesIO(body)) as img:
-                if img.format != ('PNG' if suffix == '.png' else 'JPEG') or getattr(img, 'n_frames', 1) != 1:
-                    raise _UnsupportedDocument('coverage.unsupported_image_encoding')
-                if (min(img.size) <= 0 or max(img.size) > MAX_IMAGE_DIMENSION
-                        or img.width * img.height > MAX_IMAGE_PIXELS):
-                    raise _UnsupportedDocument('coverage.image_pixel_limit')
-                img.verify()
-            with Image.open(io.BytesIO(body)) as img:
-                img.load()
-                metadata.extend(v for v in img.info.values() if isinstance(v, (bytes, str)))
-                if img.info.get('exif'):
-                    exif = img.getexif()
-                    metadata.extend(str(value) for value in exif.values())
-                    for tag in (34665, 34853, 40965):
-                        if tag in exif:
-                            metadata.extend(str(value) for value in exif.get_ifd(tag).values())
-    except _UnsupportedDocument:
-        raise
-    except Exception:
-        raise _UnsupportedDocument('coverage.invalid_image') from None
-    texts = []
-    for value in metadata:
-        if isinstance(value, str):
-            texts.append(value)
-        else:
-            texts.extend(value.decode(enc, errors='replace') for enc in ('utf-8', 'latin-1', 'utf-16-be', 'utf-16-le'))
-    if sum(len(value.encode('utf-8')) for value in texts) > MAX_BYTES:
-        raise _UnsupportedDocument('coverage.image_metadata_limit')
-    return texts
+            profile = b''.join(icc_parts[index][1] for index in sorted(icc_parts))
+            _validate_icc(profile)
+            metadata.add(profile)
+        height, width, colorspace, _ = simplejpeg.decode_jpeg_header(body, strict=True)
+        _check_dimensions(width, height)
+        mode = 'CMYK' if colorspace in ('CMYK', 'YCCK') else 'RGB'
+        image = simplejpeg.decode_jpeg(body, colorspace=mode, strict=True)
+        if image.shape[:2] != (height, width):
+            raise _UnsupportedDocument('coverage.invalid_image')
+    return metadata.texts
 
 
 def _pdf_worker(body, available_bytes):
@@ -524,6 +617,9 @@ def _inspect_pdf(body, available_bytes):
 def _pdf_worker_main():
     try:
         import resource
+        # Keep native array libraries within this child's existing resource limits.
+        os.environ['OPENBLAS_NUM_THREADS'] = '1'
+        os.environ['OMP_NUM_THREADS'] = '1'
         resource.setrlimit(resource.RLIMIT_CPU, (10, 11))
         if sys.platform != 'darwin':
             resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024))
