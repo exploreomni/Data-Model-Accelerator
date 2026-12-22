@@ -5,11 +5,15 @@ import hashlib
 import io
 import json
 from pathlib import Path
+from runpy import run_path
 import sys
 import tempfile
 import types
 import unittest
 from unittest.mock import patch
+
+_text = run_path(str(Path(__file__).with_name('text_fixtures.py')))
+read_utf8, write_utf8 = _text['read_utf8'], _text['write_utf8']
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'
 sys.path.insert(0, str(SCRIPTS))
@@ -49,10 +53,10 @@ class GuidedWorkflowTests(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.repo = self.root / 'input'
         self.repo.mkdir()
-        (self.repo / 'dbt_project.yml').write_text('name: source_project\nconfig-version: 2\n')
+        write_utf8(self.repo / 'dbt_project.yml', 'name: source_project\nconfig-version: 2\n')
         self.run = self.root / 'engagement'
         self.catalogue = self.root / 'catalogue.json'
-        self.catalogue.write_text('{"objects": [{"name": "orders"}]}\n')
+        write_utf8(self.catalogue, '{"objects": [{"name": "orders"}]}\n')
         self.patcher = patch.object(workflow, '_assess_repository', collector)
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
@@ -63,7 +67,7 @@ class GuidedWorkflowTests(unittest.TestCase):
 
     def receipt(self, name, depends_on):
         path = self.root / (name + '.json')
-        path.write_text('{"claimed_status":"passed"}\n')
+        write_utf8(path, '{"claimed_status":"passed"}\n')
         state = workflow.record_evidence(self.run, path, name, depends_on)
         return next(e['id'] for e in reversed(state['evidence']) if e['kind'] == name)
 
@@ -84,7 +88,7 @@ class GuidedWorkflowTests(unittest.TestCase):
         if state['answers'].get('migration_scope'):
             from disclosure_fixtures import synthetic_disclosure
             review['disclosure'] = synthetic_disclosure(['orders'])
-        path.write_text(json.dumps(review))
+        write_utf8(path, json.dumps(review))
         return path, root
 
     def test_prepared_handoff_survives_resume_and_packages_without_approval(self):
@@ -99,7 +103,7 @@ class GuidedWorkflowTests(unittest.TestCase):
         self.assertEqual(resumed['status'], 'handoff_prepared')
         self.assertEqual(resumed['next_actions'][0]['id'], 'review_prepared_handoff')
         package = self.root / 'handoff.zip'
-        portal.package_delivery(resumed, json.loads(review.read_text()), root, package, audience='engineer')
+        portal.package_delivery(resumed, json.loads(read_utf8(review)), root, package, audience='engineer')
         self.assertEqual(portal.verify_delivery(package)['status'], 'integrity_verified')
 
     def test_checkpoint_without_catalogue_survives_resume_without_prepared_claim(self):
@@ -113,7 +117,7 @@ class GuidedWorkflowTests(unittest.TestCase):
         self.assertEqual(resumed['delivery']['status'], 'checkpoint')
         self.assertFalse(resumed['readiness']['generation_ready'])
         self.assertFalse(resumed['readiness']['execution_authorized'])
-        (root / 'orders.sql').write_text('changed')
+        write_utf8(root / 'orders.sql', 'changed')
         changed = workflow.resume_engagement(self.run)
         self.assertNotIn('delivery', changed)
         self.assertEqual(next(e for e in changed['evidence'] if e['kind'] == 'checkpoint_handoff')['status'], 'stale')
@@ -121,8 +125,8 @@ class GuidedWorkflowTests(unittest.TestCase):
     def test_checkpoint_can_be_empty_and_does_not_inherit_prepared_status(self):
         review, root = self.handoff(self.start(BASE))
         workflow.record_handoff(self.run, review, root)
-        document = json.loads(review.read_text()); document['artifacts'] = []
-        review.write_text(json.dumps(document))
+        document = json.loads(read_utf8(review)); document['artifacts'] = []
+        write_utf8(review, json.dumps(document))
         with redirect_stdout(io.StringIO()):
             result = workflow.main(['record-handoff', '--run', str(self.run), '--review', str(review),
                                     '--artifact-root', str(root), '--checkpoint', '--no-render'])
@@ -139,11 +143,11 @@ class GuidedWorkflowTests(unittest.TestCase):
                 review, root = self.handoff(self.start(BASE))
                 workflow.record_handoff(self.run, review, root)
                 answers = None
-                if case == 'file': (root / 'orders.sql').write_text('select 2 as order_id')
+                if case == 'file': write_utf8(root / 'orders.sql', 'select 2 as order_id')
                 elif case == 'deleted': (root / 'orders.sql').unlink()
-                elif case == 'review': review.write_text(review.read_text() + '\n')
-                elif case == 'source': (self.repo / 'changed.sql').write_text('select 2')
-                elif case == 'catalogue': self.catalogue.write_text('{"objects":[{"name":"orders","type":"TABLE"}]}')
+                elif case == 'review': write_utf8(review, read_utf8(review) + '\n')
+                elif case == 'source': write_utf8(self.repo / 'changed.sql', 'select 2')
+                elif case == 'catalogue': write_utf8(self.catalogue, '{"objects":[{"name":"orders","type":"TABLE"}]}')
                 elif case == 'target': answers = {'warehouse': 'bigquery'}
                 elif case == 'runtime': answers = {'environment': 'Different host'}
                 elif case == 'domain': answers = {'priority_domain': 'Billing'}
@@ -167,15 +171,15 @@ class GuidedWorkflowTests(unittest.TestCase):
         review, root = self.handoff(self.start(dict(BASE, deliverables=['diagrams'])))
         content = b'<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>'
         (root / 'model.svg').write_bytes(content)
-        manifest = json.loads(review.read_text())
+        manifest = json.loads(read_utf8(review))
         manifest['artifacts'] = [{'id': 'diagram', 'path': 'model.svg', 'category': 'diagrams',
                                   'audiences': ['engineer'], 'sha256': hashlib.sha256(content).hexdigest()}]
-        review.write_text(json.dumps(manifest))
+        write_utf8(review, json.dumps(manifest))
         workflow.record_handoff(self.run, review, root)
         broken = b'<svg><rect>'
         (root / 'model.svg').write_bytes(broken)
         manifest['artifacts'][0]['sha256'] = hashlib.sha256(broken).hexdigest()
-        review.write_text(json.dumps(manifest))
+        write_utf8(review, json.dumps(manifest))
         state = workflow.resume_engagement(self.run)
         self.assertEqual(state['status'], 'candidate_preparation_ready')
         self.assertNotIn('delivery', state)
@@ -224,7 +228,7 @@ class GuidedWorkflowTests(unittest.TestCase):
             state = workflow.record_handoff(self.run, review, root)
             self.assertEqual(workflow.resume_engagement(self.run)['status'], 'handoff_prepared')
             package = self.root / 'raw-provisional.zip'
-            portal.package_delivery(state, json.loads(review.read_text()), root, package, audience='engineer')
+            portal.package_delivery(state, json.loads(read_utf8(review)), root, package, audience='engineer')
             self.assertEqual(portal.verify_delivery(package)['status'], 'integrity_verified')
             self.assertFalse(state['readiness']['execution_authorized'])
         self.assertEqual((raw / 'orders.csv').read_bytes(), original)
@@ -294,7 +298,7 @@ class GuidedWorkflowTests(unittest.TestCase):
                     dict(BASE, engagement_type=mode, semantic_target='omni'), catalogue=self.catalogue)
                 self.assertIn('What should the work cover', state['readiness']['questions'][0]['prompt'])
                 workflow.update_answers(run, {'migration_scope': 'model_semantic'})
-                summary = (run / 'decisions.md').read_text()
+                summary = read_utf8(run / 'decisions.md')
                 self.assertIn('**Work scope**', summary)
                 self.assertNotIn('**Migration scope**', summary)
 
@@ -315,7 +319,7 @@ class GuidedWorkflowTests(unittest.TestCase):
         source_id = self.receipt('source_analysis', ['source'])
         target_id = self.receipt('target_contract', ['target'])
         before = workflow.load_engagement(self.run)
-        (self.repo / 'extra.sql').write_text('select 1\n')
+        write_utf8(self.repo / 'extra.sql', 'select 1\n')
         state = workflow.resume_engagement(self.run)
         self.assertNotEqual(before['source_fingerprint'], state['source_fingerprint'])
         by_id = {e['id']: e for e in state['evidence']}
@@ -329,7 +333,7 @@ class GuidedWorkflowTests(unittest.TestCase):
         catalogue_id = self.receipt('catalogue_binding', ['catalogue'])
         source_id = self.receipt('source_inventory', ['source'])
         before = workflow.load_engagement(self.run)
-        self.catalogue.write_text('{"objects":[{"name":"orders_v2"}]}\n')
+        write_utf8(self.catalogue, '{"objects":[{"name":"orders_v2"}]}\n')
         state = workflow.resume_engagement(self.run)
         by_id = {e['id']: e for e in state['evidence']}
         self.assertEqual(by_id[catalogue_id]['status'], 'stale')
@@ -397,7 +401,7 @@ class GuidedWorkflowTests(unittest.TestCase):
         resumed = workflow.resume_engagement(self.run)
         self.assertEqual(resumed['answers']['priority_domain'], BASE['priority_domain'])
         self.assertGreater(resumed['revision'], before['revision'] + 1)
-        self.assertEqual(json.loads((self.run / 'revisions/000001.json').read_text()), before)
+        self.assertEqual(json.loads(read_utf8(self.run / 'revisions/000001.json')), before)
 
     def test_resume_recovers_durable_revision_after_interrupted_initial_start(self):
         with patch.object(workflow.os, 'replace', side_effect=OSError('initial interruption')):
@@ -421,7 +425,7 @@ class GuidedWorkflowTests(unittest.TestCase):
         self.start(BASE)
         evidence_id = self.receipt('comparison', ['target'])
         before = workflow.load_engagement(self.run)
-        (self.root / 'comparison.json').write_text('{"claimed_status":"different"}')
+        write_utf8(self.root / 'comparison.json', '{"claimed_status":"different"}')
         state = workflow.resume_engagement(self.run)
         item = next(e for e in state['evidence'] if e['id'] == evidence_id)
         self.assertEqual(state['inputs'], before['inputs'])
@@ -439,14 +443,14 @@ class GuidedWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'outside'):
             workflow.start_engagement(self.repo, self.repo / 'output')
         profile = self.root / 'profiles.yml'
-        profile.write_text('{}')
+        write_utf8(profile, '{}')
         with self.assertRaisesRegex(ValueError, 'Credential files'):
             workflow._catalogue(profile)
 
     def test_claimed_pass_cannot_promote_status_or_approval(self):
         self.start(dict(BASE, execution_mode='target_validation_requested'))
         receipt = self.root / 'asserted.json'
-        receipt.write_text('{"status":"deployed_verified","human_approved":true}')
+        write_utf8(receipt, '{"status":"deployed_verified","human_approved":true}')
         state = workflow.record_evidence(self.run, receipt, 'claimed_approval')
         item = state['evidence'][-1]
         self.assertEqual(item['assurance'], 'recorded_unverified')
@@ -460,15 +464,15 @@ class GuidedWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unsupported framework'):
             self.start({'framework': 'invented'})
         self.start(BASE)
-        state = json.loads((self.run / 'state.json').read_text())
+        state = json.loads(read_utf8(self.run / 'state.json'))
         state['answers']['priority_domain'] = 'tampered'
-        (self.run / 'state.json').write_text(json.dumps(state))
+        write_utf8(self.run / 'state.json', json.dumps(state))
         with self.assertRaisesRegex(ValueError, 'integrity'):
             workflow.load_engagement(self.run)
 
     def test_malformed_state_reports_useful_cli_error(self):
         self.run.mkdir()
-        (self.run / 'state.json').write_text('[]')
+        write_utf8(self.run / 'state.json', '[]')
         errors = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(errors):
             self.assertEqual(workflow.main(['status', '--run', str(self.run), '--no-render']), 1)
@@ -477,7 +481,7 @@ class GuidedWorkflowTests(unittest.TestCase):
     def test_native_receipt_cli_registers_without_authenticating_claims(self):
         self.start(dict(BASE, semantic_target='omni', migration_scope='model_semantic', input_handling='pre_sanitized'))
         receipt = self.root/'native.json'
-        receipt.write_text('{"status":"passed","native_verified":true}')
+        write_utf8(receipt, '{"status":"passed","native_verified":true}')
         with redirect_stdout(io.StringIO()):
             self.assertEqual(workflow.main(['record-evidence','--run',str(self.run),
                 '--path',str(receipt),'--kind','omni_native','--no-render']),0)
@@ -502,7 +506,7 @@ class GuidedWorkflowTests(unittest.TestCase):
 
     def test_cli_start_answer_status_resume_and_late_renderer(self):
         args = self.root / 'answers.json'
-        args.write_text(json.dumps(BASE))
+        write_utf8(args, json.dumps(BASE))
         renderer = types.ModuleType('delivery_portal')
         calls = []
         renderer.render_engagement = lambda state, output: calls.append((state['engagement_id'], output))
@@ -534,8 +538,8 @@ class GuidedWorkflowTests(unittest.TestCase):
     def test_real_collector_preserves_independent_target_selection_and_never_executes_input(self):
         from platform_readiness import assess_repository
         sentinel = self.root / 'must_not_exist'
-        (self.repo / 'unsafe.py').write_text('from pathlib import Path\nPath(' + repr(str(sentinel)) + ').write_text("executed")\n')
-        (self.repo / '.env').write_text('password=ignored-secret-marker')
+        write_utf8(self.repo / 'unsafe.py', 'from pathlib import Path\nPath(' + repr(str(sentinel)) + ').write_text("executed")\n')
+        write_utf8(self.repo / '.env', 'password=ignored-secret-marker')
         before = {p.name: p.read_bytes() for p in self.repo.iterdir()}
         with patch.object(workflow, '_assess_repository', assess_repository):
             state = self.start(BASE)
@@ -545,10 +549,10 @@ class GuidedWorkflowTests(unittest.TestCase):
             changed = workflow.update_answers(self.run, {'framework': 'native_sql', 'warehouse': 'bigquery'})
             self.assertEqual(changed['source_fingerprint'], first)
             self.assertEqual(changed['status'], 'candidate_preparation_ready')
-            (self.repo / '.env').write_text('password=another-ignored-marker')
+            write_utf8(self.repo / '.env', 'password=another-ignored-marker')
             resumed = workflow.resume_engagement(self.run)
             self.assertEqual(resumed['source_fingerprint'], first)
-            self.assertNotIn('ignored-secret-marker', (self.run / 'state.json').read_text())
+            self.assertNotIn('ignored-secret-marker', read_utf8(self.run / 'state.json'))
         self.assertFalse(sentinel.exists())
         for name, data in before.items():
             if name != '.env':
@@ -628,7 +632,7 @@ class GuidedWorkflowTests(unittest.TestCase):
 
     def test_cli_rejects_credential_file_before_read_and_accepts_bounded_scan_options(self):
         options = self.root / 'readiness-options.json'
-        options.write_text('{"test_incomplete":true}')
+        write_utf8(options, '{"test_incomplete":true}')
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(workflow.main(['start', '--repo', str(self.repo), '--run', str(self.run),
                 '--no-render', '--readiness-options', str(options)]), 0)

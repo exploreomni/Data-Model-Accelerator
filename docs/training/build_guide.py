@@ -1,124 +1,40 @@
 #!/usr/bin/env python3
-"""Build learning artwork and PDF, retaining the reviewed Billing illustration.
+"""Build the learning PDF offline from six lessons and reviewed illustrations.
 
-Maintainer-only tool. No accelerator runtime imports, network requests or execution.
-The deliberate Markdown subset fails on unsupported block markup.
+Fixed pages, links and illustrations built only from the checked-in assets.
+This maintainer tool does not import or run the accelerator.
 """
 from __future__ import annotations
 
 import argparse
-import html
+import hashlib
 import io
-import re
+import struct
+import zlib
 from pathlib import Path
+import re
 from urllib.parse import quote, urlparse
 
-from PIL import Image as PILImage, ImageDraw, ImageFont
-from reportlab import rl_config
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import letter
-from reportlab.lib.styles import ParagraphStyle
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import (
-    BaseDocTemplate, Frame, Image, KeepTogether, PageBreak, PageTemplate,
-    Paragraph, Spacer, Table, TableStyle, XPreformatted,
-)
+import pypdf
+from pypdf import PdfWriter
+from pypdf.annotations import Link
+from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, StreamObject
+
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent.parent
-ASSETS = ROOT / "assets"
-FONTS = ASSETS / "fonts"
 FILES = sorted(ROOT.glob("0[1-6]-*.md"))
 REVISION = "fcec34fb8e83bf7b663ab5ed0e1e945224dd03fd"
 DOC_DATE = "October 28, 2026"
 GITHUB = "https://github.com/exploreomni/Data-Model-Accelerator/blob/"
-PINK, DEEP, INK, WHITE = "#FF5FA2", "#4D122C", "#220411", "#FCFCF7"
-FONT_FILES = {"Cal": "CalSans-Latin-400.ttf", "Body": "IBMPlexSans-Latin-400.ttf",
-              "Medium": "IBMPlexSans-Latin-500.ttf", "Mono": "IBMPlexMono-Latin-500.ttf"}
-ARTWORK = {}
-WIDTH = 504
-
-
-def font(size, face="Body"):
-    return ImageFont.truetype(str(FONTS / FONT_FILES[face]), size)
-
-
-def drawing(height, title, subtitle):
-    im = PILImage.new("RGB", (1600, height), WHITE)
-    d = ImageDraw.Draw(im)
-    d.text((48, 36), title, font=font(66, "Cal"), fill=INK)
-    d.text((48, 124), subtitle, font=font(33), fill=DEEP)
-    return im, d
-
-
-def card(d, box, title, lines, dark=False, pink=False, mono=False):
-    x, y, r, b = box
-    fill = DEEP if dark else PINK if pink else WHITE
-    fg = WHITE if dark else INK
-    d.rounded_rectangle(box, radius=24, fill=fill, outline=None if dark or pink else DEEP, width=3)
-    d.text((x + 24, y + 20), title, fill=fg, font=font(28, "Mono"))
-    for n, line in enumerate(lines):
-        d.text((x + 24, y + 64 + n * 42), line, fill=fg, font=font(29 if mono else 34, "Mono" if mono else "Medium"))
-
-
-def arrow(d, points, fill=DEEP, width=5):
-    d.line(points, fill=fill, width=width, joint="curve")
-    x, y = points[-1]
-    px, py = points[-2]
-    if x == px:
-        direction = 1 if y > py else -1
-        triangle = [(x, y), (x-11, y-18*direction), (x+11, y-18*direction)]
-    else:
-        direction = 1 if x > px else -1
-        triangle = [(x, y), (x-18*direction, y-11), (x-18*direction, y+11)]
-    d.polygon(triangle, fill=fill)
-
-
-def store_image(name, image):
-    out = io.BytesIO()
-    image.save(out, format="PNG", optimize=True)
-    ARTWORK["assets/" + name] = out.getvalue()
-
-
-def make_artwork():
-    im, d = drawing(1040, "One migration. Complete domains.", "Inventory the whole scope, then deliver one business area at a time.")
-    xs = [48, 570, 1092]
-    titles = [("01 / INVENTORY", ["Sources, reports", "and shared rules"]),
-              ("02 / CHOOSE", ["Select a complete", "business domain"]),
-              ("03 / DESIGN", ["Tables, meanings", "and relationships"]),
-              ("06 / VALIDATE", ["Compare results;", "authorize release"]),
-              ("05 / GENERATE", ["Warehouse code", "and Omni files"]),
-              ("04 / REVIEW", ["Resolve questions;", "approve the design"])]
-    for i, (title, lines) in enumerate(titles):
-        x, y = xs[i % 3], 226 if i < 3 else 558
-        card(d, (x, y, x + 460, y + 206), title, lines, dark=i == 5, pink=i == 1)
-    arrow(d, [(508,329),(566,329)])
-    arrow(d, [(1030,329),(1088,329)])
-    arrow(d, [(1322,432),(1322,554)])
-    arrow(d, [(1092,661),(1034,661)])
-    arrow(d, [(570,661),(512,661)])
-    d.rounded_rectangle((48, 830, 1552, 970), radius=24, fill=PINK)
-    d.text((80,855), "Continue to the next domain with saved progress.", font=font(38,"Medium"), fill=INK)
-    d.text((80,911), "A domain supports many reports, metrics and business questions.", font=font(32), fill=INK)
-    store_image("workflow.png", im)
-
-    # Reviewed source illustration: preserve the topic composition rather than
-    # regenerating the previous single-view pipeline during a PDF rebuild.
-    ARTWORK["assets/billing-pipeline.png"] = (ASSETS / "billing-pipeline.png").read_bytes()
-
-    im, d = drawing(870, "Know where to look", "An illustrated reading map for your delivery's START_HERE.html")
-    cards = [("01 / DATA MODEL", ["Meaning and grain", "Columns, keys, joins", "New or reused work"]),
-             ("02 / CODE & FILES", ["Selected deliverables", "Warehouse + Omni", "Setup instructions"]),
-             ("03 / VALIDATION", ["Checks that ran", "Results and evidence", "What is still missing"])]
-    for i, (title, lines) in enumerate(cards):
-        x=48+i*522
-        card(d,(x,226,x+460,515),title,lines,dark=i==0,pink=i==1)
-    d.rounded_rectangle((48,578,1552,790),radius=24,fill=DEEP)
-    d.text((82,608), "Return one clear correction", font=font(46,"Cal"),fill=WHITE)
-    d.text((82,676), "Name the table, explain the issue and provide the intended rule.", font=font(34),fill=WHITE)
-    d.text((82,728), "Send feedback to the agent or the person who shared the package.", font=font(32),fill=WHITE)
-    store_image("review-route.png", im)
+ARTWORK = {
+    "assets/workflow.png": "5e020ef282dbe1f9faa9d716c1456972cf899e82f4038587748dd98f907c0c27",
+    "assets/billing-pipeline.png": "1d14e27854905730d03dff0493c1e46c72c355173babe32e4d02209b91d62c49",
+    "assets/review-route.png": "0bf848618c4d78cefd40cf84a0a7ae86bc19129c8d2b16cb78966523e353512c",
+    "assets/omni-wordmark.png": "d712284443cf61f6db7ae9457e7b64f3bbd11fb0706a5a83e2c8fe3648dc43fc",
+}
+INLINE = re.compile(r"`([^`]+)`|\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*")
+BLOCK = re.compile(r"^(#|<|\||```|!\[|> |- |\d+\. )")
 
 
 def destination(target):
@@ -138,177 +54,401 @@ def destination(target):
     return GITHUB + revision + "/" + quote(resolved.relative_to(REPO).as_posix()) + ("#" + fragment if fragment else "")
 
 
-INLINE = re.compile(r"`([^`]+)`|\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*")
-
-
 def inline(text):
     parts, start = [], 0
-    for m in INLINE.finditer(text):
-        parts.append(html.escape(text[start:m.start()]))
-        if m[1] is not None:
-            parts.append('<font name="Mono" size="9">'+html.escape(m[1])+'</font>')
-        elif m[2] is not None:
-            parts.append('<a href="'+html.escape(destination(m[3]), quote=True)+'" color="'+DEEP+'"><u>'+inline(m[2])+'</u></a>')
-        elif m[4] is not None:
-            parts.append('<b>'+inline(m[4])+'</b>')
+    for match in INLINE.finditer(text):
+        parts.append(text[start:match.start()])
+        code, title, target, bold, emphasis = match.groups()
+        if code:
+            parts.append({"code": code})
+        elif title:
+            parts.append({"link": destination(target), "body": inline(title)})
+        elif bold:
+            parts.append({"bold": inline(bold)})
         else:
-            parts.append(inline(m[5]))  # Caption emphasis uses spacing/color, not a faux italic font.
-        start=m.end()
-    return ''.join(parts)+html.escape(text[start:])
+            parts.extend(inline(emphasis))
+        start = match.end()
+    return parts + [text[start:]]
 
 
-def styles():
-    for name, filename in FONT_FILES.items():
-        pdfmetrics.registerFont(TTFont(name, str(FONTS/filename)))
-    pdfmetrics.registerFontFamily("Body", normal="Body", bold="Medium", italic="Body", boldItalic="Medium")
-    base=dict(fontName="Body", fontSize=10.5, leading=14, textColor=colors.HexColor(INK), spaceAfter=6, bulletFontName="Body")
-    result={"body":ParagraphStyle("body", **base)}
-    def add(name, **kw):
-        result[name]=ParagraphStyle(name,parent=result["body"],**kw)
-    add("h1",fontName="Cal",fontSize=27,leading=29,spaceAfter=20,keepWithNext=True)
-    add("h2",fontName="Medium",fontSize=16,leading=19,spaceBefore=10,spaceAfter=6,keepWithNext=True)
-    add("h3",fontName="Medium",fontSize=12.5,leading=16,spaceBefore=10,spaceAfter=6,keepWithNext=True)
-    add("cell",fontSize=10,leading=13,spaceAfter=0)
-    add("headcell",fontName="Medium",fontSize=10,leading=13,spaceAfter=0,textColor=colors.HexColor(WHITE))
-    add("caption",fontSize=9,leading=12,textColor=colors.HexColor(DEEP),spaceAfter=12)
-    add("code",fontName="Mono",fontSize=8.4,leading=11.5,spaceBefore=0,spaceAfter=0)
-    add("quote",leftIndent=14,rightIndent=12,spaceBefore=4,spaceAfter=12,borderPadding=8)
-    add("cover",fontName="Cal",fontSize=40,leading=42,spaceAfter=24)
-    add("sub",fontSize=17,leading=23,spaceAfter=22)
-    add("label",fontName="Mono",fontSize=9,leading=13,spaceAfter=10)
+def parse_lesson(path):
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not lines or not lines[0].startswith("# "):
+        raise ValueError(f"Missing lesson title: {path}")
+    blocks = []
+    i = 1
+    while i < len(lines):
+        line = lines[i].strip()
+        i += 1
+        if not line or (line.startswith("[Learning") and " · " in line):
+            continue
+        if line.startswith(("## ", "### ")):
+            marks, text = line.split(" ", 1)
+            blocks.append({"heading": text, "level": len(marks)})
+        elif line.startswith("```"):
+            start = i
+            while i < len(lines) and not lines[i].startswith("```"):
+                i += 1
+            if i == len(lines):
+                raise ValueError(f"Unclosed code fence: {path}")
+            blocks.append({"code": lines[start:i]})
+            i += 1
+        elif line.startswith("!["):
+            image = re.fullmatch(r"!\[([^\]]+)\]\(([^)]+)\)", line)
+            if not image or image[2] not in ARTWORK:
+                raise ValueError(f"Unknown illustration: {line}")
+            blocks.append({"image": image[2], "alt": image[1]})
+        elif line.startswith("|"):
+            rows = []
+            i -= 1
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+                if not all(re.fullmatch(r":?-+:?", c) for c in cells):
+                    rows.append([inline(c) for c in cells])
+                i += 1
+            if not rows or any(len(row) != len(rows[0]) for row in rows):
+                raise ValueError(f"Invalid table: {path}")
+            blocks.append({"table": rows})
+        elif line.startswith(("<", "#")):
+            raise ValueError(f"Unsupported Markdown block: {path.name}: {line}")
+        elif bullet := re.match(r"^(?:- |(\d+\.) )(.+)", line):
+            blocks.append({"bullet": bullet[1] or "•", "body": inline(bullet[2])})
+        elif line.startswith("> "):
+            blocks.append({"quote": inline(line[2:])})
+        else:
+            text = [line]
+            while i < len(lines) and lines[i].strip() and not BLOCK.match(lines[i].strip()):
+                text.append(lines[i].strip())
+                i += 1
+            key = "caption" if line.startswith("*") and not line.startswith("**") else "body"
+            blocks.append({key: inline(" ".join(text))})
+    return {"id": path.stem, "title": lines[0][2:], "blocks": blocks}
+
+
+FONTS = {
+    "CalSans-Regular": ("CalSans-Latin-400.ttf", "b55de3500e2da50cd711da0d22d1ef43497be15769c30a777d79e95600054e02"),
+    "IBMPlexSans-Regular": ("IBMPlexSans-Latin-400.ttf", "1872782504203650410eedd72d31279037355ff21e41336186b862dec220ca82"),
+    "IBMPlexSans-Medium": ("IBMPlexSans-Latin-500.ttf", "889f205822a13e73deb4f99026021bed1503d289acf1c6f4f8b374586544f4c6"),
+    "IBMPlexMono-Medium": ("IBMPlexMono-Latin-500.ttf", "4286ad15381bdde8da98fe92f0f7f209b32d94d2d9dea9b48143441cb869376f"),
+}
+DISPLAY, BODY, MEDIUM, MONO = FONTS
+INK, DEEP, WHITE, PINK = ".133 .016 .067", ".302 .071 .173", ".988 .988 .969", "1 .373 .635"
+# The six short lessons each have two fixed pages. Start the second at this heading.
+SECOND_PAGE = ("What it helps you do", "Keep the whole migration visible", "Understand what one row means",
+               "Find files without the page", "Gemini CLI", "What should happen next")
+
+
+def asset(path, expected):
+    file = ROOT / path
+    if file.resolve() != file:
+        raise ValueError(f"Expected a local asset: {path}")
+    data = file.read_bytes()
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError(f"Changed asset requires review: {path}")
+    return data
+
+
+def dictionary(**fields):
+    result = DictionaryObject()
+    for key, value in fields.items():
+        if isinstance(value, str):
+            value = NameObject("/" + value)
+        elif isinstance(value, int):
+            value = NumberObject(value)
+        result[NameObject("/" + key)] = value
     return result
 
 
-def parse_lesson(path, st):
-    lines=path.read_text().splitlines()
-    result=[]
-    i=0
-    while i<len(lines):
-        s=lines[i].strip()
-        if not s or (s.startswith("[Learning") and " · " in s):
-            i+=1; continue
-        if s.startswith("# "):
-            heading=Paragraph(inline(s[2:]),st["h1"])
-            heading.bookmark=path.stem
-            result.append(heading);i+=1;continue
-        if s.startswith("## ") or s.startswith("### "):
-            level=3 if s.startswith("###") else 2
-            result.append(Paragraph(inline(s[level+1:]),st["h"+str(level)]));i+=1;continue
-        if s.startswith("```"):
-            code=[];i+=1
-            while i<len(lines) and not lines[i].startswith("```"):
-                code.append(lines[i]);i+=1
-            if i==len(lines):raise ValueError(f"Unclosed code fence: {path}")
-            for line in code:
-                if pdfmetrics.stringWidth(line,"Mono",8.4)>WIDTH-22:
-                    raise ValueError(f"Wrap code line for print in {path.name}: {line}")
-            panel=Table([[XPreformatted(html.escape('\n'.join(code)),st["code"])]],colWidths=[WIDTH],hAlign="LEFT")
-            panel.setStyle(TableStyle([("BOX",(0,0),(-1,-1),.6,colors.HexColor(DEEP)),
-                ("LEFTPADDING",(0,0),(-1,-1),10),("RIGHTPADDING",(0,0),(-1,-1),10),
-                ("TOPPADDING",(0,0),(-1,-1),7),("BOTTOMPADDING",(0,0),(-1,-1),7)]))
-            result.extend([panel,Spacer(1,10)]);i+=1;continue
-        if s.startswith("!["):
-            m=re.fullmatch(r"!\[([^\]]+)\]\(([^)]+)\)",s)
-            if not m or m[2] not in ARTWORK:raise ValueError(f"Unknown illustration: {s}")
-            image=PILImage.open(io.BytesIO(ARTWORK[m[2]]))
-            result.append(Image(io.BytesIO(ARTWORK[m[2]]),width=WIDTH,height=WIDTH*image.height/image.width))
-            result.append(Spacer(1,8));i+=1;continue
-        if s.startswith("|"):
-            rows=[]
-            while i<len(lines) and lines[i].strip().startswith("|"):
-                cells=[x.strip() for x in lines[i].strip().strip('|').split('|')]
-                if not all(re.fullmatch(r":?-+:?",c) for c in cells):rows.append(cells)
-                i+=1
-            n=len(rows[0])
-            if any(len(row)!=n for row in rows):raise ValueError(f"Uneven table: {path}")
-            widths={2:[190,314],3:[155,180,169],4:[100,162,120,122]}[n]
-            data=[[Paragraph(inline(c),st["headcell" if r==0 else "cell"]) for c in row] for r,row in enumerate(rows)]
-            table=Table(data,colWidths=widths,repeatRows=1,hAlign="LEFT")
-            table.setStyle(TableStyle([
-                ("BACKGROUND",(0,0),(-1,0),colors.HexColor(DEEP)),
-                ("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),7),
-                ("BOTTOMPADDING",(0,0),(-1,-1),7),("LEFTPADDING",(0,0),(-1,-1),10),
-                ("RIGHTPADDING",(0,0),(-1,-1),10),
-                ("LINEBELOW",(0,1),(-1,-1),.35,colors.HexColor(DEEP))]))
-            result.extend([table,Spacer(1,12)]);continue
-        if s.startswith("<") or s.startswith("#"):
-            raise ValueError(f"Unsupported Markdown block: {path.name}: {s}")
-        bullet=re.match(r"^(?:- |(\d+)\. )(.+)",s)
-        if bullet:
-            label=(bullet[1]+".") if bullet[1] else "•"
-            result.append(Paragraph(inline(bullet[2]),st["body"],bulletText=label));i+=1;continue
-        if s.startswith("> "):
-            result.append(KeepTogether([Paragraph(inline(s[2:]),st["quote"])]));i+=1;continue
-        text=[s];i+=1
-        while i<len(lines) and lines[i].strip() and not re.match(r"^(#|\||```|!\[|> |- |\d+\. )",lines[i].strip()):
-            text.append(lines[i].strip());i+=1
-        caption=s.startswith("*") and not s.startswith("**")
-        result.append(Paragraph(inline(' '.join(text)),st["caption" if caption else "body"]))
-    return result
+def stream(writer, data, **fields):
+    obj = StreamObject()
+    obj.set_data(data)
+    obj.update(dictionary(**fields))
+    return writer._add_object(obj)
 
 
-class Guide(BaseDocTemplate):
-    def afterFlowable(self, item):
-        if hasattr(item,"bookmark"):
-            self.canv.bookmarkPage(item.bookmark)
-            self.canv.addOutlineEntry(item.getPlainText(),item.bookmark,level=0)
+def embed_font(writer, name):
+    """Read only the reviewed Latin fonts' format-4 cmap and 1000-unit advances."""
+    filename, digest = FONTS[name]
+    data = asset("assets/fonts/" + filename, digest)
+
+    def u16(offset):
+        return struct.unpack_from(">H", data, offset)[0]
+
+    tables = {data[i:i+4]: struct.unpack_from(">I", data, i+8)[0] for i in range(12, 12 + 16*u16(4), 16)}
+    head, hhea = tables[b"head"], tables[b"hhea"]
+    cmap = tables[b"cmap"] + struct.unpack_from(">I", data, tables[b"cmap"] + 16)[0]
+    if u16(head+18) != 1000 or u16(cmap) != 4:
+        raise ValueError("Unexpected guide font metrics")
+    span = u16(cmap+6)
+    widths = [0] * 256
+    for i in range(cmap+14, cmap+14+span, 2):
+        start, end = u16(i+span+2), u16(i)
+        delta, index = u16(i+2*span+2), i+3*span+2
+        for point in range(start, end+1):
+            encoded = chr(point).encode("cp1252", errors="ignore")
+            if not encoded or encoded[0] < 32:
+                continue
+            glyph = point if not u16(index) else u16(index+u16(index)+2*(point-start))
+            advance = min((glyph+delta) % 65536, u16(hhea+34)-1)
+            widths[encoded[0]] = u16(tables[b"hmtx"] + 4*advance)
+    descriptor = dictionary(
+        Type="FontDescriptor", FontName=name, FontFile2=stream(writer, data, Length1=len(data)),
+        Flags=33 if name == MONO else 32, ItalicAngle=0, CapHeight=u16(tables[b"OS/2"]+88),
+        Ascent=u16(hhea+4), Descent=struct.unpack_from(">h", data, hhea+6)[0],
+        StemV=85, FontBBox=ArrayObject(map(NumberObject, struct.unpack_from(">hhhh", data, head+36))))
+    font = dictionary(Type="Font", Subtype="TrueType", BaseFont=name, Encoding="WinAnsiEncoding",
+                      FirstChar=32, LastChar=255, Widths=ArrayObject(map(NumberObject, widths[32:])),
+                      FontDescriptor=writer._add_object(descriptor))
+    return writer._add_object(font), widths
 
 
-def draw_page(canvas, doc):
-    canvas.setFillColor(colors.HexColor(WHITE));canvas.rect(0,0,612,792,fill=1,stroke=0)
-    if doc.page==1:
-        canvas.setFillColor(colors.HexColor(PINK));canvas.rect(0,594,612,198,fill=1,stroke=0)
-        canvas.drawImage(str(ASSETS/"omni-wordmark.png"),54,682,width=106,height=106*223/539,mask="auto")
+def embed_png(writer, path):
+    """Copy the pinned PNGs' compressed rows directly. Only the indexed logo needs a mask."""
+    data = asset(path, ARTWORK[path])
+    width, height = struct.unpack_from(">II", data, 16)
+    chunks = {}
+    pos = 8
+    while pos < len(data):
+        size, tag = struct.unpack_from(">I4s", data, pos)
+        chunks.setdefault(tag, bytearray()).extend(data[pos+8:pos+8+size])
+        pos += size+12
+    pixels = bytes(chunks[b"IDAT"])
+    image = dict(Type="XObject", Subtype="Image", Width=width, Height=height, BitsPerComponent=8)
+    if b"PLTE" in chunks:
+        # The approved wordmark has filter 0 and one palette index per pixel.
+        rows = zlib.decompress(pixels)
+        if any(rows[::width+1]):
+            raise ValueError("Unexpected wordmark filter")
+        indices = b"".join(rows[i+1:i+width+1] for i in range(0, len(rows), width+1))
+        palette = chunks[b"PLTE"]
+        opacity = bytes(chunks[b"tRNS"]).ljust(256, b"\xff")
+        image["SMask"] = stream(writer, indices.translate(opacity), ColorSpace="DeviceGray", **image)
+        pixels = b"".join(palette[i*3:i*3+3] for i in indices)
     else:
-        canvas.setFont("Mono",8);canvas.setFillColor(colors.HexColor(DEEP))
-        canvas.drawString(54,757,"DATA MODEL ACCELERATOR / LEARNING GUIDE")
-    canvas.setFont("Mono",8);canvas.setFillColor(colors.HexColor(DEEP))
-    canvas.drawString(54,29,"DRAFT · SE/AE review required before customer use")
-    canvas.drawRightString(558,29,str(doc.page))
+        image.update(Filter="FlateDecode", DecodeParms=dictionary(Predictor=15, Colors=3, Columns=width))
+    return stream(writer, pixels, ColorSpace="DeviceRGB", **image), height / width
+
+
+def runs(parts, size, face=BODY, url=None):
+    for part in parts:
+        if isinstance(part, str):
+            yield part, size, face, url
+        elif "bold" in part:
+            yield from runs(part["bold"], size, MEDIUM, url)
+        elif "code" in part:
+            yield part["code"], 9, MONO, url
+        else:
+            yield from runs(part["body"], size, face, part["link"])
+
+
+class Guide:
+    """Letter pages with a fixed 504-point text column. All source text is encoded as PDF hex."""
+
+    def __init__(self, lessons):
+        self.writer = PdfWriter()
+        self.writer.add_metadata({"/Title": "Data Model Accelerator — Learning Guide", "/Author": "Omni"})
+        self.lessons = lessons
+        fonts, self.widths = {}, {}
+        for face in FONTS:
+            fonts[face], self.widths[face] = embed_font(self.writer, face)
+        self.images = {path: embed_png(self.writer, path) for path in ARTWORK}
+        images = {Path(path).stem: obj for path, (obj, _) in self.images.items()}
+        self.resources = dictionary(Font=dictionary(**fonts), XObject=dictionary(**images))
+        self.targets = {"#contents": 1, **{"#"+item["id"]: 2+2*i for i, item in enumerate(lessons)}}
+        self.pages = [self.writer.add_blank_page(width=612, height=792) for _ in range(14)]
+        self.index = -1
+
+    def fill(self, x, y, width, height, color):
+        self.ops.append(f"{color} rg {x} {y} {width:.3f} {height:.3f} re f")
+
+    def width(self, text, size, face):
+        advances = [self.widths[face][c] for c in text.encode("cp1252")]
+        if 0 in advances:
+            raise ValueError(f"Missing glyph in {face}")
+        return sum(advances)*size/1000
+
+    def put(self, x, y, text, size, face=BODY, url=None, color=INK):
+        width = self.width(text, size, face)
+        if x+width > 558.01:
+            raise ValueError(f"Wrap text for print on page {self.index+1}")
+        if url:
+            color = DEEP
+            self.fill(x, y-1.6, width, .6, color)
+            target = {"target_page_index": self.targets[url]} if url.startswith("#") else {"url": url}
+            self.writer.add_annotation(self.index, Link(rect=(x, y-3, x+width, y+size), **target))
+        self.ops.append(f"{color} rg BT /{face} {size} Tf {x:.3f} {y:.3f} Td <{text.encode('cp1252').hex()}> Tj ET")
+        return x+width
+
+    def image(self, path, width):
+        height = width*self.images[path][1]
+        self.y -= height
+        self.ops.append(f"q {width} 0 0 {height:.3f} 54 {self.y:.3f} cm /{Path(path).stem} Do Q")
+
+    def page(self, title=None):
+        if self.index >= 0:
+            if self.y < 46:
+                raise ValueError(f"Review layout on page {self.index+1} ({self.y:.1f}pt remaining)")
+            page = self.pages[self.index]
+            page[NameObject("/Contents")] = stream(self.writer, "\n".join(self.ops).encode("ascii"))
+            page[NameObject("/Resources")] = self.resources
+        self.index += 1
+        if self.index == len(self.pages):
+            return
+        self.ops = []
+        self.fill(0, 0, 612, 792, WHITE)
+        self.put(54, 29, "DRAFT · SE/AE review required before customer use", 8, MONO)
+        self.put(547, 29, str(self.index+1), 8, MONO)
+        if self.index:
+            self.put(54, 757, "DATA MODEL ACCELERATOR / LEARNING GUIDE", 8, MONO)
+        self.y = 728
+        if title:
+            self.writer.add_outline_item(title=title, page_number=self.index)
+            self.put(54, 705, title, 27, DISPLAY)
+            self.y = 688
+
+    def lines(self, parts, size, width=504, face=BODY):
+        # Keep adjacent text, punctuation and inline styles together until a space.
+        words = [[]]
+        for value, pt, style, url in runs(parts, size, face):
+            for token in re.findall(r"\S+|\s+", value):
+                if token.isspace():
+                    words.append([])
+                else:
+                    words[-1].append((token, pt, style, url))
+        result, used = [[]], 0
+        space = self.width(" ", size, face)
+        for word in filter(bool, words):
+            length = sum(self.width(*w[:3]) for w in word)
+            if length > width:
+                raise ValueError(f"Word exceeds column on page {self.index+1}")
+            if used and used+space+length > width:
+                result.append([])
+                used = 0
+            if used:
+                previous_url = result[-1][-1][-1]
+                word.insert(0, (" ", size, face, previous_url if previous_url == word[0][-1] else None))
+                used += space
+            for text, pt, style, url in word:
+                line = result[-1]
+                if line and line[-1][1:] == (pt, style, url):
+                    text = line.pop()[0]+text
+                line.append((text, pt, style, url))
+            used += length
+        return result
+
+    def draw_lines(self, lines, x, top, leading, color):
+        for row, line in enumerate(lines):
+            cursor = x
+            for item in line:
+                cursor = self.put(cursor, top-leading*(row+1)+3, *item, color=color)
+
+    def paragraph(self, parts, size=10.5, indent=0, color=INK, after=5):
+        lines = self.lines(parts, size, 504-indent)
+        self.draw_lines(lines, 54+indent, self.y, size+3, color)
+        self.y -= len(lines)*(size+3)+after
+
+    def table(self, rows):
+        widths = {2: (190, 314), 3: (155, 180, 169), 4: (100, 162, 120, 122)}[len(rows[0])]
+        for i, row in enumerate(rows):
+            cells = [self.lines(cell, 10, w-18, BODY if i else MEDIUM) for w, cell in zip(widths, row)]
+            height = 12.5*max(map(len, cells))+11
+            if not i:
+                self.fill(54, self.y-height, 504, height, DEEP)
+            x = 63
+            for width, lines in zip(widths, cells):
+                self.draw_lines(lines, x, self.y-5, 12.5, INK if i else WHITE)
+                x += width
+            self.y -= height
+            self.fill(54, self.y, 504, .35, DEEP)
+        self.y -= 8
+
+    def block(self, b):
+        if "heading" in b:
+            size = 16 if b["level"] == 2 else 12.5
+            self.y -= size + (5 if self.y < 728 else 0)
+            self.put(54, self.y, b["heading"], size, MEDIUM)
+            self.y -= 8
+        elif "image" in b:
+            self.image(b["image"], 504)
+            self.y -= 5
+        elif "code" in b:
+            self.fill(54, self.y-11*len(b["code"])-12, 504, 11*len(b["code"])+12, ".96 .94 .93")
+            self.y -= 4
+            for line in b["code"]:
+                self.y -= 11
+                self.put(64, self.y, line, 8.4, MONO)
+            self.y -= 14
+        elif "table" in b:
+            self.table(b["table"])
+        elif "quote" in b:
+            self.paragraph(b["quote"], indent=14, color=DEEP)
+        elif "caption" in b:
+            self.paragraph(b["caption"], size=9, color=DEEP, after=8)
+        elif "bullet" in b:
+            self.put(54, self.y-10.5, b["bullet"], 10.5)
+            self.paragraph(b["body"], indent=15, after=3)
+        else:
+            self.paragraph(b["body"])
+
+    def build(self):
+        self.page()
+        self.fill(0, 594, 612, 198, PINK)
+        self.image("assets/omni-wordmark.png", 106)
+        self.put(54, 520, "Turn scattered reporting", 40, DISPLAY)
+        self.put(54, 478, "into shared data models.", 40, DISPLAY)
+        self.put(54, 429, "Your self-guided introduction to the", 17)
+        self.put(54, 406, "Data Model Accelerator", 17)
+        self.put(54, 348, "Plan the whole migration.", 16, MEDIUM)
+        self.put(54, 327, "Deliver complete business domains.", 16, MEDIUM)
+        self.y = 311
+        self.paragraph(["Learn what the tool does, explore a fictional Billing domain, review a delivery, and install it in your approved assistant."])
+        self.put(54, 245, "DRAFT — requires explicit SE/AE review before sending to customer.", 9, MONO)
+        self.put(54, 222, "Documentation checked "+DOC_DATE, 9)
+        self.put(54, 209, f"Workflow baseline {REVISION[:7]} · Six lessons · Synthetic examples", 9)
+        self.page("Choose your starting point")
+        self.paragraph(["Read the lessons in order, or jump to the task in front of you. You can learn and review a delivery before installing anything."])
+        for lesson in self.lessons:
+            self.y -= 32
+            self.put(54, self.y, lesson["title"], 16, MEDIUM, "#"+lesson["id"])
+        self.y -= 25
+        self.paragraph(["Have a delivery ZIP? Start with lesson 4. Already installed? Verify the selected copy in lesson 5, then launch in lesson 6."])
+        self.paragraph(["These six lessons match the editable Markdown guide in the repository. Underlined references open source files or official documentation. The optional commerce practice is a separate, smaller review exercise."])
+        self.paragraph(["Illustrations explain the workflow. They are not UI screenshots. Synthetic files and local checks do not establish native-host, warehouse or business acceptance."], size=9, color=DEEP)
+        for lesson, split in zip(self.lessons, SECOND_PAGE):
+            self.page(lesson["title"])
+            if sum(b.get("heading") == split for b in lesson["blocks"]) != 1:
+                raise ValueError(f"Check second-page heading for {lesson['id']}")
+            for b in lesson["blocks"]:
+                if b.get("heading") == split:
+                    self.page()
+                self.block(b)
+        self.page()
+        result = io.BytesIO()
+        self.writer.write(result)
+        return result.getvalue()
 
 
 def build_pdf():
-    if len(FILES)!=6:raise ValueError("Expected exactly six numbered lessons")
-    st=styles();rl_config.invariant=1
-    out=io.BytesIO()
-    doc=Guide(out,pagesize=letter,leftMargin=54,rightMargin=54,topMargin=64,bottomMargin=55,
-              title="Data Model Accelerator — Learning Guide",author="Omni",pageCompression=1)
-    doc.addPageTemplates(PageTemplate(id="learning",frames=[Frame(54,55,504,673,leftPadding=0,rightPadding=0,topPadding=0,bottomPadding=0)],onPage=draw_page))
-    story=[Spacer(1,156),Paragraph("Turn scattered reporting<br/>into shared data models.",st["cover"]),
-           Paragraph("Your self-guided introduction to the<br/>Data Model Accelerator",st["sub"]),
-           Spacer(1,14),Paragraph("Plan the whole migration.<br/>Deliver complete business domains.",st["h2"]),
-           Paragraph("Learn what the tool does, explore a fictional Billing domain, review a delivery, and install it in your approved assistant.",st["body"]),
-           Spacer(1,22),Paragraph("DRAFT — requires explicit SE/AE review before sending to customer.",st["label"]),
-           Paragraph("Documentation checked "+DOC_DATE+"<br/>Workflow baseline "+REVISION[:7]+" · Six lessons · Synthetic examples",st["caption"]),PageBreak()]
-    title=Paragraph("Choose your starting point",st["h1"]);title.bookmark="contents";story.append(title)
-    story.append(Paragraph("Read the lessons in order, or jump to the task in front of you. You can learn and review a delivery before installing anything.",st["body"]))
-    for f in FILES:
-        name=f.read_text().splitlines()[0][2:]
-        story.extend([Paragraph('<a href="#'+f.stem+'" color="'+DEEP+'"><u>'+html.escape(name)+'</u></a>',st["h2"]),Spacer(1,5)])
-    story.extend([Spacer(1,10),Paragraph("Have a delivery ZIP? Start with lesson 4. Already installed? Verify the selected copy in lesson 5, then launch in lesson 6.",st["body"]),
-        Paragraph("These six lessons match the editable Markdown guide in the repository. Underlined references open source files or official documentation. The optional commerce practice is a separate, smaller review exercise.",st["body"]),
-        Paragraph("Illustrations explain the workflow; they are not UI screenshots. Synthetic files and local checks do not establish native-host, warehouse or business acceptance.",st["caption"])])
-    for f in FILES:
-        story.append(PageBreak());story.extend(parse_lesson(f,st))
-    doc.build(story)
-    return out.getvalue()
+    if pypdf.__version__ != "7.1.0":
+        raise ValueError("Use the reviewed PDF writer in requirements-build.txt.")
+    if [f.name[:2] for f in FILES] != [f"0{i}" for i in range(1, 7)]:
+        raise ValueError("Expected six numbered lessons")
+    return Guide([parse_lesson(f) for f in FILES]).build()
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check",action="store_true",help="Fail if generated assets or PDF differ; write nothing.")
-    args=parser.parse_args()
-    make_artwork()
-    generated={**ARTWORK,"data-model-accelerator-guide.pdf":build_pdf()}
-    for name,data in generated.items():
-        path=ROOT/name
-        if args.check:
-            if not path.exists() or path.read_bytes()!=data:
-                raise SystemExit(f"Outdated training artifact: {name}; rebuild and visually review.")
-        else:
-            path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
-    print(("Verified" if args.check else "Built")+" two drawn illustrations and the PDF with the checked-in Billing illustration.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Compare with the checked-in guide without writing.")
+    args = parser.parse_args()
+    path = ROOT / "data-model-accelerator-guide.pdf"
+    data = build_pdf()
+    if args.check:
+        if not path.is_file() or path.read_bytes() != data:
+            raise SystemExit(f"Outdated training artifact: {path.name}. Rebuild and visually review.")
+    else:
+        path.write_bytes(data)
+    print(("Verified" if args.check else "Built") + " the training PDF with reviewed illustrations.")
 
 
-if __name__=="__main__":
+if __name__ == "__main__":
     main()

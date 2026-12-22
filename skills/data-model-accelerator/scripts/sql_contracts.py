@@ -508,10 +508,13 @@ def main(argv=None):
     parser.add_argument('--contract', help='JSON with keys, foreign_keys and known_values')
     parser.add_argument('--output', help='Write a new report file')
     args = parser.parse_args(argv)
-    contract = json.loads(Path(args.contract).read_text()) if args.contract else None
+    try:
+        contract = json.loads(Path(args.contract).read_text(encoding='utf-8-sig')) if args.contract else None
+    except UnicodeDecodeError:
+        parser.exit(2, 'Please choose a fresh UTF-8 export of the SQL contract.\n')
     report = run([args.models] + args.upstream, contract, dialect=args.dialect)
     if args.output:
-        with open(args.output, 'x') as stream: stream.write(json.dumps(report, indent=1, sort_keys=True) + '\n')
+        with open(args.output, 'x', encoding='utf-8', newline='\n') as stream: stream.write(json.dumps(report, indent=1, sort_keys=True) + '\n')
         print(summary_line(report))
     else: print(json.dumps(report, indent=1, sort_keys=True))
     return 1 if report['status'] == 'failed' else 0

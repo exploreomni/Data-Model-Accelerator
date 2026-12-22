@@ -30,6 +30,15 @@ REVIEWS = {
 }
 
 
+def guided_text_input(source, *, purpose, task_id, evidence_dir, signed=False, delimiter=None):
+    """Local file intake after user selection. Opening Start Omni never reads a supplied file."""
+    spec = importlib.util.spec_from_file_location('_start_text', Path(__file__).with_name('text_recovery.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.GuidedTextInput(source, purpose=purpose, task_id=task_id, evidence_dir=evidence_dir,
+                                  signed=signed, delimiter=delimiter)
+
+
 def assessment(intent, coordinator, *, scope=None):
     """One owner for the run, two independent reviews of the selected scope."""
     if coordinator not in NAMES or intent not in (*MIGRATIONS, 'refactor'):
@@ -281,7 +290,8 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
           work_parent=None, need=(), observed=(), route='auto', release_manifest=None, project_manifest=None,
           saved_work=False, source=None, source_route=None, omni_route=None, operation_route=(),
           connections=None, environment='auto', tour_choices=(), refactor_next=None,
-          report_needed=False, save_only=False, resume_request=None, **options):
+          report_needed=False, save_only=False, resume_request=None, check_branch=False,
+          review_branches=False, **options):
     """Return the next host instruction without opening a project or contacting a service."""
     if intent not in INTENTS or focus not in (None, 'models', 'artifacts'):
         raise ValueError('Unknown work choice.')
@@ -289,6 +299,13 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         raise SetupSelectionError('Use the saved scope on resume. Select a focus only for a work request.')
     if inspect_root is not None and (intent != 'welcome' or focus):
         raise SetupSelectionError('Use --inspect-root by itself to check an installation before starting work.')
+    if review_branches and check_branch:
+        raise SetupSelectionError('Review migration branches separately from comparing one branch.')
+    if check_branch or review_branches:
+        if (intent != 'resume' or resume_request is not None or connections is not None or source
+                or need or observed or route != 'auto' or source_route or omni_route or operation_route
+                or save_only or refactor_next or report_needed):
+            raise SetupSelectionError('Check a saved branch separately. Keep its existing route and account.')
     if resume_request is not None:
         if (intent != 'resume' or work_parent is None or not Path(work_parent).is_absolute()
                 or connections is not None or source is not None or need or observed
@@ -358,6 +375,19 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
             choices['resume'] = 'Resume saved work'
         return dict(result, next_action='choose', choices=choices,
                     message='Welcome to Omni Accelerators! What would you like to do?')
+    if check_branch or review_branches:
+        result['authorizes_read'] = False
+        hold = setup['task']['first_hold']
+        profiles = [setup[key].get('profile_hashes') for key in NAMES]
+        if (setup['pair'] != 'compatible_entry' or not profiles[0] or not all(profiles[0])
+                or profiles[0] != profiles[1] or hold):
+            return dict(result, next_action='recover', message=hold['recovery'] if hold else
+                        'Use the matching reviewed accelerator pair for this saved project.')
+        if review_branches:
+            return dict(result, next_action='review_migration_branches',
+                        message='Which saved migration should I use for a read-only branch review?')
+        return dict(result, next_action='check_saved_branch',
+                    message='Which saved migration and existing branch should I check against main?')
     if intent == 'resume':
         if resume_request is not None:
             result['authorizes_read'] = False
@@ -444,6 +474,40 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                    copy_help(unavailable[0]) + ' I can start with the available files. ' + message)
     return dict(result, coordinator=owner, joint_assessment=review, next_action=next_action,
                 pending_setup=unavailable, message=message)
+
+
+def branch_check_step(entry, session, action='check'):
+    """Chat host only. The launcher never loads a peer, profile, grant or project from CLI input."""
+    if (entry.get('intent') != 'resume' or entry.get('next_action') != 'check_saved_branch'
+            or action not in ('check', 'open_profile', 'saved', 'review', 'stop')):
+        raise SetupSelectionError('Resume the saved project and request a branch comparison first.')
+    if session is None:
+        return dict(next_action='review_pending', authorizes_write=False, authorizes_read=False,
+                    message='The signed-in comparison service is unavailable. I kept your project unchanged.')
+    return session.step(action)
+
+
+def branch_review_step(entry, session, action='audit', *, reference=None):
+    """Prepare a review or a lead decision. Cleanup is never dispatched from chat."""
+    if (entry.get('intent') != 'resume' or entry.get('next_action') != 'review_migration_branches'
+            or action not in ('audit', 'review', 'hold', 'request_cleanup', 'reconcile', 'stop')
+            or (action in ('hold', 'request_cleanup', 'reconcile')) != (reference is not None)):
+        raise SetupSelectionError('Resume the saved project and request a separate branch review.')
+    if session is None:
+        return dict(next_action='review_pending', authorizes_write=False, authorizes_read=False,
+                    message='I need the approved branch review service. Your saved project is unchanged.')
+    return session.step(action, reference=reference)
+
+
+def smoke_profile_step(profile_step, *, action='check', approve=None):
+    """Maintainer request only. The host binds the reviewed DMA runner, selectors and wheelhouse."""
+    if (action not in ('check', 'decline', 'review')
+            or (not callable(approve) if action == 'review' else approve is not None)):
+        raise SetupSelectionError('Review the selected smoke dependencies through the approved host.')
+    if action == 'decline' or profile_step is None:
+        return dict(status='PENDING', next_action='keep_pending', authorizes_write=False,
+                    message='The optional checks are still pending. I left your setup unchanged.')
+    return profile_step(approve=approve)
 
 
 def private_profile_step(result, connections, action, *, account, profile, origin, environment='auto'):
@@ -543,6 +607,10 @@ def main(argv=None):
                         help='Replay a sample choice by key or number. Repeat in order for --intent tour only.')
     parser.add_argument('--resume-stdin', action='store_true',
                         help='Look up a saved name in the explicitly selected work parent. Read one JSON object.')
+    parser.add_argument('--check-branch', action='store_true',
+                        help='Prepare a saved branch comparison in chat. Requires --intent resume.')
+    parser.add_argument('--review-branches', action='store_true',
+                        help='Review migration branches on a saved project. Requires --intent resume.')
     parser.add_argument('--saved-work', action='store_true', help='Show Resume only for known prior work')
     parser.add_argument('--source', '--source-platform', help='Already named source platform. Never supply a URL or credential.')
     parser.add_argument('--environment', choices=('auto', 'local', 'cloud', 'restricted', 'unknown'),

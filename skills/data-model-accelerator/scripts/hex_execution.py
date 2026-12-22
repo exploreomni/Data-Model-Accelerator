@@ -8,7 +8,6 @@ import csv
 from datetime import date, datetime
 from decimal import Decimal
 import hashlib
-import io
 import json
 from pathlib import Path
 import re
@@ -73,10 +72,11 @@ def parameters(overrides=None, defaults=None):
 
 def load_inputs(case):
     case=Path(case)
-    raw=json.loads((case/'input/raw-data.json').read_text())
-    reader=csv.DictReader(io.StringIO((case/'input/repo/adjustments.csv').read_text()))
-    if reader.fieldnames!=list(RAW_COLUMNS['ADJUSTMENTS']): raise HexExecutionError('Adjustment CSV columns changed')
-    adjustments=list(reader)
+    raw=json.loads((case/'input/raw-data.json').read_text(encoding='utf-8'))
+    with (case/'input/repo/adjustments.csv').open(encoding='utf-8', newline='') as stream:
+        reader=csv.DictReader(stream)
+        if reader.fieldnames!=list(RAW_COLUMNS['ADJUSTMENTS']): raise HexExecutionError('Adjustment CSV columns changed')
+        adjustments=list(reader)
     for row in adjustments: row['ADJUSTMENT_CENTS']=int(row['ADJUSTMENT_CENTS'])
     return raw,adjustments
 
@@ -308,7 +308,7 @@ def build_models(con,dbt_root):
     if len(paths)!=len(files): raise HexExecutionError('Duplicate dbt model identity')
     if set(files)!=set(MODEL_MAP): raise HexExecutionError('dbt model inventory changed')
     for name,(schema,table) in MODEL_MAP.items():
-        source=files[name].read_text();sql=render_dbt(source)
+        source=files[name].read_text(encoding='utf-8');sql=render_dbt(source)
         configs=re.findall(r'{{\s*config\(([^{}]*)\)\s*}}',source)
         if len(configs)!=1: raise HexExecutionError('One explicit fixture model config required')
         call=ast.parse('config('+configs[0]+')',mode='eval').body
@@ -322,7 +322,7 @@ def build_models(con,dbt_root):
 def replay_source(case,graph,raw,adjustments,overrides=None):
     """Replay expanded native fixture cells with a fresh environment per project."""
     case=Path(case)
-    contract=json.loads((case/'input/repo/report-contract.json').read_text())
+    contract=json.loads((case/'input/repo/report-contract.json').read_text(encoding='utf-8'))
     if graph['counts']['errors'] or not graph['static_coverage_complete']:
         raise HexExecutionError('Hex extraction contains unresolved static dependencies')
     projects={p['project_id']:p for p in graph['projects']};cells={c['id']:c for c in graph['cells']}
@@ -378,9 +378,9 @@ class OmniSubset:
     """Render selected native field/relationship definitions; not Omni's compiler."""
     def __init__(self,root):
         self.root=Path(root)
-        self.views={p.stem:yaml.safe_load(p.read_text()) for p in self.root.glob('*.view')}
-        self.relationships=yaml.safe_load((self.root/'relationships').read_text())
-        self.topic=yaml.safe_load((self.root/'billing.topic').read_text())
+        self.views={p.stem:yaml.safe_load(p.read_text(encoding='utf-8')) for p in self.root.glob('*.view')}
+        self.relationships=yaml.safe_load((self.root/'relationships').read_text(encoding='utf-8'))
+        self.topic=yaml.safe_load((self.root/'billing.topic').read_text(encoding='utf-8'))
         if set(self.views)!={'invoices','customers','customer_month'}: raise HexExecutionError('Omni view inventory changed')
         if self.topic.get('base_view')!='invoices' or self.topic.get('access_filters')!=[{'field':'invoices.tenant_id','user_attribute':'tenant_id'}]:
             raise HexExecutionError('Omni tenant access contract changed')

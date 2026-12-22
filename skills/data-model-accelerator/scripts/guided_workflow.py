@@ -121,7 +121,12 @@ def _json_with_hash(path, *, answer_file=False):
     if answer_file:
         # PowerShell may save a user-authored file with a BOM. Keep receipt and journal formats byte-exact.
         encoding = 'utf-16' if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else 'utf-8-sig'
-    content = json.loads(raw.decode(encoding), object_pairs_hook=pairs,
+    try:
+        decoded = raw.decode(encoding)
+    except UnicodeDecodeError:
+        raise ValueError('I could not read the selected JSON. Choose a valid UTF-8 export.'
+                         if answer_file else 'The saved JSON is not valid UTF-8. Check its original source.') from None
+    content = json.loads(decoded, object_pairs_hook=pairs,
                          parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite JSON number.')))
     return content, hashlib.sha256(raw).hexdigest()
 
@@ -1539,6 +1544,9 @@ def main(argv=None):
             state = apply(args.run, args.action, inventory=args.inventory, source_evidence=args.source_evidence,
                           source_ref=args.source_ref, tracker=args.tracker, config=args.config, digest=args.digest,
                           confirmation_ref=args.confirmation_ref, receipt=args.receipt)
+            if state.get('next_action') in ('review_encoding', 'select_export'):
+                print(json.dumps(state) if args.json else state['message'])
+                return 0
         elif args.command == 'record-handoff':
             state = record_handoff(args.run, args.review, args.artifact_root, args.audience, args.include,
                                    checkpoint=args.checkpoint)

@@ -21,7 +21,7 @@ def main():
     evidence = ROOT / 'evidence'
     native_dir = evidence / 'native-build'
     native_dir.mkdir(parents=True, exist_ok=True)
-    raw = json.loads((ROOT.parent / 'input/raw-data.json').read_text())
+    raw = json.loads((ROOT.parent / 'input/raw-data.json').read_text(encoding='utf-8'))
     tables = validate_raw(raw)
     db = runtime / 'DMA_RETAIL.duckdb'
     if db.exists():
@@ -44,7 +44,7 @@ def main():
         cmd = prefix + args + common
         result = subprocess.run(cmd, env=env, text=True, capture_output=True, cwd=ROOT, timeout=120)
         finished = datetime.now(timezone.utc).isoformat()
-        (native_dir / (name + '.txt')).write_text(result.stdout + result.stderr)
+        (native_dir / (name + '.txt')).write_text(result.stdout + result.stderr, encoding='utf-8', newline='\n')
         record = {'id': name, 'command': cmd, 'exit_code': result.returncode, 'started_at': started, 'finished_at': finished, 'status': 'pass' if result.returncode == 0 else 'fail', 'evidence': 'native-build/' + name + '.txt'}
         checks.append(record)
         if result.returncode:
@@ -57,7 +57,7 @@ def main():
 
     run('native_preflight', ['parse'])
     preflight = association(runtime / 'dbt-target/manifest.json', 'preflight-manifest.json')
-    expected = expected_nodes(json.loads((native_dir / preflight['path']).read_text()))
+    expected = expected_nodes(json.loads((native_dir / preflight['path']).read_text(encoding='utf-8')))
     build = run('native_full_build', ['build'])
     receipt = {
         'schema_version': 1, 'kind': 'native_dbt_build_evidence',
@@ -71,9 +71,9 @@ def main():
         'run_results': association(runtime / 'dbt-target/run_results.json', 'run-results.json')
     }
     receipt_path = native_dir / 'receipt.json'
-    receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
+    receipt_path.write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8', newline='\n')
     verified = verify(receipt_path)
-    (native_dir / 'verification.json').write_text(json.dumps(verified, indent=2) + '\n')
+    (native_dir / 'verification.json').write_text(json.dumps(verified, indent=2) + '\n', encoding='utf-8', newline='\n')
     if not verified['evidence_complete']:
         raise RuntimeError('Native evidence association failed: ' + repr(verified['errors']))
     run('native_analysis_compile', ['compile', '--select', 'retail_fulfillment_summary'])
@@ -81,16 +81,16 @@ def main():
     association(compiled, 'report-analysis.sql')
     con = connect(db)
     gold = rows(con, 'SELECT * FROM DMA_RETAIL.GOLD.FCT_ORDER_LINE_FULFILLMENT ORDER BY TENANT_ID,ORDER_ID,LINE_ID')
-    report = rows(con, 'SELECT * FROM (' + compiled.read_text() + ') r ORDER BY ORDER_MONTH,PRODUCT_ID')
+    report = rows(con, 'SELECT * FROM (' + compiled.read_text(encoding='utf-8') + ') r ORDER BY ORDER_MONTH,PRODUCT_ID')
     if con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='REPORTS'").fetchall():
         raise RuntimeError('Report context materialized upstream')
     con.close()
     native = {'gold': gold, 'report': report}
     if native != evaluate(raw, {}):
         raise RuntimeError('Native dbt output differs from template evaluator')
-    (evidence / 'native-dbt-output.json').write_text(json.dumps(native, indent=2) + '\n')
+    (evidence / 'native-dbt-output.json').write_text(json.dumps(native, indent=2) + '\n', encoding='utf-8', newline='\n')
     result = {'checked_at': datetime.now(timezone.utc).isoformat(), 'environment': 'isolated native dbt-duckdb full build; no Snowflake/Omni execution', 'versions': {n: importlib.metadata.version(n) for n in ['dbt-core', 'dbt-duckdb', 'duckdb', 'jinja2']}, 'checks': checks, 'build_counts': verified['counts'], 'native_vs_evaluator': 'pass', 'report_placement': 'pass: downstream compiled analysis; no REPORTS model/relation', 'evidence_helper': {'path': str(helper), 'sha256': hashlib.sha256(helper.read_bytes()).hexdigest()}}
-    (evidence / 'native-dbt-validation.json').write_text(json.dumps(result, indent=2) + '\n')
+    (evidence / 'native-dbt-validation.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8', newline='\n')
     print(json.dumps(result, indent=2))
     return 0
 

@@ -18,12 +18,12 @@ def digest(path):
 
 
 def write(path, value):
-    path.write_text(json.dumps(value, indent=2, sort_keys=True) + '\n')
+    path.write_text(json.dumps(value, indent=2, sort_keys=True) + '\n', encoding='utf-8', newline='\n')
 
 
 def current(name, entity):
     """Choose the latest full entity history, then apply its deletion flag."""
-    with (INPUT / 'repo' / 'seeds' / (name + '.csv')).open(newline='') as stream:
+    with (INPUT / 'repo' / 'seeds' / (name + '.csv')).open(newline='', encoding='utf-8') as stream:
         history = list(csv.DictReader(stream))
     latest = {}
     for raw in history:

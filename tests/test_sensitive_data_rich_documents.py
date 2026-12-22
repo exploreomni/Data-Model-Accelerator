@@ -2,10 +2,12 @@
 import io
 import json
 from pathlib import Path
+import struct
 import sys
 import unittest
 from unittest.mock import patch
 import zipfile
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'))
 import sensitive_data as scanner
@@ -13,15 +15,28 @@ from test_sensitive_data_ooxml import archive, replace_member
 
 try:
     from docx import Document
-    from PIL import Image, PngImagePlugin
+    import numpy
+    import png
+    import simplejpeg
     import pypdf
     from pypdf import PdfWriter
     from pypdf.actions import JavaScript
     from pypdf.generic import (ArrayObject, DecodedStreamObject, DictionaryObject,
-                              NameObject, TextStringObject)
+                              NameObject, NumberObject, TextStringObject)
     AVAILABLE = True
 except ImportError:
     AVAILABLE = False
+
+
+def chunk(kind, data):
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+
+
+def raster(*metadata, pixels=None):
+    header = struct.pack('>IIBBBBB', 80, 40, 8, 2, 0, 0, 0)
+    data = zlib.compress((b'\0' + b'\xff' * 240) * 40) if pixels is None else pixels
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + b''.join(metadata)
+            + chunk(b'IDAT', data) + chunk(b'IEND', b''))
 
 
 def text_pdf(text='Synthetic migration plan', mutate=None):
@@ -45,9 +60,7 @@ def text_pdf(text='Synthetic migration plan', mutate=None):
 class RichDocumentScanTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        image = io.BytesIO()
-        Image.new('RGB', (80, 40), 'white').save(image, format='PNG')
-        cls.png = image.getvalue()
+        cls.png = raster()
         document = Document()
         document.add_paragraph('Synthetic migration plan')
         document.add_picture(io.BytesIO(cls.png))
@@ -77,14 +90,76 @@ class RichDocumentScanTests(unittest.TestCase):
         self.assert_unsupported(archive([('image.png', self.png)]), 'arbitrary.zip')
 
     def test_image_metadata_is_scanned_without_disclosing_values(self):
-        info = PngImagePlugin.PngInfo()
-        info.add_text('Description', 'SYNTHETIC_PII_CANARY', zip=True)
-        image = io.BytesIO()
-        Image.new('RGB', (80, 40), 'white').save(image, format='PNG', pnginfo=info)
-        content = replace_member(self.document, 'word/media/image1.png', image.getvalue())
-        report = scanner.scan_bytes(content, 'plan.docx')
-        self.assertEqual(report['status'], 'blocked')
-        self.assertNotIn('SYNTHETIC_PII_CANARY', json.dumps(report))
+        value = b'SYNTHETIC_PII_CANARY'
+        for record in (chunk(b'tEXt', b'Description\0' + value),
+                       chunk(b'zTXt', b'Description\0\0' + zlib.compress(value)),
+                       chunk(b'iTXt', b'Description\0\0\0en\0\0' + value),
+                       chunk(b'iTXt', b'Description\0\1\0en\0\0' + zlib.compress(value))):
+            content = replace_member(self.document, 'word/media/image1.png', raster(record))
+            report = scanner.scan_bytes(content, 'plan.docx')
+            self.assertEqual(report['status'], 'blocked', report)
+            self.assertNotIn(value.decode('ascii'), json.dumps(report))
+
+    def test_metadata_limits_and_full_pixel_decode_are_mandatory(self):
+        oversized = zlib.compress(b'A' * (1024 * 1024 + 1))
+        for picture in (raster(chunk(b'zTXt', b'Note\0\0' + oversized)),
+                        raster(chunk(b'iTXt', b'Note\0\1\0en\0\0' + oversized)),
+                        raster(chunk(b'zTXt', b'Note\0\0' + zlib.compress(b'ok') + b'extra')),
+                        raster(pixels=zlib.compress(b'\0' * 9639)),
+                        raster(pixels=zlib.compress(b'\0' * 9641)),
+                        raster(pixels=zlib.compress(b'\xff' * 9640))):
+            self.assert_unsupported(replace_member(self.document, 'word/media/image1.png', picture), 'plan.docx')
+
+    def test_packed_and_interlaced_images_decode_at_the_declared_size(self):
+        for interlace in (False, True):
+            image = io.BytesIO()
+            png.Writer(9, 5, greyscale=True, bitdepth=1, interlace=interlace).write(
+                image, [[1, 0, 1, 0, 1, 0, 1, 0, 1]] * 5)
+            self.assertEqual(scanner._image_text(image.getvalue(), '.png'), [])
+
+    def test_jpeg_in_resource_limited_pdf_worker(self):
+        jpeg = simplejpeg.encode_jpeg(numpy.zeros((4, 5, 3), dtype=numpy.uint8))
+        # Use bare DCT data. Binary APP metadata must still trigger PDF review.
+        self.assertTrue(jpeg.startswith(b'\xff\xd8\xff\xe0'))
+        jpeg = jpeg[:2] + jpeg[4 + int.from_bytes(jpeg[4:6], 'big'):]
+        height, width, _, _ = simplejpeg.decode_jpeg_header(jpeg)
+        def include_thumbnail(writer, page):
+            image = DecodedStreamObject()
+            image.set_data(jpeg)
+            image.update({NameObject('/Type'): NameObject('/XObject'),
+                          NameObject('/Subtype'): NameObject('/Image'),
+                          NameObject('/Filter'): NameObject('/DCTDecode'),
+                          NameObject('/Width'): NumberObject(width),
+                          NameObject('/Height'): NumberObject(height)})
+            writer._add_object(image)
+        report = scanner.scan_bytes(text_pdf(mutate=include_thumbnail), 'plan.pdf')
+        self.assertEqual(report['status'], 'clear', report)
+        self.assertTrue(report['coverage']['complete'])
+        marker = b'SYNTHETIC_PII_CANARY'
+        jpeg = jpeg[:2] + b'\xff\xfe' + struct.pack('>H', len(marker) + 2) + marker + jpeg[2:]
+        report = scanner.scan_bytes(text_pdf(mutate=include_thumbnail), 'plan.pdf')
+        self.assertEqual(report['status'], 'blocked', report)
+        self.assertNotIn(marker.decode('ascii'), json.dumps(report))
+
+    def test_jpeg_metadata_is_scanned_and_bad_pixels_never_clear(self):
+        with zipfile.ZipFile(io.BytesIO(self.document)) as source:
+            jpeg = source.read('docProps/thumbnail.jpeg')
+        marker = b'SYNTHETIC_PII_CANARY'
+        exif = (b'Exif\0\0II' + struct.pack('<HIHHHIII', 42, 8, 1, 270, 2, len(marker) + 1, 26, 0)
+                + marker + b'\0')
+        for kind, item in ((b'\xff\xfe', marker), (b'\xff\xe1', exif)):
+            data = jpeg[:2] + kind + struct.pack('>H', len(item) + 2) + item + jpeg[2:]
+            report = scanner.scan_bytes(replace_member(self.document, 'docProps/thumbnail.jpeg', data), 'plan.docx')
+            self.assertEqual(report['status'], 'blocked', report)
+            self.assertNotIn(marker.decode('ascii'), json.dumps(report))
+        with patch.object(simplejpeg, 'decode_jpeg', side_effect=ValueError('invalid pixels')) as decode:
+            self.assert_unsupported(self.document, 'plan.docx', 'coverage.invalid_image')
+            self.assertTrue(decode.call_args.kwargs['strict'])
+
+    def test_absent_image_dependency_cannot_return_clear(self):
+        for name in ('png', 'simplejpeg', 'numpy'):
+            with self.subTest(name=name), patch.dict(sys.modules, {name: None}):
+                self.assert_unsupported(self.document, 'plan.docx', 'coverage.image_dependency_missing')
 
     def test_malformed_images_documents_and_extra_payloads_fail_closed(self):
         mutations = [('word/media/image1.png', self.png[:-2]),
@@ -186,8 +261,8 @@ class RichDocumentScanTests(unittest.TestCase):
             with self.subTest(reader='pypdf', version=version), patch.object(pypdf, '__version__', version):
                 with self.assertRaisesRegex(scanner._UnsupportedDocument, 'pdf_dependency_unqualified'):
                     scanner._pdf_worker(text_pdf(), scanner.MAX_TOTAL_BYTES)
-        for version in ('12.3.0', 'unqualified'):
-            with self.subTest(reader='Pillow', version=version), patch('PIL.__version__', version):
+        for reader in (png, simplejpeg, numpy):
+            with self.subTest(reader=reader.__name__), patch.object(reader, '__version__', 'unqualified'):
                 self.assert_unsupported(self.document, 'plan.docx', 'coverage.image_dependency_unqualified')
 
 

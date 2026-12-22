@@ -5,10 +5,14 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+from runpy import run_path
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+_text = run_path(str(Path(__file__).with_name('text_fixtures.py')))
+read_utf8, write_utf8 = _text['read_utf8'], _text['write_utf8']
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'))
 import modeling_lints as lints
@@ -275,7 +279,7 @@ class ModelingLintTests(unittest.TestCase):
                 lints.require_gate(report)
             with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as printed:
                 page_file = Path(temp) / 'page.json'
-                page_file.write_text(json.dumps(value))
+                write_utf8(page_file, json.dumps(value))
                 self.assertEqual(lints.main([str(page_file)]), 1)
                 self.assertIn(finding['message'], printed.getvalue())
             value['meta'] = {'semantic_target': {'platform': 'none'}}
@@ -300,13 +304,13 @@ class ModelingLintTests(unittest.TestCase):
         value['topics'][0]['nodes'].pop()
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'page.json'
-            path.write_text(json.dumps(value))
+            write_utf8(path, json.dumps(value))
             out = Path(temp) / 'report.json'
             with redirect_stdout(io.StringIO()) as printed:
                 self.assertEqual(lints.main([str(path), '--output', str(out)]), 1)
             self.assertIn('Gold tables not reached by a topic: 1 open', printed.getvalue())
-            self.assertEqual(json.loads(out.read_text())['status'], 'fail')
-            path.write_text(json.dumps(page()))
+            self.assertEqual(json.loads(read_utf8(out))['status'], 'fail')
+            write_utf8(path, json.dumps(page()))
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(lints.main([str(path)]), 0)
 

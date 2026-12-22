@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+from runpy import run_path
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,8 @@ import migration_preflight
 import modeling_lints
 import workflow_files
 from source_adapters import looker
+
+write_utf8 = run_path(str(Path(__file__).with_name('text_fixtures.py')))['write_utf8']
 
 PIN = 'a' * 64
 
@@ -148,7 +151,7 @@ class SourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(workflow,'_assess_repository',collector):
             base=Path(tmp).resolve();source=base/'src';source.mkdir();run=base/'run'
             raw=source_files()
-            for path,content in raw.items():(source/path).write_text(content)
+            for path,content in raw.items():write_utf8(source/path, content)
             proposal=candidate()
             for entity in proposal['entities']:
                 entity['source_paths']=['sample.model.lkml','base.explore.lkml']
@@ -157,13 +160,13 @@ class SourceTests(unittest.TestCase):
                      'input_handling':'metadata_only', 'deliverables':['implementation','documentation']}
             workflow.start_engagement(source,run,answers)
             report,src=exported(raw)
-            path=base/'src-report.json';path.write_text(json.dumps(report))
+            path=base/'src-report.json';write_utf8(path, json.dumps(report))
             envelope={'design':proposal,'looker_scopes':[{'report_path':str(path),'report_sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
                        'object_id':src['id'],'model_ids':['orders'],'asset_ids':['report:orders']}]}
             state=workflow.stage_action(run,'import-design',document=envelope)
             with self.assertRaisesRegex(ValueError,'destination'):
                 stages.review_bindings(state,['orders'])
-            dest=base/'destination.json';dest.write_text(json.dumps(captured()))
+            dest=base/'destination.json';write_utf8(dest, json.dumps(captured()))
             workflow.record_evidence(run,dest,'omni_destination_inventory')
             state=workflow.status_engagement(run,refresh=True)
             design=stages.design(state)
@@ -180,7 +183,7 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(pins['design_sha256'],design['sha256'])
             fixture=GrainTests();fixture.setUp()
             probe=looker_grain.run({**fixture.spec,'design_sha256':design['sha256']},fixture.pre,fixture)
-            receipt_path=base/'grain.json';receipt_path.write_text(json.dumps(probe))
+            receipt_path=base/'grain.json';write_utf8(receipt_path, json.dumps(probe))
             state=workflow.record_evidence(run,receipt_path,'looker_grain_evidence')
             recorded=next(r for r in state['evidence'] if r['kind']=='looker_grain_evidence')
             self.assertEqual(recorded['grain_summary']['evidence_mode'],'synthetic_fixture')
@@ -203,14 +206,14 @@ class SourceTests(unittest.TestCase):
             scope = by_id['topic']['looker_source_scope']
             self.assertEqual(scope['orders'], {src['id']:assurance.digest(src)})
             output = 'orders.topic.yaml'
-            (artifacts/output).write_text('base_view: activity')
+            write_utf8(artifacts/output, 'base_view: activity')
             hashes = {output:hashlib.sha256((artifacts/output).read_bytes()).hexdigest()}
             plan = state['workflow']['last_plan']
             import generate_omni_model
             import io
             from contextlib import redirect_stdout
             seed=base/'unchecked.json'
-            seed.write_text('{}')
+            write_utf8(seed, '{}')
             argv=['--run',str(run),'--task','topic','--output',str(base/'unchecked-candidate')]
             for flag in ('spec','context','model-version','placement-version'):
                 argv += ['--'+flag,str(seed)]
@@ -224,7 +227,7 @@ class SourceTests(unittest.TestCase):
                 workflow.stage_action(run,'record-task',artifact_root=artifacts,document=registration)
             with self.assertRaises(ValueError):
                 workflow.stage_action(run,'stage',stage='implementation',entities=['orders'])
-            dest.write_text('{}')
+            write_utf8(dest, '{}')
             state=workflow.status_engagement(run, refresh=True)
             self.assertFalse(stages.approved_entities(state,stage='semantic'))
 
@@ -402,7 +405,7 @@ class CandidateEntryTests(unittest.TestCase):
             paths={s:s+'.json' for s in ['spec','context','model_version','placement_version']}
             values={'spec':{'source_platform':'looker','pins':{},'topics':{'orders':{}}},'context':{'looker_migration':profile},
                     'model_version':{'id':'model'},'placement_version':{'id':'placement'}}
-            for k,path in paths.items():(root/path).write_text(json.dumps(values[k]))
+            for k,path in paths.items():write_utf8(root/path, json.dumps(values[k]))
             evidence={'inputs':paths,'output_paths':{'orders.topic':'models/orders.topic.yaml'}}
             outputs={'models/orders.topic.yaml':hashlib.sha256(b'base_view: a').hexdigest()}
             def checked():
@@ -417,7 +420,7 @@ class CandidateEntryTests(unittest.TestCase):
                 outputs['models/orders.topic.yaml']='0'*64
                 with self.assertRaisesRegex(ValueError,'output_bytes_changed'):checked()
                 values['context']['looker_migration']['topics']['orders']['source']['name']='altered'
-                (root/paths['context']).write_text(json.dumps(values['context']))
+                write_utf8(root/paths['context'], json.dumps(values['context']))
                 with self.assertRaisesRegex(ValueError,'selected_source_scope_changed'):checked()
         with self.assertRaisesRegex(ValueError,'import_explore_scope'):
             assurance.verify_guided_generation(state,{'orders':{}},None,None,[],{})
@@ -463,10 +466,10 @@ class WindowsInputTests(unittest.TestCase):
             self.assertTrue(receipt['files'])
             with patch.object(sensitive_data,'os',SimpleNamespace(name='nt')):
                 self.assertEqual(sensitive_data.scan_file(out/'orders.sql')['status'],'clear')
-            src=case.root/'legacy.json';src.write_text(json.dumps(canonical()))
+            src=case.root/'legacy.json';write_utf8(src, json.dumps(canonical()))
             result=migrate_file(src,case.root/'dict.json')
             self.assertEqual(result['migration']['source_file_sha256'],hashlib.sha256(src.read_bytes()).hexdigest())
-            src=case.root/'classified.json';src.write_text(json.dumps(dictionary(False)))
+            src=case.root/'classified.json';write_utf8(src, json.dumps(dictionary(False)))
             path=case.root/'private.json'
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(privacy_contract.main(['migrate-dictionary','--input',str(src),'--output',str(path)]),0)

@@ -2,12 +2,16 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+from runpy import run_path
 import subprocess
 import sys
 import tempfile
 from threading import Lock
 import unittest
 from unittest.mock import patch
+
+_text = run_path(str(Path(__file__).with_name('text_fixtures.py')))
+read_utf8, write_utf8 = _text['read_utf8'], _text['write_utf8']
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'
 sys.path.insert(0,str(SCRIPTS))
@@ -275,21 +279,21 @@ class WaveTests(unittest.TestCase):
             candidate=root/'candidate'
             candidate.mkdir()
             request=candidate/'request.json'
-            request.write_text(json.dumps(p))
+            write_utf8(request, json.dumps(p))
             out=root/'receipt.json'
             cmd=[sys.executable,'-I','-S','-B',str(SCRIPTS/'omni_native.py'),'wave-plan','--candidate-root',str(candidate),
                  '--request',str(request),'--output',str(out)]
             result=subprocess.run(cmd,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,(result.stdout,result.stderr))
-            self.assertFalse(json.loads(out.read_text())['authorization_granted'])
+            self.assertFalse(json.loads(read_utf8(out))['authorization_granted'])
             h=Host(p)
             receipt=W.execute(p,h)
-            request.write_text(json.dumps({'plan':p,'receipt':receipt}))
+            write_utf8(request, json.dumps({'plan':p,'receipt':receipt}))
             cmd[5]='wave-assess'
             cmd[-1]=str(root/'checked.json')
             result=subprocess.run(cmd,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,(result.stdout,result.stderr))
-            self.assertEqual(json.loads(Path(cmd[-1]).read_text())['observed_status'],'branch_verified')
+            self.assertEqual(json.loads(read_utf8(Path(cmd[-1])))['observed_status'],'branch_verified')
 
 
 if __name__ == '__main__':

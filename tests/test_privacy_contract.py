@@ -2,10 +2,13 @@
 import copy
 import json
 from pathlib import Path
+from runpy import run_path
 import subprocess
 import sys
 import tempfile
 import unittest
+
+write_utf8 = run_path(str(Path(__file__).with_name('text_fixtures.py')))['write_utf8']
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'))
 import privacy_contract as privacy
@@ -160,8 +163,8 @@ class PrivacyContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             for name, value in [('classification', self.value), ('policy', self.policy)]:
-                (root / (name + '.json')).write_text(json.dumps(value))
-            (root / 'input.txt').write_text('SYNTHETIC_PHI_CANARY')
+                write_utf8(root / (name + '.json'), json.dumps(value))
+            write_utf8(root / 'input.txt', 'SYNTHETIC_PHI_CANARY')
             result = subprocess.run([sys.executable, '-B', privacy.__file__, 'evaluate',
                 '--classification', str(root / 'classification.json'), '--policy', str(root / 'policy.json'),
                 '--input', str(root / 'input.txt'), '--destination', 'share'], capture_output=True, text=True)
@@ -173,7 +176,7 @@ class PrivacyContractTests(unittest.TestCase):
         from test_metadata_contract import dictionary
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve(); source = root / 'dictionary.json'; output = root / 'private.json'
-            source.write_text(json.dumps(dictionary(False)))
+            write_utf8(source, json.dumps(dictionary(False)))
             command = [sys.executable, '-B', privacy.__file__, 'migrate-dictionary',
                        '--input', str(source), '--output', str(output)]
             result = subprocess.run(command, capture_output=True, text=True)

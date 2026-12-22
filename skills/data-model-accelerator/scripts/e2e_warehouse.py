@@ -56,10 +56,10 @@ def sha(path):
 
 def load_source(repo):
     repo = Path(repo)
-    model = lkml.load((repo / 'models/billing.model.lkml').read_text())
+    model = lkml.load((repo / 'models/billing.model.lkml').read_text(encoding='utf-8'))
     if model.get('connection') != FIXTURE_CONNECTION:
         raise FixtureContractError('Looker connection must match the fixed synthetic_billing_snowflake fixture binding')
-    parsed = lkml.load((repo / 'views/invoice_chaos.view.lkml').read_text())
+    parsed = lkml.load((repo / 'views/invoice_chaos.view.lkml').read_text(encoding='utf-8'))
     if len(parsed.get('views', [])) != 1:
         raise FixtureContractError('The bounded case requires exactly one source view')
     view = parsed['views'][0]
@@ -162,7 +162,7 @@ def catalogue_context(case, output, source_snapshot):
     """Generate a fresh SYNTHETIC metadata snapshot; never retimestamp a live export."""
     case, output = Path(case), Path(output)
     original = case / 'input/catalogue/warehouse-catalogue.json'
-    catalogue = json.loads(original.read_text())
+    catalogue = json.loads(original.read_text(encoding='utf-8'))
     if catalogue['origin'] != 'synthetic':
         raise FixtureContractError('This simulator only regenerates synthetic catalogue evidence')
     if catalogue.get('provider') != 'snowflake' or catalogue.get('context', {}).get('platform_instance') != FIXTURE_PLATFORM_INSTANCE:
@@ -170,7 +170,7 @@ def catalogue_context(case, output, source_snapshot):
     scope = catalogue.get('context', {}).get('scope', [])
     if len(scope) != 1 or (scope[0].get('catalog'), scope[0].get('schema')) != ('DMA_SIM', 'BRONZE'):
         raise FixtureContractError('Catalogue scope must be the fixed DMA_SIM.BRONZE fixture namespace')
-    data = json.loads((case / 'input/raw-data.json').read_text())
+    data = json.loads((case / 'input/raw-data.json').read_text(encoding='utf-8'))
     _, _, graph = load_source(case / 'input/repo')
     objects = {o['identity']['name']: o for o in catalogue['objects']}
     if set(objects) != set(RAW.values()):
@@ -178,8 +178,8 @@ def catalogue_context(case, output, source_snapshot):
     if any((o['identity'].get('catalog'), o['identity'].get('schema'), o['identity'].get('name')) not in RAW_RELATIONS
            for o in catalogue['objects']):
         raise FixtureContractError('Normalized catalogue object namespace differs from the source connection binding')
-    native_objects = json.loads((original.parent / 'exports/objects.json').read_text())['rows']
-    native_columns = json.loads((original.parent / 'exports/columns.json').read_text())['rows']
+    native_objects = json.loads((original.parent / 'exports/objects.json').read_text(encoding='utf-8'))['rows']
+    native_columns = json.loads((original.parent / 'exports/columns.json').read_text(encoding='utf-8'))['rows']
     if {r['TABLE_NAME'] for r in native_objects} != set(objects):
         raise FixtureContractError('Native object export differs from normalized catalogue')
     if any((r.get('TABLE_CATALOG'), r.get('TABLE_SCHEMA'), r.get('TABLE_NAME')) not in RAW_RELATIONS
@@ -207,7 +207,7 @@ def catalogue_context(case, output, source_snapshot):
         (output / relative).write_bytes(raw)
     catalogue['captured_at'] = datetime.now(timezone.utc).isoformat()
     path = output / 'warehouse-catalogue.json'
-    path.write_text(json.dumps(catalogue, indent=2) + '\n')
+    path.write_text(json.dumps(catalogue, indent=2) + '\n', encoding='utf-8', newline='\n')
     references = []
     for catalog, schema, name in graph['physical_inputs']:
         obj = objects[name]
@@ -221,7 +221,7 @@ def catalogue_context(case, output, source_snapshot):
                 'catalogue_sha256': sha(path), 'source_snapshot_sha256': source_snapshot,
                 'expected_reference_ids': [r['reference_id'] for r in references], 'references': references}
     binding_path = output / 'catalogue-bindings.json'
-    binding_path.write_text(json.dumps(bindings, indent=2) + '\n')
+    binding_path.write_text(json.dumps(bindings, indent=2) + '\n', encoding='utf-8', newline='\n')
     return path, binding_path, graph
 
 
@@ -346,7 +346,7 @@ def execute_models(connection, target, *, bronze=True):
     for path in sorted(Path(target).glob('*.sql')):
         if not bronze and path.name.startswith('00_'):
             continue
-        for ast in sqlglot.parse(path.read_text(), read='snowflake', error_level=sqlglot.ErrorLevel.RAISE):
+        for ast in sqlglot.parse(path.read_text(encoding='utf-8'), read='snowflake', error_level=sqlglot.ErrorLevel.RAISE):
             ast = _validated_ast(ast.sql(dialect='snowflake'))
             if not isinstance(ast, exp.Create):
                 raise FixtureContractError('Warehouse fixture script must contain only CREATE statements')
@@ -365,7 +365,7 @@ def add_raw(connection, data):
 
 def build(case, data=None):
     case = Path(case)
-    data = data if data is not None else json.loads((case / 'input/raw-data.json').read_text())
+    data = data if data is not None else json.loads((case / 'input/raw-data.json').read_text(encoding='utf-8'))
     validate_raw(data)
     # Fixed connection identity is part of the source contract even when a caller
     # uses build() without first requesting catalogue bindings.
@@ -376,7 +376,7 @@ def build(case, data=None):
     connection.execute('SET enable_external_access=false')
     try:
         # Create bronze first, then load events, then materialize silver/gold.
-        for ast in sqlglot.parse((case / 'target/snowflake/00_bronze.sql').read_text(), read='snowflake'):
+        for ast in sqlglot.parse((case / 'target/snowflake/00_bronze.sql').read_text(encoding='utf-8'), read='snowflake'):
             ast = _validated_ast(ast.sql(dialect='snowflake'))
             if not isinstance(ast, exp.Create):
                 raise FixtureContractError('Bronze fixture script must contain only CREATE statements')

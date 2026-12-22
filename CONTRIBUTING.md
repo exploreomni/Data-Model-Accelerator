@@ -19,6 +19,8 @@ python -m unittest discover -s tests -v
 
 The Hex bootstrap explicitly downloads a checksum-pinned publisher schema; analysis does not fetch it automatically. A lightweight Python 3.12 run can omit optional dependencies, but its skips are coverage gaps. CI also exercises generated models and rejects skips in the full-dependency lane. See [reproduction commands and limits](docs/qualification.md).
 
+For changes to file handling, run the [portable and desktop Windows text checks](docs/windows-encoding.md).
+
 ## Reproduce the hardened Linux CI environment
 
 CI uses Ubuntu 24.04 x86_64 and Python 3.12. In a fresh Linux virtual environment:

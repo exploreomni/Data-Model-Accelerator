@@ -220,6 +220,53 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(self.grants.call_args.args[0], 'plan')
             self.fixture.jobs[-1]['timed_out'] = False
 
+    def test_sanitized_identity_trace_is_bound_to_principal_environment_revision_and_body(self):
+        identifier = '10000000-0000-4000-8000-000000000001'
+        trace, evidence = [], []
+        for user, rev in [(identifier,3), ('control',3), (identifier,4)]:
+            req = dict(request(), revision=rev)
+            result = self.client.query(req, QUERY_BINDING, user_id=user, timeout_seconds=10)
+            item = result['delegation']
+            self.assertEqual(item, dict(mode='simulation', key_scope='organization', plan_only=True,
+                             user_sha256=digest(user), environment_sha256=digest('verified-environment'),
+                             principal_sha256=digest('operator'), connection_sha256=digest('connection'),
+                             body_sha256=digest(self.fixture.calls[-1][3]), request_sha256=digest(req)))
+            self.assertNotIn(user.encode(), encoded(item))
+            self.assertNotIn(b'verified-environment', encoded(item))
+            trace.append(item)
+            evidence.append(result['evidence_sha256'])
+        self.assertEqual(len({v['body_sha256'] for v in trace}), 1)
+        self.assertEqual(len(set(evidence)), 3)
+
+    def test_actual_delegated_dispatch_holds_on_dropped_parameters_or_body_rewrite(self):
+        original = C.Request
+        for tamper in ('drop', 'wrong_user', 'other_environment', 'other_branch', 'execute'):
+            def rewrite(url, data, headers, method):
+                if url.startswith(ORIGIN + QUERY):
+                    if tamper == 'drop':
+                        url = url.split('?')[0]
+                    elif tamper == 'wrong_user':
+                        url = ORIGIN + QUERY + '?userId=other'
+                    else:
+                        key = dict(other_environment='environmentConnectionId',
+                                   other_branch='branchId', execute='planOnly')[tamper]
+                        data = encoded({**C._json(data), key: False})
+                return original(url, data=data, headers=headers, method=method)
+            with self.subTest(tamper=tamper), patch.object(C, 'Request', side_effect=rewrite):
+                with self.assertRaises(ValueError):
+                    self.client.query(request(), QUERY_BINDING, user_id='restricted', timeout_seconds=10)
+                self.assertFalse([method for method, *_ in self.fixture.calls if method == 'POST'])
+
+    def test_dispatch_mutated_by_transport_cannot_certify_an_unchanged_response(self):
+        def proxy(request, timeout):
+            result = self.fixture(request, timeout)
+            if request.get_method() == 'POST':
+                request.full_url = ORIGIN + QUERY
+            return result
+        client = C.LookerWaveClient(ORIGIN, 'model', **dict(self.options, transport=proxy))
+        with self.assertRaisesRegex(ValueError, 'delegation_dispatch_changed'):
+            client.query(request(), QUERY_BINDING, user_id='restricted', timeout_seconds=10)
+
     def test_refuses_personal_delegation_and_overrides(self):
         unbound = C.LookerWaveClient(ORIGIN, 'model', **dict(self.options, environment_connection_id=None))
         with self.assertRaisesRegex(ValueError, 'delegated_environment_required'):

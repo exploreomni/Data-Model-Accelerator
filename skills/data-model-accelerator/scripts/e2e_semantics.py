@@ -124,7 +124,7 @@ def _load_yaml(path):
             return result
 
         UniqueSafeLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, unique_mapping)
-        return yaml.load(Path(path).read_text(), Loader=UniqueSafeLoader)
+        return yaml.load(Path(path).read_text(encoding='utf-8'), Loader=UniqueSafeLoader)
     except (OSError, yaml.YAMLError) as error:
         raise SemanticCompileError(f"Cannot read YAML {path}: {error}") from error
 
@@ -429,7 +429,7 @@ def _looker(repo_path):
     model_names, definition_paths = [], []
     for path in sorted(repo.rglob("*.lkml")):
         try:
-            content = lkml.load(path.read_text())
+            content = lkml.load(path.read_text(encoding='utf-8'))
         except Exception as error:
             raise SemanticCompileError(f"Cannot parse LookML {path}: {error}") from error
         if path.name.endswith(".model.lkml"):
@@ -539,7 +539,7 @@ def _omni(omni_path):
     if views["customers"]["dimensions"].get("customer_key", {}).get("primary_key") is not True:
         raise SemanticCompileError("customers.customer_key must declare its tested primary key")
     try:
-        report = json.loads((root / "report-context.json").read_text())
+        report = json.loads((root / "report-context.json").read_text(encoding='utf-8'))
     except (OSError, json.JSONDecodeError) as error:
         raise SemanticCompileError(f"Cannot read explicit Omni report context: {error}") from error
     compiled = _Model("omni", "invoices", views, topic.get("access_filters"), report, relation=relation)

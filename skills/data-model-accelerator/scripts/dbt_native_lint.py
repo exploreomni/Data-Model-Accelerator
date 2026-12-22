@@ -77,11 +77,11 @@ def lint_native(root, manifest, selection, warehouse, *, executable, execute=Fal
         result['observed_runtime'] = observed_version(version.decode('utf-8'), selected)
         result['runtime_identity_sha256'] = hash_json(identity)
         (work / 'models').mkdir()
-        (work / 'dbt_project.yml').write_text('name: dma_lint\nversion: "1.0"\nconfig-version: 2\nprofile: dma_lint\n')
-        (work / 'profiles.yml').write_text('dma_lint:\n  target: local\n  outputs:\n    local:\n      type: duckdb\n      path: ":memory:"\n')
+        (work / 'dbt_project.yml').write_text('name: dma_lint\nversion: "1.0"\nconfig-version: 2\nprofile: dma_lint\n', encoding='utf-8', newline='\n')
+        (work / 'profiles.yml').write_text('dma_lint:\n  target: local\n  outputs:\n    local:\n      type: duckdb\n      path: ":memory:"\n', encoding='utf-8', newline='\n')
         config = ('[sqlfluff]\ndialect = ' + DIALECTS[warehouse] + '\ntemplater = dbt\nrules = CP01,LT01\n'
                   '[sqlfluff:rules:capitalisation.keywords]\ncapitalisation_policy = upper\n')
-        (work / '.sqlfluff').write_text(config)
+        (work / '.sqlfluff').write_text(config, encoding='utf-8', newline='\n')
         result['configuration_sha256'] = hashlib.sha256(config.encode()).hexdigest()
         names = {}
         for index, item in enumerate(manifest['files']):

@@ -180,11 +180,16 @@ def _hold_reason(cell, decisions, tiers):
     return None
 
 
-def preview(inventory, tracker, config=None):
+def preview(inventory, tracker, config=None, *, guided=False, reviewed_sha256=None):
     validate_inventory(inventory)
     columns, decisions, tiers = _settings(config)
     config = {} if config is None else config
     raw = P.read_bytes(tracker)
+    if (guided and Path(tracker).suffix.lower() in ('.csv', '.tsv')
+            and hashlib.sha256(raw).hexdigest() != reviewed_sha256):
+        review = _local('text_recovery').tracker_review(tracker, raw, config)
+        if review:
+            return review
     headers, rows = _read_tracker(tracker, raw, config, inventory['instance'], columns)
     labels = {tracker_tools.header(h) for h in headers}
     for role, label in (('platform', 'Source platform'), ('constraints', 'Constraints or notes')):

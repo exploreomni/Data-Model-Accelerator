@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_looker_wave_host as H
-from looker_predicates import compare, inspect_plan
+from looker_predicates import compare, inspect_plan, restricted_pair
 from omni_wave_receipt import digest
 
 
@@ -53,6 +53,23 @@ class Predicates(unittest.TestCase):
         with self.assertRaises(ValueError):
             inspect_plan(sql('SELECT * FROM t WHERE '+RULE), [[None]])
 
+    def test_identity_control_must_match_the_same_reads_without_the_restriction(self):
+        protected = ('SELECT id FROM (SELECT id FROM base WHERE ' + RULE + ' AND x=1) AS sub '
+                     'UNION ALL SELECT id FROM base WHERE y=2 AND (' + RULE + ')')
+        baseline = ('SELECT id FROM (SELECT id FROM base WHERE x=1) AS sub '
+                    'UNION ALL SELECT id FROM base WHERE y=2')
+        rules = [[None, RULE, RULE]]
+        proof = restricted_pair(dict(restricted=sql(protected), control=sql(baseline)), rules)
+        self.assertIsNone(proof['reads'][0][0])
+        self.assertEqual(proof['reads'][0][1], proof['reads'][0][2])
+        for unsafe in (protected, baseline.replace('x=1','x=5'), baseline.replace('base','other'),
+                       baseline + ' AND ' + RULE, baseline + ' AND TRUE'):
+            with self.assertRaises(ValueError):
+                restricted_pair(dict(restricted=sql(protected), control=sql(unsafe)), rules)
+        with self.assertRaises(ValueError):
+            restricted_pair(dict(restricted=sql(protected.replace(RULE + ' AND ', '')),
+                                 control=sql(baseline)), rules)
+
     def test_approved_delta_binds_identity_context_and_parameters(self):
         ctx = dict(sha256=digest('wave'))
         controls = {'main':sql(H.RESTRICTED),'branch':sql(H.RESTRICTED)}
@@ -92,7 +109,7 @@ class Predicates(unittest.TestCase):
             self.assertEqual(H.run(plan,data,op)['status'],'blocked',variant)
             self.assertTrue(all(body.get('planOnly') for _,body in op.queries))
 
-    def test_six_governed_cases_keep_raw_evidence_private_and_reject_tampering(self):
+    def _six_cases(self):
         plan, data = H.setup({'sql':'id+0'})
         cases = plan['portfolio']['cases']
         for n in range(2,6):
@@ -103,7 +120,7 @@ class Predicates(unittest.TestCase):
             data['prior'][key] = digest(key)
         plan['looker_regression'] = H.F.scope(plan['portfolio'])
         for n,case in enumerate(cases):
-            topic = 'topic'+str(n//2)
+            topic = ('contracts','maintenance_requests','lead_contracts')[n//2]
             key = case['case_id']
             req = data['requests'][key]
             query = req['binding']['query']
@@ -114,6 +131,59 @@ class Predicates(unittest.TestCase):
             plan['looker_regression']['bindings'][key].update(fields=['base.id'],views=['base'],topics=[topic],
                                                               case_sha256=digest(case))
         data.update(portfolio=deepcopy(plan['portfolio']),bindings=deepcopy(plan['looker_regression']['bindings']))
+        return plan, data
+
+    def test_all_six_cases_replay_delegation_for_both_identities_and_revisions(self):
+        plan, data = self._six_cases()
+        changes = {}
+        topics = ('contracts','maintenance_requests','lead_contracts')
+        for topic in topics:
+            key = topic + '.topic'
+            definition = dict(base_view='base', joins={})
+            for layer in ('authored','resolved'):
+                plan['baseline'][layer][key] = json.dumps(definition)
+            changes[key] = json.dumps(dict(definition, access_filters=[dict(field='base.id')]))
+        plan.update(changes=changes, resolved_changes=deepcopy(changes))
+        for incomplete in (False, True):
+            op = H.Operator(plan)
+            op.access = 'restricted_plan'
+            original = op.policy
+            def policy(ctx, impact):
+                value = original(ctx, impact)
+                for topic, rule in value['access'].items():
+                    pins = rule.pop('expected')
+                    rule.pop('case_id')
+                    rule['cases'] = {k:deepcopy(pins) for k, item in data['bindings'].items()
+                                     if topic in item['topics']}
+                    if incomplete and topic == topics[0]:
+                        rule['cases'].popitem()
+                return value
+            op.policy = policy
+            receipt = H.run(plan, data, op)
+            if incomplete:
+                self.assertEqual(receipt['status'], 'blocked')
+                self.assertEqual(receipt['finding'], 'wave.restricted_case_coverage')
+                continue
+            self.assertEqual(receipt['status'], 'regression_verified', receipt.get('finding'))
+            proof = receipt['regression']['governance']
+            self.assertEqual(set(proof['access']), set(topics))
+            self.assertEqual(proof['governance_plan_calls'], 36)
+            self.assertEqual(receipt['regression']['data_calls'], 0)
+            private = op.store[digest(proof)]['access']
+            for topic in topics:
+                self.assertEqual(len(private[topic]['cases']), 2)
+                for key, sides in private[topic]['cases'].items():
+                    for side in ('main','branch'):
+                        pair = sides[side]
+                        self.assertEqual(pair['control']['delegation']['user_sha256'], digest(H.CONTROL))
+                        self.assertEqual(pair['restricted']['delegation']['user_sha256'], digest(H.USER))
+                        self.assertEqual(len(private[topic]['checks'][key][side]['reads'][0][0]), 64)
+            for text in (H.USER, H.CONTROL, H.RESTRICTED, 'test-environment'):
+                self.assertNotIn(text, json.dumps(receipt))
+
+    def test_six_governed_cases_keep_raw_evidence_private_and_reject_tampering(self):
+        plan, data = self._six_cases()
+        cases = plan['portfolio']['cases']
         op = H.Operator(plan)
         op.policy = lambda ctx,impact:dict(context_sha256=ctx['sha256'], access={},new_names={},
                                           cases={c['case_id']:H.predicate(c['case_id']) for c in cases})

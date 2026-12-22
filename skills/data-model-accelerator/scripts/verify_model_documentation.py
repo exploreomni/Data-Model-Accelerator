@@ -43,7 +43,7 @@ def verify(package, artifacts, paths):
         if path is None:
             return None
         try:
-            value = json.loads(path.read_text(), object_pairs_hook=unique_object)
+            value = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique_object)
             versions = {1, 2} if kind == 'data_dictionary' else {1}
             if (not isinstance(value, dict) or type(value.get("schema_version")) is not int
                     or value['schema_version'] not in versions or value.get("kind") != kind):
@@ -63,7 +63,7 @@ def verify(package, artifacts, paths):
         if readable == dpath:
             errors.append("Readable dictionary must be a separate rendering of the canonical JSON")
         try:
-            if not readable.read_text().strip():
+            if not readable.read_text(encoding='utf-8').strip():
                 errors.append("Readable dictionary is empty")
         except (OSError, UnicodeError) as error:
             errors.append("Cannot read dictionary rendering: " + str(error))

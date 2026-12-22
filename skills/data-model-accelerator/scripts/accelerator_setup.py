@@ -16,6 +16,14 @@ import tokenize
 OAA = 'omni-artifact-accelerator'
 DMA = 'data-model-accelerator'
 PROTOCOL = 'omni-start-v1'
+# Setup runs independently of the managed workflow. Keep this portable copy
+# in sync with the managed rule without importing code from inspected skills.
+QA_DEBUG_RULE = (
+    "Never run diagnostics on third-party pages or load scripts from a CDN to debug. "
+    "Use synthetic data only in an approved, isolated offline runner with outbound traffic blocked. "
+    "Require explicit approval for exact version and integrity pins before loading dependencies. "
+    "If unavailable, stop that test and report it unverified. Preserve authorized native Omni App resources and governed QA."
+)
 # Installed roots can contain many other skills. Never discover them by glob.
 OAA_SKILLS = tuple('omni-' + name for name in """
 artifact-accelerator product-owner data-analyst bi-engineer qa-analyst
@@ -745,6 +753,8 @@ def _migration_configuration(result, saved, route, overrides, single, account_pi
         browser = 'unavailable'
     tracker = choices.get('template')
     qa = dict(mode=browser, status='unverified', read_only=True, requires_host_confirmation=True,
+              diagnostics=dict(rule=QA_DEBUG_RULE, execution_authorized=False,
+                               browser_script_injection_allowed=False, host_isolation_verified=False),
               checks=['layout', 'filters', 'displayed_totals', 'tooltips', 'interactions', 'reset'])
     if browser in ('existing', 'setup'):
         qa['next_action'] = ('Confirm the selected tabs in ' + platform + ' and Omni.'

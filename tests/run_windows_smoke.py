@@ -2,10 +2,12 @@
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
+import importlib.util
 from io import StringIO
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import signal
 import subprocess
@@ -17,6 +19,10 @@ import unittest
 
 TESTS = Path(__file__).resolve().parent
 SCRIPTS = TESTS.parent / 'skills/data-model-accelerator/scripts'
+_spec = importlib.util.spec_from_file_location('_dma_smoke_profile', TESTS / 'windows_smoke_profile.py')
+profile = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(profile)
+LINK_REASON = runpy.run_path(str(TESTS / 'windows_test_support.py'))['LINK_REASON']
 VERSION = 'dma_windows_smoke.v1'
 DEFAULT = ('IR', 'SM', 'WB', 'DMA')
 # Test selectors describe candidate evidence, not a declaration of coverage.
@@ -28,7 +34,8 @@ GROUPS = {
             'test_migration_work_log', 'test_looker_migration_assurance', 'test_looker_compiled_evidence',
             'test_modeling_lints'),
     'PHASE2': ('test_looker_wave_client', 'test_looker_wave_host', 'test_looker_wave_index',
-               'test_looker_predicates', 'test_looker_branch_audit', 'test_windows_smoke'),
+               'test_looker_predicates', 'test_looker_branch_audit', 'test_looker_branch_check', 'test_looker_branch_review',
+               'test_windows_smoke', 'test_windows_smoke_profile'),
 }
 REQUIREMENTS = {
     **{f'IR-{i}': ('test_looker_model_impact',) for i in (1, 2, 3)},
@@ -48,10 +55,20 @@ REQUIREMENTS = {
     'GV-1': ('test_looker_wave_host', 'test_looker_predicates'),
     'GV-2': ('test_looker_branch_audit', 'test_looker_wave_client'),
     'WT-7': ('test_engagement_stages', 'test_looker_compiled_evidence', 'test_windows_smoke'),
+    'RT-1': ('test_looker_branch_check',),
+    'RT-3': ('test_windows_smoke', 'test_windows_smoke_profile', 'test_engagement_stages', 'test_modeling_lints'),
+    'RT-6': ('test_looker_branch_review', 'test_looker_branch_audit', 'test_looker_wave_client'),
+    'EN-9': ('test_windows_smoke',),
+    'RT-5': ('test_looker_branch_check', 'test_looker_wave_host', 'test_looker_wave_client', 'test_looker_predicates'),
     'WT-8': ('test_windows_smoke',),
+    'EN-3': ('test_text_encoding',),
+    'EN-5': ('test_text_encoding',),
+    'EN-2': ('test_product_encoding',),
+    'EN-7': ('test_text_recovery',),
+    'EN-8': ('test_text_recovery',),
 }
 SUITES = {**GROUPS, **REQUIREMENTS}
-KNOWN = tuple(dict.fromkeys(module for group in GROUPS.values() for module in group))
+KNOWN = tuple(dict.fromkeys(module for group in SUITES.values() for module in group))
 BUDGET = 600
 SIGNING = 'Optional cryptography dependency is required for signed review tests'
 YAML = 'Optional YAML parser unavailable'
@@ -81,7 +98,6 @@ def selection(groups):
 
 
 def skip_status(key, reason):
-    from windows_test_support import LINK_REASON
     module, _, name = key.rpartition('.')
     if ((module == 'test_engagement_stages.StageTests' and reason == SIGNING and name in SIGNING_CASES)
             or (module == 'test_modeling_lints.ModelingLintTests' and reason == YAML and name in YAML_CASES)):
@@ -110,12 +126,12 @@ def run_module(name):
                   or any(s['status'] == 'unexpected_skip' for s in skipped))
     passed = result.testsRun - len(skipped) - len(set(failed + errored)) - len(result.expectedFailures)
     status = ('ERROR' if errors else 'FAILED' if failures else 'INCOMPLETE' if incomplete
-              else 'PENDING' if skipped else 'PASSED')
+              else 'PENDING' if any(s['status'] == 'runtime_pending' for s in skipped) else 'PASSED')
     return dict(module=name, status=status, discovered=count, executed=result.testsRun - len(skipped),
                 passed=max(0, passed), failed=failed, errors=errored, skipped=skipped)
 
 
-def _windows(args, env, root, timeout):
+def _windows(args, env, root, timeout, activation=None):
     sys.path.insert(0, str(SCRIPTS))
     import windows_files
     import windows_process
@@ -125,29 +141,63 @@ def _windows(args, env, root, timeout):
     system = Path(os.environ['SYSTEMROOT']) / 'System32'
     env.update(PATH=os.pathsep.join(dict.fromkeys([str(system)] + ([str(Path(git).parent)] if git else []))),
                WINDIR=str(system.parent), USERPROFILE=str(work), TEMP=str(work), TMP=str(work),
-               HOME=str(work), LOCALAPPDATA=str(work))
+               HOME=str(work), LOCALAPPDATA=str(work), TMPDIR=str(work))
     try:
+        pin = (activation['scope']['runtime']['executable_sha256'] if activation
+               else sha256(Path(args[0]).read_bytes()).hexdigest())
         return windows_process.run(args, env=env, cwd=work, timeout=timeout, max_stdout=1024*1024,
-                                   max_stderr=1024*1024, expected_sha256=sha256(Path(args[0]).read_bytes()).hexdigest())
+                                   max_stderr=1024*1024, expected_sha256=pin, input_bytes=_payload(activation))
     except windows_process.ProcessError as exc:
         if str(exc) == 'windows_process.timeout':
             raise subprocess.TimeoutExpired(args, timeout) from None
         raise
 
 
+def _payload(activation):
+    return json.dumps(activation, allow_nan=False).encode('utf-8') if activation else None
+
+
+def _profile_child(name):
+    # Invoked only by the trusted parent's approved run. There is no CLI
+    # switch to load a profile, no startup hook, and no shared site path.
+    packet = json.loads(sys.stdin.buffer.read(65537))
+    scope = packet['scope']
+    profile.need(name in profile.MODULES and name in scope['modules'] and
+                 set(scope['modules']) <= set(KNOWN), 'profile_scope')
+    with profile.verified(packet['directory'], scope, packet['grant']):
+        report = run_module(name)
+    print(json.dumps(report))
+    return exit_code(report['status'])
+
+
+def _arguments(name, approved):
+    prefix = [sys.executable, '-I', '-S', '-B']
+    if sys.platform == 'win32':
+        prefix += ['-X', 'utf8']
+    runner = str(Path(__file__).resolve())
+    if approved:
+        child = 'import runpy,sys; sys.exit(runpy.run_path(sys.argv[1])["_profile_child"](sys.argv[2]))'
+        return prefix + ['-c', child, runner, name]
+    return prefix + [runner, '--module', name]
+
+
 def isolated(name, timeout):
-    args = [sys.executable, '-I', '-S', '-B', str(Path(__file__).resolve()), '--module', name]
+    return _isolated(name, timeout, None)
+
+
+def _isolated(name, timeout, activation):
+    args = _arguments(name, activation is not None)
     with tempfile.TemporaryDirectory(prefix='dma-') as td:
         root = Path(td).resolve()
         env = dict(HOME=str(root), TMPDIR=str(root), PATH=os.defpath, GIT_CONFIG_NOSYSTEM='1',
                    GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT='0')
         if sys.platform == 'win32':
-            result = _windows(args, env, root, timeout)
+            result = _windows(args, env, root, timeout, activation)
         else:
-            with subprocess.Popen(args, env=env, cwd=root, start_new_session=True, stdin=subprocess.DEVNULL,
+            with subprocess.Popen(args, env=env, cwd=root, start_new_session=True, stdin=subprocess.PIPE if activation else subprocess.DEVNULL,
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
                 try:
-                    stdout, _ = child.communicate(timeout=timeout)
+                    stdout, _ = child.communicate(input=_payload(activation), timeout=timeout)
                 except (KeyboardInterrupt, subprocess.TimeoutExpired):
                     try:
                         os.killpg(child.pid, signal.SIGKILL)
@@ -169,6 +219,42 @@ def exit_code(status):
     return {'PASSED': 0, 'PENDING': 0, 'INCOMPLETE': 2, 'ERROR': 1, 'FAILED': 1}[status]
 
 
+def _pending(modules):
+    return {
+        dep: sorted(prefix + '.' + method for method in methods)
+        for dep, prefix, methods in (
+            ('cryptography', 'test_engagement_stages.StageTests', SIGNING_CASES),
+            ('pyyaml', 'test_modeling_lints.ModelingLintTests', YAML_CASES))
+        if prefix.partition('.')[0] in modules
+    }
+
+
+def _holds(pending, reason, action, scope=None):
+    try:
+        pins = profile.locks()
+    except (OSError, ValueError):
+        pins = {}
+    closure = {'cryptography': ('cryptography', 'cffi', 'pycparser'), 'pyyaml': ('pyyaml', 'sqlglot')}
+    return [dict(dependency=name, version=pins.get(name, (None,))[0], profile=profile.PROFILE,
+                 required_versions={dep: pins.get(dep, (None,))[0] for dep in closure[name]},
+                 availability=profile.visibility(name), reason=reason, next_action=action,
+                 wheel_sha256=scope['wheels'][name]['sha256'] if scope else None, tests=cases)
+            for name, cases in pending.items() if cases]
+
+
+def _coverage(results):
+    pending, platform = {}, []
+    for result in results:
+        for row in result.get('skipped', []):
+            if row['status'] == 'runtime_pending':
+                name = 'cryptography' if row['reason'] == SIGNING else 'pyyaml'
+                pending.setdefault(name, []).append(row['case'])
+            elif row['status'] == 'platform_skipped':
+                platform.append(dict(**row, verified=False, next_action='rerun_on_link_capable_worker'))
+    return dict(dependency_holds=_holds(pending, 'runtime_pending', 'review_smoke_profile'),
+                platform_holds=platform)
+
+
 def run(groups, *, launch=isolated, emit=print):
     modules = selection(groups)
     results = []
@@ -187,6 +273,13 @@ def run(groups, *, launch=isolated, emit=print):
             report = dict(module=name, status='TIMEOUT')
         except (OSError, ValueError, KeyError, RuntimeError):
             report = dict(module=name, status='ERROR', reason='launcher_or_cleanup_error')
+        if report.get('status') in ('PASSED', 'PENDING'):
+            for skipped in report.get('skipped', []):
+                expected = skip_status(skipped['case'], skipped['reason'])
+                if (expected == 'unexpected_skip' or skipped['status'] != expected
+                        or not skipped['case'].startswith(name + '.')):
+                    report['status'] = 'INCOMPLETE'
+                    skipped.update(reason='unexpected', status='unexpected_skip')
         report['seconds'] = round(monotonic() - before, 3)
         results.append(report)
         emit(json.dumps(report, sort_keys=True), flush=True)
@@ -207,17 +300,101 @@ def run(groups, *, launch=isolated, emit=print):
                    runtime_pending=sum(item['status'] == 'runtime_pending' for r in results for item in r.get('skipped', [])),
                    platform_skipped=sum(item['status'] == 'platform_skipped' for r in results for item in r.get('skipped', [])),
                    skipped=sum(len(r.get('skipped', [])) for r in results))
+    summary.update(_coverage(results))
     incomplete = unrun or not results or elapsed >= BUDGET or statuses & {'INCOMPLETE', 'INTERRUPTED', 'TIMEOUT'}
     summary['status'] = ('INCOMPLETE' if incomplete else 'FAILED' if statuses & {'FAILED', 'ERROR'}
-                         else 'PENDING' if 'PENDING' in statuses else 'PASSED')
+                         else 'PENDING' if 'PENDING' in statuses or summary['runtime_pending'] else 'PASSED')
     emit(json.dumps(summary, sort_keys=True), flush=True)
     return summary
+
+
+def approved_run(groups, wheelhouse, approve):
+    """Host API only. The trusted operator authenticates the exact scope and worker."""
+    groups = tuple(groups)
+    modules = selection(groups)
+    profile.need(set(modules).intersection(profile.MODULES) and callable(approve), 'approval_required')
+    scope = profile.review(wheelhouse, modules)[0]
+    try:
+        grant = approve(json.loads(json.dumps(scope)))
+    except Exception:
+        raise profile.Hold('approval_unavailable') from None
+    if grant is None or type(grant) is dict and grant.get('decision') == 'declined':
+        raise profile.Hold('approval_declined')
+    profile.check_grant(scope, grant)
+    if not runpy.run_path(str(TESTS.parent / 'scripts/check_text_encoding.py'))['scan']()['passed']:
+        raise profile.Hold('encoding_gate_failed')
+    profile.need(profile.review(wheelhouse, modules)[0] == scope, 'profile_changed')
+    packet = dict(directory=str(Path(wheelhouse).absolute()), scope=scope,
+                  grant={k: grant[k] for k in ('reference', 'decision', 'scope_sha256', 'expires_at')})
+    def launch(module, timeout):
+        if module not in profile.MODULES:
+            return isolated(module, timeout)
+        profile.check_grant(scope, grant)
+        return _isolated(module, timeout, packet)
+    return run(groups, launch=launch, emit=lambda *args, **kwargs: None)
+
+
+def profile_step(groups, *, wheelhouse=None, approve=None):
+    """Chat-safe status. Never call a credential, package manager or shared interpreter."""
+    groups = tuple(groups)
+    modules = selection(groups)
+    pending = _pending(modules)
+    base = dict(profile=profile.PROFILE, authorizes_write=False, platform_holds=[], choices=['Continue without optional coverage'])
+    if not pending:
+        return dict(base, status='PENDING', dependency_holds=[], next_action='select_dma',
+                    message='Select the signing and YAML checks to review this profile.')
+    reason = 'missing_wheel_folder'
+    try:
+        profile.runtime()
+        profile.locks()
+        if wheelhouse is not None:
+            if approve is not None:
+                summary = approved_run(groups, wheelhouse, approve)
+                passed = summary['status'] == 'PASSED'
+                return dict(base, status=summary['status'], dependency_holds=summary['dependency_holds'],
+                            platform_holds=summary['platform_holds'], passed=summary['passed'],
+                            executed=summary['executed'], skipped=summary['skipped'],
+                            next_action='review_results' if passed else 'review_remaining_checks',
+                            message='Review the smoke results. Skipped capabilities remain unverified.')
+            scope = profile.review(wheelhouse, modules)[0]
+            return dict(base, status='REVIEW', next_action='request_exact_profile_approval',
+                        dependency_holds=_holds(pending, 'approval_required', 'review_profile', scope),
+                        wheels=scope['wheels'], scope_sha256=profile.digest(scope),
+                        choices=['Review the isolated profile', *base['choices']],
+                        message='The local signing and YAML packages match the reviewed pins. Review them before use.')
+    except profile.Hold as exc:
+        reason = str(exc)
+    except (OSError, ValueError, KeyError, TypeError, profile.BadZipFile):
+        reason = 'profile_unverified'
+    if reason in ('python312_required', 'private_venv_required', 'isolated_runner_required'):
+        action, message = 'prepare_isolated_python312', 'These checks need an isolated Python 3.12 virtual environment.'
+    elif reason.startswith('approval'):
+        action, message = 'keep_pending', 'The optional checks remain pending without current approval.'
+    elif reason == 'encoding_gate_failed':
+        action, message = 'review_encoding_checks', 'Resolve the text encoding checks before using this profile.'
+    else:
+        action, message = 'review_local_wheels', 'Ask the operator to verify the complete local package set.'
+    return dict(base, status='PENDING', reason=reason, next_action=action,
+                dependency_holds=_holds(pending, reason, action), message=message)
+
+
+def checked_run(groups):
+    # Run once in the parent. EN-5 already checks the tree inside its conformance suite.
+    if 'test_text_encoding' not in selection(groups):
+        lint = runpy.run_path(str(TESTS.parent / 'scripts/check_text_encoding.py'))
+        report = lint['scan']()
+        print(json.dumps(dict(check='EN-5', status='PASSED' if report['passed'] else 'FAILED', **report)), flush=True)
+        if not report['passed']:
+            return 1
+    return exit_code(run(groups)['status'])
 
 
 def main():
     parser = argparse.ArgumentParser(description='DMA Windows offline smoke, ' + VERSION)
     parser.add_argument('groups', nargs='*', help='IR SM WB DMA (default), PHASE2, or selected requirement IDs')
     parser.add_argument('--list', action='store_true', help='print the versioned test map')
+    parser.add_argument('--dependency-status', action='store_true', help='review optional runtime requirements only')
+    parser.add_argument('--profile-wheels', type=Path, help='inspect local wheels only, requires --dependency-status')
     parser.add_argument('--module', choices=KNOWN, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.list:
@@ -226,13 +403,18 @@ def main():
         return 0
     if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
         parser.error('use python -I -S -B tests/run_windows_smoke.py')
+    if args.module and (args.dependency_status or args.profile_wheels) or args.profile_wheels and not args.dependency_status:
+        parser.error('profile inspection requires --dependency-status only')
     if args.module:
         result = run_module(args.module)
         print(json.dumps(result))
         return exit_code(result['status'])
     if any(group not in SUITES for group in args.groups):
         parser.error('unknown selector, use --list')
-    return exit_code(run(args.groups or DEFAULT)['status'])
+    if args.dependency_status:
+        print(json.dumps(profile_step(args.groups or DEFAULT, wheelhouse=args.profile_wheels), sort_keys=True))
+        return 0
+    return checked_run(args.groups or DEFAULT)
 
 
 if __name__ == '__main__':

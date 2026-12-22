@@ -118,8 +118,8 @@ def mutation(raw,kind):
 
 if __name__=='__main__':
  parser=argparse.ArgumentParser();parser.add_argument('--input',required=True);parser.add_argument('--params',default='{}');parser.add_argument('--mutation');parser.add_argument('--output',required=True);args=parser.parse_args()
- raw=json.loads(Path(args.input).read_text());raw=mutation(raw,args.mutation) if args.mutation else raw
+ raw=json.loads(Path(args.input).read_text(encoding='utf-8'));raw=mutation(raw,args.mutation) if args.mutation else raw
  try:output={'status':'passed','result':evaluate(raw,json.loads(args.params))}
  except InvalidInput as error:output={'status':'failed','error_type':type(error).__name__,'error':str(error)}
- Path(args.output).write_text(json.dumps(output,indent=2)+'\n')
+ Path(args.output).write_text(json.dumps(output,indent=2)+'\n', encoding='utf-8', newline='\n')
  raise SystemExit(0 if output['status']=='passed' else 2)

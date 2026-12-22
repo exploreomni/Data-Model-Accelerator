@@ -11,7 +11,7 @@ import json
 import time
 
 from looker_regression import _plan
-from looker_predicates import compare as compare_predicates
+from looker_predicates import compare as compare_predicates, restricted_pair
 from looker_wave_index import FolderManifest, LookerWaveIndex
 from omni_wave_receipt import checked_looker_scope, checked_target, digest, hashed, looker_selection, names, need
 
@@ -50,11 +50,12 @@ def _private_inputs(plan, material, mode):
 class LookerWaveHost:
     """One instance per prepared wave. Bind the client, operator and OAA input in trusted code."""
 
-    def __init__(self, plan, client, operator, inputs, *, release_host=None, index=None):
+    def __init__(self, plan, client, operator, inputs, *, release_host=None, index=None, budget_deadline=None):
         self.plan = deepcopy(plan)
         self.client, self.operator = client, operator
         self.mode = client.mode
         self.release_host = release_host
+        self._budget_deadline = budget_deadline
         self.index = index if index is not None else getattr(operator, 'wave_index', None)
         if self.index is None and (hasattr(operator, 'manifest_page') or hasattr(operator, 'manifest_scope')):
             self.index = LookerWaveIndex()
@@ -85,6 +86,10 @@ class LookerWaveHost:
         self._main_revision = None
 
     def set_wave_deadline(self, deadline):
+        # A guided check starts its budget before collecting the snapshots.
+        # Beginning regression must not restore time already spent on reads.
+        if self._budget_deadline is not None:
+            deadline = min(deadline, self._budget_deadline)
         need(self._deadline is None and time.monotonic() < deadline, 'looker_time_budget')
         self._deadline = deadline
         self.client.wave_deadline = deadline
@@ -236,13 +241,15 @@ class LookerWaveHost:
         binding, user_id = self._binding(key)
         return self.client.query(request, binding, timeout_seconds=timeout_seconds, user_id=user_id)
 
-    def _probe(self, key, side, user_id, expected):
-        ctx = self._context
+    def _probe_request(self, key, side, ctx):
         target = dict(ctx['target'])
         if side == 'main':
             target['branch_id'] = None
-        request = dict(context_sha256=ctx['sha256'], target=target, revision=ctx[side+'_revision'],
-                       case=deepcopy(self.cases[key]), phase='plan', planOnly=True)
+        return dict(context_sha256=ctx['sha256'], target=target, revision=ctx[side+'_revision'],
+                    case=deepcopy(self.cases[key]), phase='plan', planOnly=True)
+
+    def _probe(self, key, side, user_id, expected):
+        request = self._probe_request(key, side, self._context)
         remaining = self._deadline - time.monotonic()
         need(remaining > 0 and hashed(expected), 'looker_access_plan_required')
         self._plans += 1
@@ -252,12 +259,58 @@ class LookerWaveHost:
              and value['request_sha256'] == digest(request) and hashed(value['evidence_sha256'])
              and _plan(value) == expected and time.monotonic() <= self._deadline,
              'looker_access_plan_mismatch')
+        if self.mode == 'qualified_host' or 'delegation' in value:
+            self._delegation(value, request, digest(user_id))
         return value
 
-    def _access(self, topic, rule, checked_context=None):
-        context = (checked_context or self._context)['sha256']
+    def _protected_cases(self, topic):
+        return {key for key, item in self.plan['looker_regression']['bindings'].items()
+                if topic in item['topics']}
+
+    def _delegation(self, value, request, user_sha256):
+        trace = value.get('delegation', {})
+        need(self.client.environment_connection_id is not None
+             and trace.get('mode') == self.mode and trace.get('key_scope') == 'organization'
+             and trace.get('plan_only') is True and trace.get('user_sha256') == user_sha256
+             and trace.get('environment_sha256') == digest(self.client.environment_connection_id)
+             and trace.get('principal_sha256') == digest(self.client.principal_id)
+             and trace.get('connection_sha256') == digest(self.client.connection_id)
+             and trace.get('request_sha256') == value['request_sha256'] == digest(request)
+             and hashed(trace.get('body_sha256')) and hashed(user_sha256),
+             'restricted_delegation_unverified')
+        return trace['body_sha256']
+
+    def _identity_pair(self, key, rule, pins, side, ctx, saved):
+        """Authenticate both plans on one case, one revision and one population."""
+        request = self._probe_request(key, side, ctx)
+        pair = {}
+        bodies = set()
+        for name, identity in (('control','control_id'), ('restricted','user_id')):
+            value = (self._probe(key, side, rule[identity], pins[name]) if saved is None
+                     else saved[side][name])
+            need(value['http_status'] == 200 and value['complete'] is True
+                 and _plan(value) == pins[name], 'restricted_plan_changed')
+            pair[name] = value
+            bodies.add(self._delegation(value, request, digest(rule[identity])))
+        need(len(bodies) == 1, 'restricted_population_changed')
+        return pair
+
+    def _access(self, topic, rule, paths, *, checked_context=None, retained=None):
+        ctx = checked_context or self._context
+        context = ctx['sha256']
         need(rule['topic'] == topic and rule['context_sha256'] == context
              and isinstance(rule['user_id'], str) and rule['user_id'].strip(), 'restricted_identity_required')
+        # The context digest covers both revisions. Reject conflicting explicit
+        # pins too, including on a resumed merge.
+        for name in ('main_revision','branch_revision'):
+            need(name not in rule or rule[name] == ctx[name], 'restricted_revision_changed')
+        if 'environment_connection_id' in rule:
+            need(rule['environment_connection_id']
+                 and rule['environment_connection_id'] == self.client.environment_connection_id,
+                 'restricted_environment_changed')
+        keys = self._protected_cases(topic)
+        need(keys and keys <= paths.keys() and all(type(paths[k]) is dict for k in keys),
+             'looker_access_path_required')
         kind = rule['kind']
         if kind == 'manual':
             checked = date.fromisoformat(rule['checked_on'])
@@ -270,21 +323,40 @@ class LookerWaveHost:
                  'restricted_manual_unverified')
             detail = deepcopy(rule)
         else:
-            need(kind == 'restricted_plan' and rule['control_id'] != rule['user_id']
-                 and isinstance(rule['control_id'], str) and rule['control_id'].strip(),
+            need(kind == 'restricted_plan' and isinstance(rule['control_id'], str)
+                 and rule['control_id'].strip() and rule['control_id'].casefold() != rule['user_id'].casefold(),
                  'restricted_control_required')
-            key = rule['case_id']
-            need(self.inputs['requests'][key]['binding']['query'].get('join_paths_from_topic_name') == topic,
-                 'restricted_case_topic')
-            checked, detail = _today(), {'policy': deepcopy(rule), 'plans': {}}
-            for side in ('main', 'branch'):
-                pins = rule['expected'][side]
-                # Independent approved full SQL + parameter fingerprints capture both
-                # allowed and denied populations. Two unrestricted plans cannot qualify.
-                need(pins['restricted'] != pins['control'], 'restricted_control_matches')
-                detail['plans'][side] = {
-                    name: self._probe(key, side, rule[identity], pins[name])
-                    for name, identity in (('control','control_id'), ('restricted','user_id'))}
+            if 'checked_on' in rule or 'expires_on' in rule:
+                need(date.fromisoformat(rule['checked_on']) <= _today() <= date.fromisoformat(rule['expires_on']),
+                     'restricted_evidence_expired')
+            multi = 'cases' in rule
+            need(not multi or not {'case_id','expected'}.intersection(rule), 'restricted_case_ambiguous')
+            expected = rule['cases'] if multi else {rule['case_id']: rule['expected']}
+            need(type(expected) is dict and set(expected) == keys, 'restricted_case_coverage')
+            checked = _today()
+            detail = dict(policy=deepcopy(rule), probes={}, checks={})
+            for key in sorted(keys):
+                probe = paths[key]
+                need(self.inputs['requests'][key]['binding']['query'].get('join_paths_from_topic_name') == topic
+                     and probe['case_id'] == key and probe['user_id'] == rule['user_id'],
+                     'restricted_case_topic')
+                detail['probes'][key] = deepcopy(probe)
+                checks = detail['checks'][key] = {}
+                saved = None
+                if checked_context is not None:
+                    saved = retained['cases'][key] if multi else retained['plans']
+                    need(type(saved) is dict, 'restricted_evidence_changed')
+                plans = {}
+                for side in ('main', 'branch'):
+                    pins = expected[key][side]
+                    need(pins['restricted'] == probe[side]['plan_sha256']
+                         and pins['restricted'] != pins['control'], 'restricted_control_matches')
+                    plans[side] = self._identity_pair(key, rule, pins, side, ctx, saved)
+                    checks[side] = restricted_pair(plans[side], probe[side]['predicates'])
+                if multi:
+                    detail.setdefault('cases', {})[key] = plans
+                else:
+                    detail['plans'] = plans
         return dict(topic=topic, context_sha256=context, kind=kind, checked_on=checked.isoformat(),
                     user_sha256=digest(rule['user_id']), evidence_sha256=digest(detail)), detail
 
@@ -334,9 +406,6 @@ class LookerWaveHost:
         need(policy['context_sha256'] == context['sha256']
              and set(policy['access']) == set(impact['access_topics'])
              and set(policy['new_names']) == additions, 'looker_policy_incomplete')
-        access, details = {}, {}
-        for topic, rule in policy['access'].items():
-            access[topic], details[topic] = self._access(topic, rule)
         initial = sorted(self.cases.keys() - self.inputs['prior'].keys())
         selected = looker_selection(self.plan, impact, initial)
         sensitive = {key for key,binding in scope['bindings'].items()
@@ -344,6 +413,9 @@ class LookerWaveHost:
         required = set(selected['candidates']) | sensitive
         paths = policy.get('cases', {})
         need(type(paths) is dict and set(paths) == required, 'looker_predicate_coverage')
+        access, details = {}, {}
+        for topic, rule in policy['access'].items():
+            access[topic], details[topic] = self._access(topic, rule, paths)
         predicates = dict(cases={}, new_names={})
         if supplement is not None:
             predicates['supplement'] = supplement
@@ -385,17 +457,40 @@ class LookerWaveHost:
 
     def verify_restricted(self, context, proof):
         need(context['request_sha256'] == digest(self.plan)
-             and context['sha256'] == proof['context_sha256'], 'restricted_context_changed')
+             and context['sha256'] == proof['context_sha256']
+             and digest({k:v for k,v in context.items() if k != 'sha256'}) == context['sha256'],
+             'restricted_context_changed')
         self.verify_private(proof)
         stored = self.operator.recall(digest(proof))
         for topic, record in proof['access'].items():
             detail = stored['access'][topic]
             need(record['evidence_sha256'] == digest(detail), 'restricted_evidence_changed')
+            cases = stored['predicates']['cases']
             if record['kind'] == 'manual':
-                need(self._access(topic, detail, context)[0] == record, 'restricted_manual_changed')
+                # The observation proves AC-2 only. AC-1 still needs a pinned
+                # predicate for every protected read on both revisions.
+                for key in self._protected_cases(topic):
+                    pair = cases[key]
+                    for side in ('main', 'branch'):
+                        reads = pair['checked'][side]['reads']
+                        value = pair['plans'][side]
+                        need(reads and len(reads) == len(value['statements'])
+                             and all(any(hashed(v) for v in job) for job in reads),
+                             'looker_access_path_required')
+                        if self.mode == 'qualified_host' or 'delegation' in value:
+                            self._delegation(value, self._probe_request(key, side, context),
+                                             value['delegation']['user_sha256'])
+                need(self._access(topic, detail, cases, checked_context=context)[0] == record,
+                     'restricted_manual_changed')
             else:
-                need(record['checked_on'] == _today().isoformat()
-                     and self.operator.verify_plan(context, deepcopy(detail)) == digest(detail),
+                # Re-verify the exact retained requests, population, predicate
+                # evidence and approvals without issuing a query on resume.
+                refreshed, _ = self._access(topic, detail['policy'], detail['probes'],
+                                            checked_context=context, retained=detail)
+                need(record == refreshed and all(
+                    cases[k]['probe_sha256'] == digest(probe) and cases[k]['checked'] == detail['checks'][k]
+                    for k, probe in detail['probes'].items())
+                     and self.operator.verify_plan(deepcopy(context), deepcopy(detail)) == digest(detail),
                      'restricted_plan_unverified')
         return True
 

@@ -46,7 +46,7 @@ def verify(manifest_path, stage="local"):
         return ["Manifest must not be a symlink"]
     root = manifest_path.parent.resolve()
     try:
-        package = json.loads(manifest_path.read_text(), object_pairs_hook=unique_object)
+        package = json.loads(manifest_path.read_text(encoding='utf-8'), object_pairs_hook=unique_object)
     except (OSError, ValueError) as exc:
         return ["Cannot read manifest: " + str(exc)]
     if not isinstance(package, dict):
@@ -167,7 +167,7 @@ def verify(manifest_path, stage="local"):
             helper = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(helper)
             catalogue_path, bindings_path = artifact_paths[cid], artifact_paths[bid]
-            catalogue = json.loads(catalogue_path.read_text(), object_pairs_hook=unique_object)
+            catalogue = json.loads(catalogue_path.read_text(encoding='utf-8'), object_pairs_hook=unique_object)
             evidence_paths = {artifact_paths[aid] for aid, artifact in by_id.items()
                               if artifact.get("role") == "catalogue_evidence" and aid in artifact_paths}
             for extraction in catalogue["extractions"]:

@@ -2,10 +2,14 @@
 import csv
 import json
 from pathlib import Path
+from runpy import run_path
 import subprocess
 import sys
 import tempfile
 import unittest
+
+_text = run_path(str(Path(__file__).with_name('text_fixtures.py')))
+read_utf8, write_utf8 = _text['read_utf8'], _text['write_utf8']
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts/guided_workflow.py'
 
@@ -17,10 +21,10 @@ class MigrationWorkbookTests(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.repo = self.root / 'input'
         self.repo.mkdir()
-        (self.repo / 'orders.sql').write_text('select 1 as order_id')
+        write_utf8(self.repo / 'orders.sql', 'select 1 as order_id')
         self.run_dir = self.root / 'run'
         self.inventory = self.root / 'source-inventory.json'
-        self.inventory.write_text(json.dumps({'platform': 'Source BI', 'instance': 'source-1', 'scope': 'workspace',
+        write_utf8(self.inventory, json.dumps({'platform': 'Source BI', 'instance': 'source-1', 'scope': 'workspace',
             'coverage': 'partial', 'captured_at': '2026-01-01T00:00:00Z',
             'assets': [{'asset_type': 'dashboard', 'asset_id': '007', 'title': 'Order summary'},
                        {'asset_type': 'report', 'asset_id': '007', 'title': 'Legacy report'}]}))
@@ -55,10 +59,10 @@ class MigrationWorkbookTests(unittest.TestCase):
         for change in (dict(source_platform='tableau'), dict(method='importer'), dict(treatment='redesign'),
                        dict(coordinator='dma'), dict(allow_warehouse_changes=True), dict(pilot_review='unknown'),
                        dict(assets=route['assets'] + [dict(asset_type='workbook', asset_id='008')])):
-            path.write_text(json.dumps(dict(route, **change)))
+            write_utf8(path, json.dumps(dict(route, **change)))
             self.cli('start', '--repo', self.repo, '--migration-route', path, failure='Keep the Sigma pilot')
-        path.write_text(json.dumps(route))
-        self.inventory.write_text('This unrelated inventory must never be opened.')
+        write_utf8(path, json.dumps(route))
+        write_utf8(self.inventory, 'This unrelated inventory must never be opened.')
         state = self.start('migration', '--migration-route', path, *self.source_args)
         self.assertNotIn('migration_workbook', state)
         self.assertEqual(state['migration_route']['pilot_review'], route['pilot_review'])
@@ -71,7 +75,7 @@ class MigrationWorkbookTests(unittest.TestCase):
         self.act('observe', *self.source_args, failure='Record migration intent')
         self.cli('answer', '--set', 'engagement_type=migration')
         self.act('create', failure='Capture the previous platform inventory')
-        self.inventory.write_text('{"platform":"Omni","connection":"ready"}')
+        write_utf8(self.inventory, '{"platform":"Omni","connection":"ready"}')
         self.act('observe', *self.source_args, failure='source_capture_identity_required')
         self.assertNotIn('migration_workbook', self.cli('status'))
 
@@ -84,9 +88,9 @@ class MigrationWorkbookTests(unittest.TestCase):
         self.assertTrue(tracker.is_file() and tracker.is_relative_to(self.run_dir))
         self.assertEqual(self.act('create')['migration_workbook'], created)
         self.assertEqual(self.cli('resume')['migration_workbook'], created)
-        changes = json.loads(self.inventory.read_text())
+        changes = json.loads(read_utf8(self.inventory))
         changes['coverage'] = 'complete'
-        self.inventory.write_text(json.dumps(changes))
+        write_utf8(self.inventory, json.dumps(changes))
         self.act('observe', *self.source_args)
         refreshed = self.act('create')['migration_workbook']
         self.assertNotEqual(refreshed['tracker'], str(tracker))
@@ -103,7 +107,7 @@ class MigrationWorkbookTests(unittest.TestCase):
         tracker.write_text('Source ID,Asset type,Priority tier,Priority order,Scope decision,Business owner,Date migrated\n'
                            '007,dashboard,Tier 1,2,migrate,Analyst,\n', encoding='utf-8')
         config = self.root / 'mapping.json'
-        config.write_text('{"instance":"source-1"}')
+        write_utf8(config, '{"instance":"source-1"}')
         def shared_register(action, *arguments):
             command = [sys.executable, '-I', '-S', '-B', str(SCRIPT.with_name('migration_register.py')),
                        action, '--inventory', str(self.inventory), '--tracker', str(tracker), '--config', str(config)]
@@ -113,20 +117,20 @@ class MigrationWorkbookTests(unittest.TestCase):
         wave = shared_register('confirm', '--digest', preview['preview_sha256'], '--confirmation-ref', 'original-owner-response')
         handoff = self.root / 'confirmed-wave.json'
         self.act('use_existing', '--tracker', tracker, '--config', config)
-        handoff.write_text(json.dumps(preview))
+        write_utf8(handoff, json.dumps(preview))
         self.act('adopt', '--receipt', handoff, failure='confirmed-wave receipt is required')
         altered = {**wave, 'assets': [{**wave['assets'][0], 'asset_type': 'report'}]}
-        handoff.write_text(json.dumps(altered))
+        write_utf8(handoff, json.dumps(altered))
         self.act('adopt', '--receipt', handoff, failure='differs from the verified first batch')
         self.assertNotIn('confirmation', self.cli('status')['migration_workbook'])
-        handoff.write_text(json.dumps(wave))
+        write_utf8(handoff, json.dumps(wave))
         approved = self.act('adopt', '--receipt', handoff)['migration_workbook']
         self.assertEqual(approved['migration_scope'], 'model_only')
         receipt = approved['confirmation']
-        self.assertEqual(json.loads(Path(receipt['path']).read_text()), wave)
+        self.assertEqual(json.loads(read_utf8(Path(receipt['path']))), wave)
         self.assertEqual(self.act('adopt', '--receipt', handoff)['migration_workbook'], approved)
         self.assertEqual(self.cli('resume')['migration_workbook']['confirmation'], receipt)
-        tracker.write_text(tracker.read_text().replace('Tier 1,2', 'Tier 1,3'))
+        write_utf8(tracker, read_utf8(tracker).replace('Tier 1,2', 'Tier 1,3'))
         self.act('adopt', '--receipt', handoff, failure='confirm its exact digest')
         self.assertNotIn('confirmation', self.cli('status')['migration_workbook'])
 
@@ -142,7 +146,7 @@ class MigrationWorkbookTests(unittest.TestCase):
         write('2')
         original = tracker.read_bytes()
         config = self.root / 'mapping.json'
-        config.write_text('{"instance":"source-1"}')
+        write_utf8(config, '{"instance":"source-1"}')
         self.act('use_existing', '--tracker', tracker, '--config', config)
         preview = self.act('preview')['migration_workbook']['preview']
         self.assertEqual((preview['proposed_count'], preview['held_count']), (1, 1))
@@ -150,22 +154,22 @@ class MigrationWorkbookTests(unittest.TestCase):
         request = {'schema_version': 1, 'work_id': 'read-model', 'attempt_id': 'first-attempt',
                    'role': 'source_specialist', 'scope_ids': ['orders'], 'source_paths': ['orders.sql'],
                    'migration_assets': [{'asset_type': 'dashboard', 'asset_id': '007'}]}
-        claim.write_text(json.dumps(request))
+        write_utf8(claim, json.dumps(request))
         self.cli('claim-work', '--document', claim, failure='confirmed current first batch')
         self.act('confirm', '--digest', 'wrong', '--confirmation-ref', 'response-1', failure='current preview')
         state = self.act('confirm', '--digest', preview['preview_sha256'], '--confirmation-ref', 'response-1')
         receipt = state['migration_workbook']['confirmation']
-        self.assertEqual(json.loads(Path(receipt['path']).read_text())['assets'][0]['asset_id'], '007')
+        self.assertEqual(json.loads(read_utf8(Path(receipt['path'])))['assets'][0]['asset_id'], '007')
         self.assertEqual(self.cli('resume')['migration_workbook']['confirmation'], receipt)
         self.assertEqual(tracker.read_bytes(), original)
         bad = {**request, 'migration_assets': [{'asset_type': 'report', 'asset_id': '007'}]}
-        claim.write_text(json.dumps(bad))
+        write_utf8(claim, json.dumps(bad))
         self.cli('claim-work', '--document', claim, failure='outside the confirmed first batch')
-        claim.write_text(json.dumps(request))
+        write_utf8(claim, json.dumps(request))
         reservation = self.cli('claim-work', '--document', claim)['last_work_action']
         packet = reservation['migration_first_batch']
         prepare = self.root / 'dispatch.json'
-        prepare.write_text(json.dumps({k: reservation[k] for k in ('attempt_id', 'fingerprint')}))
+        write_utf8(prepare, json.dumps({k: reservation[k] for k in ('attempt_id', 'fingerprint')}))
         result = self.cli('prepare-dispatch', '--document', prepare)['last_work_action']
         self.assertEqual(result['migration_first_batch'], packet)
         self.assertEqual(packet['assets'], request['migration_assets'])

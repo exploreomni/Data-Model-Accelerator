@@ -1,5 +1,49 @@
 # Review Looker migration branches
 
+Ask **Review migration branches** on a saved Looker dashboard migration.
+Use the [guided entry](../skills/data-model-accelerator/references/start-omni.md#review-migration-branches)
+from either accelerator. Confirm the selection and let the authenticated lead
+review the read scope. The report is private. Chat shows counts and short
+references. An inventory approval grants no cleanup rights.
+
+### Guided host contract
+
+Use `looker_branch_review.GuidedBranchReview(vault)` in the reviewed host.
+An injected transport forces simulation and a matching simulated project.
+Reuse the current project, protected profile, authenticated review callback
+and private journal used by the saved branch comparison. Supply
+`vault.branch_proof(row)` with the evidence below, plus the engagement ID,
+current integer UTC `issued_at` and `expires_at` and the exact
+`merged_updated_at` revision covered by a merge. Missing or stale evidence
+cannot enable cleanup. Keep all working records in the private host.
+
+The host must durably save and read back `branch_report` records by digest,
+resolve short references only for the authorized lead and show that lead each
+row, owner, age, merge state, drafts and reasons. Merged, idle over seven days,
+active, unverified and unrelated counts are exclusive. Keep both reasons
+when a merged branch is also idle. Investigate legacy wave names without
+trusted ownership. Never infer a merge from a name or from age.
+
+Use a model-wide exclusive `vault.cleanup_lock(model_key)` across every
+participating writer and a durable journal shared across sessions. Read the
+host's `approval` by exact scope digest. Require a current authenticated lead
+decision with a reference. Protect and retain `branch_ticket` and
+`branch_attempt` history. Hold invalidates outstanding decisions. After a
+fresh review the lead can approve one identity at a time, only if the saved
+scope already permits model changes. A report expires after 15 minutes or
+when the project expires, whichever comes first.
+
+Run `session.cleanup(reference)` only from the host's separate action after
+explicit approval. [Deletion uses the branch name](https://docs.omni.co/api/models/delete-branch).
+If exclusive control through readback is unavailable, keep cleanup on hold.
+The final check binds the ID, name, current revision and full inventory.
+Record intent before sending. After uncertainty, `step('reconcile', reference=...)`
+only reads the current inventory. It can confirm absence with all other
+branches unchanged. Any other result stays pending for private investigation.
+Never automatically retry a request. Refresh the inventory after cleanup.
+
+### Inventory and evidence
+
 A trusted DMA operator can call `LookerWaveClient.audit_branches()` after the
 user selects a Looker migration and approves read access to the specific Omni
 model. The audit takes no branch or deletion argument. It verifies the profile
@@ -50,4 +94,4 @@ branch disappeared and all others remained unchanged. Resolve any uncertain
 result through a new read before considering further action.
 
 Run the [offline smoke checks](windows-parity-tests.md#offline-smoke-for-maintainers)
-with `GV-2` to exercise synthetic inventory and denial cases without contacting Omni.
+with `GV-2 RT-6` to exercise synthetic inventory, guided decisions and denial cases without contacting Omni.

@@ -38,7 +38,7 @@ def digest(path):
 
 def write_json(path, value):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True) + '\n')
+    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True) + '\n', encoding='utf-8', newline='\n')
 
 
 def hashes(root):
@@ -63,7 +63,7 @@ def ordered(rows):
 
 def verify_file_pins(repo, manifest_path, paths):
     """Reject accidental fixture drift before executing any of its dbt macros."""
-    document = json.loads(manifest_path.read_text())
+    document = json.loads(manifest_path.read_text(encoding='utf-8'))
     pins = {item['path']: item['sha256'] for item in document['artifacts']}
     if len(pins) != len(document['artifacts']):
         raise ValueError('Duplicate fixture artifact pin')
@@ -87,15 +87,15 @@ def prepare(case_name, output):
     # Two explicitly reviewed dialect differences, not a general translator.
     overlay = []
     for path in sorted(project.rglob('*.sql')):
-        before = path.read_text()
+        before = path.read_text(encoding='utf-8')
         after, number_count = re.subn(r'\bNUMBER\(38,\s*0\)', 'DECIMAL(38,0)', before)
         after, date_count = re.subn(r"TO_CHAR\(VALID_FROM, 'YYYY-MM-DD'\)", "STRFTIME(VALID_FROM, '%Y-%m-%d')", after)
         after, month_count = re.subn(r"TO_CHAR\(m.INVOICE_MONTH, 'YYYY-MM-DD'\)", "STRFTIME(m.INVOICE_MONTH, '%Y-%m-%d')", after)
         if before != after:
-            path.write_text(after)
+            path.write_text(after, encoding='utf-8', newline='\n')
             overlay.append({'path': path.relative_to(project).as_posix(), 'original_sha256': hashlib.sha256(before.encode()).hexdigest(), 'overlay_sha256': digest(path), 'number_to_decimal': number_count, 'iso_date_format': date_count, 'iso_month_format': month_count})
-    project_name = yaml.safe_load((project / 'dbt_project.yml').read_text())['profile']
-    sources = yaml.safe_load((project / 'models/sources.yml').read_text())['sources']
+    project_name = yaml.safe_load((project / 'dbt_project.yml').read_text(encoding='utf-8'))['profile']
+    sources = yaml.safe_load((project / 'models/sources.yml').read_text(encoding='utf-8'))['sources']
     database = sources[0]['database']
     if not re.fullmatch(r'DMA_[A-Z]+', database):
         raise ValueError('Unexpected bundled database identity')
@@ -106,9 +106,9 @@ def prepare(case_name, output):
         'type': 'duckdb', 'path': str(db_path), 'schema': 'DMA_QA', 'threads': 1,
         'settings': {'autoinstall_known_extensions': False, 'autoload_known_extensions': False},
     }}}}
-    (profiles / 'profiles.yml').write_text(yaml.safe_dump(profile))
-    raw = json.loads((case / 'input/raw-data.json').read_text())
-    with (case / 'input/repo/adjustments.csv').open() as stream:
+    (profiles / 'profiles.yml').write_text(yaml.safe_dump(profile), encoding='utf-8', newline='\n')
+    raw = json.loads((case / 'input/raw-data.json').read_text(encoding='utf-8'))
+    with (case / 'input/repo/adjustments.csv').open(encoding='utf-8', newline='') as stream:
         adjustments = list(csv.DictReader(stream))
     for row in adjustments:
         row['ADJUSTMENT_CENTS'] = int(row['ADJUSTMENT_CENTS'])
@@ -168,12 +168,12 @@ def dbt(state, label, command='build', extra=()):
         stdout = decoded(error.stdout)
         stderr = decoded(error.stderr) + '\ndbt exceeded bounded local test timeout\n'
     finished = datetime.now(timezone.utc).isoformat()
-    (artifact / 'stdout.txt').write_text(stdout)
-    (artifact / 'stderr.txt').write_text(stderr)
+    (artifact / 'stdout.txt').write_text(stdout, encoding='utf-8', newline='\n')
+    (artifact / 'stderr.txt').write_text(stderr, encoding='utf-8', newline='\n')
     results_path = artifact / 'target/run_results.json'
-    results = json.loads(results_path.read_text()) if results_path.exists() else {}
+    results = json.loads(results_path.read_text(encoding='utf-8')) if results_path.exists() else {}
     manifest_path = artifact / 'target/manifest.json'
-    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.exists() else {}
     summary = {'command': command, 'exit_code': code, 'status_counts': dict(Counter(r['status'] for r in results.get('results', []))),
         'project_unchanged': before == hashes(state['project']), 'invocation_id': results.get('metadata', {}).get('invocation_id'),
         'manifest_sha256': digest(manifest_path) if manifest_path.exists() else None,
@@ -189,7 +189,7 @@ def dbt(state, label, command='build', extra=()):
             shutil.copyfile(state['preflight'], preflight_path)
             receipt = {'schema_version': 1, 'kind': 'native_dbt_build_evidence', 'project_root': str(state['project']),
                 'validation_scope': 'local', 'expected_adapter_type': 'duckdb', 'expected_dbt_version': LOCAL_CORE_VERSION, 'expected_target_name': 'qualification',
-                'project_snapshot': project_snapshot, 'expected_node_ids': expected_nodes(json.loads(preflight_path.read_text())),
+                'project_snapshot': project_snapshot, 'expected_node_ids': expected_nodes(json.loads(preflight_path.read_text(encoding='utf-8'))),
                 'execution': {'exit_code': code, 'started_at': started, 'finished_at': finished},
                 'preflight_manifest': {'path': 'preflight-manifest.json', 'sha256': digest(preflight_path)},
                 'manifest': {'path': 'target/manifest.json', 'sha256': digest(manifest_path)},
@@ -242,9 +242,9 @@ def customer_months_match(actual, expected):
 
 def column_coverage(state):
     inventory_path = state['case'] / 'documentation/model-inventory.json'
-    inventory = json.loads(inventory_path.read_text())
+    inventory = json.loads(inventory_path.read_text(encoding='utf-8'))
     dictionary_path = state['case'] / 'documentation/data-dictionary.json'
-    dictionary = json.loads(dictionary_path.read_text())
+    dictionary = json.loads(dictionary_path.read_text(encoding='utf-8'))
     definitions = {model['model_id']: {column['name'] for column in model['columns']} for model in dictionary['models']}
     con = duckdb.connect(str(state['db_path']), read_only=True)
     rows = con.execute("SELECT table_schema,table_name,column_name FROM information_schema.columns WHERE table_schema IN ('RAW','DMA_QA_SILVER','DMA_QA_GOLD') ORDER BY ordinal_position").fetchall()
@@ -304,7 +304,7 @@ def main():
         if not first.get('complete_success'):
             continue
         expected_path = state['case'] / 'expected/expected_rows.json'
-        expected_document = json.loads(expected_path.read_text())
+        expected_document = json.loads(expected_path.read_text(encoding='utf-8'))
         expected = expected_document.get('invoices', expected_document.get('fct_invoices'))
         if expected is None:
             raise ValueError('Expected independent invoice rows missing')
@@ -370,7 +370,7 @@ def main():
         con.execute('ALTER TABLE RAW.INVOICE_CDC DROP COLUMN AMOUNT_CENTS')
         con.close()
         drift = dbt(state, 'raw_schema_drift')
-        drift_text = (state['output'] / 'raw_schema_drift/stdout.txt').read_text()
+        drift_text = (state['output'] / 'raw_schema_drift/stdout.txt').read_text(encoding='utf-8')
         check('powerbi:raw_schema_drift_rejected', drift['exit_code'] != 0 and any(r['status'] == 'error' for r in drift['failed_nodes']) and 'AMOUNT_CENTS' in drift_text)
         load_raw(state, state['raw'], state['adjustments'])
         recovered = dbt(state, 'recovery', extra=['--full-refresh'])

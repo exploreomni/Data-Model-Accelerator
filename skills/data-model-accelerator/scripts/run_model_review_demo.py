@@ -19,7 +19,7 @@ def run(destination):
     def add(identifier, path, body, category='implementation', audiences=None, requires=None):
         file = work / path
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(body)
+        file.write_text(body, encoding='utf-8', newline='\n')
         artifacts.append({'id': identifier, 'path': path, 'category': category,
                           'audiences': audiences or ['engineer'], 'requires': requires or [],
                           'description': 'Synthetic review fixture; not natively executed.',
@@ -73,9 +73,9 @@ def run(destination):
     result=verify_delivery(package)
     handoff=destination/'handoff';handoff.mkdir()
     with zipfile.ZipFile(package) as archive: archive.extractall(handoff)  # Only our newly generated, verified archive.
-    (work/'review.json').write_text(json.dumps(review,indent=2)+'\n')
-    (work/'package-check.json').write_text(json.dumps(result,indent=2)+'\n')
-    (destination/'README.md').write_text('Current package: commerce-model-review.zip\n\nExtract it and open START_HERE.html. The same extracted package is in handoff/.\n\ntechnical-evidence/ is generator input and verification evidence, not part of the handoff. This is a synthetic usability test, not native model validation.\n')
+    (work/'review.json').write_text(json.dumps(review,indent=2)+'\n', encoding='utf-8', newline='\n')
+    (work/'package-check.json').write_text(json.dumps(result,indent=2)+'\n', encoding='utf-8', newline='\n')
+    (destination/'README.md').write_text('Current package: commerce-model-review.zip\n\nExtract it and open START_HERE.html. The same extracted package is in handoff/.\n\ntechnical-evidence/ is generator input and verification evidence, not part of the handoff. This is a synthetic usability test, not native model validation.\n', encoding='utf-8', newline='\n')
     return {'entrypoint':str(handoff/'START_HERE.html'),'package':str(package),'verification':result}
 
 

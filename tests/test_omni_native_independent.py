@@ -6,10 +6,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+read_utf8 = run_path(str(Path(__file__).with_name('text_fixtures.py')))['read_utf8']
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'))
 import omni_contract
@@ -291,7 +294,7 @@ class NativeIndependentTests(unittest.TestCase):
         second = self.run_native(approval)
         self.assertEqual(second['status'], 'simulated_passed', second)
         self.assertEqual(len([call for call in self.remote.calls if call['method'] == 'POST']), 1)
-        journal = json.loads((self.root / 'private-state' / 'independent-1.json').read_text())
+        journal = json.loads(read_utf8(self.root / 'private-state' / 'independent-1.json'))
         self.assertNotIn('Reviewed candidate', json.dumps(journal))
 
     def test_existing_file_update_uses_checksum_and_exact_branch_without_deletion(self):
@@ -326,7 +329,7 @@ class NativeIndependentTests(unittest.TestCase):
         self.assertEqual(query_call['body']['environmentConnectionId'], self.target['environment_connection_id'])
         self.assertIs(query_call['body']['planOnly'], True)
         self.assertEqual(query_call['body']['cache'], 'SkipCache')
-        self.assertNotIn(marker, (self.root / 'private-state' / 'independent-1.json').read_text())
+        self.assertNotIn(marker, read_utf8(self.root / 'private-state' / 'independent-1.json'))
 
     def test_query_rows_remain_in_memory_only_receipt_records_permitted_count(self):
         self.query_request('execute')
@@ -336,7 +339,7 @@ class NativeIndependentTests(unittest.TestCase):
         self.assertEqual(receipt['status'], 'simulated_passed', receipt)
         self.assertEqual(receipt['query']['rows'], 1)
         self.assertNotIn(marker, json.dumps(receipt))
-        self.assertNotIn(marker, (self.root / 'private-state' / 'independent-1.json').read_text())
+        self.assertNotIn(marker, read_utf8(self.root / 'private-state' / 'independent-1.json'))
 
     def test_incomplete_or_failed_query_stream_never_proves_completion(self):
         self.query_request()

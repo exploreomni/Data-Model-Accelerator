@@ -100,7 +100,7 @@ class PowerBIExecutionTests(unittest.TestCase):
 
     def test_frozen_oracle_hashes_unchanged(self):
         hashes = {
-            'oracle.py': '4db3ebeb5a42d52322bcb382cca3872e39987acb503a6faf475ed4c9744ab05a',
+            'oracle.py': '564d54439739a95de71012ef5c10d38825f92c28daf78c305a31f61a518f8cb2',
             'expected_rows.json': 'f795bfd1535f33739cdb2a1fd621af9461f19657243f67c0cc0d9a95a7b86661',
             'expected_reports.json': 'a33ec4cb381f2623ad6c10f9cfc0bf65beccac0940d4783a38067988eb4abfe0',
             'oracle-notes.md': '1ae8a23f2700bd530a465d8fb972e28ec60b01168781a3bd82130c8cfe1ac9de',

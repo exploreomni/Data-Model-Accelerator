@@ -5,7 +5,7 @@
     "input/scenario.md": "747540943b00d1c8ddfb4fcabc90c609c494522c25d8d5a6a2c816b2e465873e",
     "input/raw-data.json": "d28ffee6457c1d8ebcde1d5e756f10771ec42b4d76c844e582cd1c981ce94d9c",
     "input/repo/adjustments.csv": "43b062327e2ff07db032b1b2ceb7c31f4aa6b1c69b2ac801bb18baf3b284ba6e",
-    "expected/oracle.py": "b23efe5ecb5f1a1580471aec1e208e1dd1aada34f07d8984b23a77bccd217d13",
+    "expected/oracle.py": "41c937a441b60c680edecb14d77144276bfbf213524612841dafb2843603377d",
     "expected/expected_rows.json": "b49d8b2f1584b75155df3103979ff4d15fcba54214910faea345ceac7469f363",
     "expected/expected_reports.json": "7ad6c05417c809b8daa955fadcdb561965fc61cede3b7b77a48b7005fdca3cb6"
   },

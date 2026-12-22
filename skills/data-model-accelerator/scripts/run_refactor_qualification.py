@@ -203,7 +203,7 @@ def documentation_check(state, result):
         text = (candidate / ('docs/' + name + '.md')).read_text(encoding='utf-8').strip()
         require(text, 'Empty model documentation: ' + name)
         documents[name] = text.lower()
-    require((candidate / 'semantic/omni-contract.md').read_text().strip(), 'Missing semantic placement contract')
+    require((candidate / 'semantic/omni-contract.md').read_text(encoding='utf-8').strip(), 'Missing semantic placement contract')
     database = result['output'] / (result['output'].name + '.duckdb')
     columns = 0
     with duckdb.connect(str(database), read_only=True) as connection:
@@ -272,8 +272,8 @@ def negative_controls(state, dbt_executable):
         candidate = state['output'] / ('mutated_' + label)
         shutil.copytree(FIXTURE / 'candidate', candidate)
         gold = candidate / 'models/marts/fct_rental_revenue.sql'
-        sql = gold.read_text().strip().rstrip(';')
-        gold.write_text('with original as (\n' + sql + '\n)\n' + suffix + '\n')
+        sql = gold.read_text(encoding='utf-8').strip().rstrip(';')
+        gold.write_text('with original as (\n' + sql + '\n)\n' + suffix + '\n', encoding='utf-8', newline='\n')
         result = evaluate(state, candidate, 'negative_' + label, dbt_executable)
         require(not result['benchmark']['passed'], 'Negative model defect escaped: ' + label)
         results.append({'defect': label, 'detected': True, 'native_passed': result['native']['evidence_complete'],

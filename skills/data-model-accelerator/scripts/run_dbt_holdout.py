@@ -43,7 +43,7 @@ def main():
     output = args.output.resolve()
     if output.exists() or output == SKILL or SKILL in output.parents:
         parser.error('Use a new output directory outside the skill')
-    pins = json.loads((CASE / 'holdout-pins.json').read_text())
+    pins = json.loads((CASE / 'holdout-pins.json').read_text(encoding='utf-8'))
     declared = {item['path'] for item in pins['files']}
     observed = {path.relative_to(CASE).as_posix() for path in CASE.rglob('*')
         if path.is_file() and '__pycache__' not in path.parts and path.name != 'holdout-pins.json'}
@@ -56,8 +56,8 @@ def main():
     output.mkdir(parents=True)
     candidate = load_module('dma_retail_candidate', CASE / 'candidate/evaluator.py')
     oracle = load_module('dma_retail_oracle', CASE / 'expected/evaluate.py')
-    expected = json.loads((CASE / 'expected/expected.json').read_text())
-    raw = json.loads((CASE / 'input/raw-data.json').read_text())
+    expected = json.loads((CASE / 'expected/expected.json').read_text(encoding='utf-8'))
+    raw = json.loads((CASE / 'input/raw-data.json').read_text(encoding='utf-8'))
     checks = []
     for group in ('valid_scenarios', 'valid_mutations'):
         for test in expected[group]:
@@ -84,26 +84,27 @@ def main():
     working = output / 'working'
     shutil.copytree(CASE / 'candidate', working / 'candidate', ignore=shutil.ignore_patterns('runtime', '__pycache__', 'evidence', '_author.py'))
     shutil.copytree(CASE / 'input', working / 'input')
-    command = [sys.executable, str(working / 'candidate/validate_local.py'), '--verifier', str(SKILL / 'scripts/verify_dbt_evidence.py')]
+    command = [sys.executable, *(['-X', 'utf8'] if sys.platform == 'win32' else []),
+               str(working / 'candidate/validate_local.py'), '--verifier', str(SKILL / 'scripts/verify_dbt_evidence.py')]
     try:
         native = subprocess.run(command, capture_output=True, text=True, timeout=180)
         code, stdout, stderr = native.returncode, native.stdout, native.stderr
     except subprocess.TimeoutExpired as exc:
         decode = lambda text: text.decode('utf-8', errors='replace') if isinstance(text, bytes) else text or ''
         code, stdout, stderr = 124, decode(exc.stdout), decode(exc.stderr) + '\nNative holdout timeout\n'
-    (output / 'native-stdout.txt').write_text(stdout)
-    (output / 'native-stderr.txt').write_text(stderr)
+    (output / 'native-stdout.txt').write_text(stdout, encoding='utf-8', newline='\n')
+    (output / 'native-stderr.txt').write_text(stderr, encoding='utf-8', newline='\n')
     counts = None
     native_evidence = working / 'candidate/evidence'
     if code == 0:
-        details = json.loads((native_evidence / 'native-dbt-validation.json').read_text())
+        details = json.loads((native_evidence / 'native-dbt-validation.json').read_text(encoding='utf-8'))
         counts = details['build_counts']
-        native_output = json.loads((native_evidence / 'native-dbt-output.json').read_text())
+        native_output = json.loads((native_evidence / 'native-dbt-output.json').read_text(encoding='utf-8'))
         native_passed = equal(native_output, expected['valid_scenarios'][0]['expected'])
         # Check actual enabled native model inventory, not a prose placement claim.
-        manifest = json.loads((native_evidence / 'native-build/manifest.json').read_text())
+        manifest = json.loads((native_evidence / 'native-build/manifest.json').read_text(encoding='utf-8'))
         enabled_models = {n['name'] for n in manifest['nodes'].values() if n['resource_type'] == 'model' and n['config'].get('enabled', True)}
-        intended_models = set(json.loads((CASE / 'candidate/model-map.json').read_text()))
+        intended_models = set(json.loads((CASE / 'candidate/model-map.json').read_text(encoding='utf-8')))
         placement_passed = enabled_models == intended_models and 'retail_fulfillment_summary' not in enabled_models
     else:
         native_passed = placement_passed = False
@@ -118,7 +119,7 @@ def main():
         'pins_sha256': hashlib.sha256((CASE / 'holdout-pins.json').read_bytes()).hexdigest(),
         'checks': checks, 'passed': sum(c['passed'] for c in checks), 'total': 15,
         'status': 'pass' if all(c['passed'] for c in checks) else 'fail'}
-    (output / 'report.json').write_text(json.dumps(result, indent=2) + '\n')
+    (output / 'report.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8', newline='\n')
     print(json.dumps({k: result[k] for k in ('status', 'passed', 'total')}))
     return 0 if result['status'] == 'pass' else 1
 

@@ -2,11 +2,15 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+from runpy import run_path
 from unittest.mock import patch
 import sys
 import subprocess
 import tempfile
 import unittest
+
+_text = run_path(str(Path(__file__).with_name('text_fixtures.py')))
+read_utf8, write_utf8 = _text['read_utf8'], _text['write_utf8']
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / 'skills/data-model-accelerator/scripts')]
@@ -138,13 +142,13 @@ class Scoped(unittest.TestCase):
             candidate = root / 'candidate'
             candidate.mkdir()
             request, output = candidate / 'request.json', root / 'review.json'
-            request.write_text(json.dumps({'plan': scoped, 'looker_archive_receipt': archived}))
+            write_utf8(request, json.dumps({'plan': scoped, 'looker_archive_receipt': archived}))
             cmd = [sys.executable, '-I', '-S', '-B', str(Path(W.__file__).with_name('omni_native.py')),
                    'wave-assess', '--candidate-root', str(candidate), '--request', str(request), '--output', str(output)]
             result = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
             self.assertTrue(output.exists(), (result.stdout, result.stderr))
-            finding = json.loads(output.read_text())
+            finding = json.loads(read_utf8(output))
             self.assertEqual(finding['excluded_for_review'], ['two'])
             self.assertEqual(finding['prior_findings'], [{'case_id':'two', 'historical_status':'mismatch'}])
             self.assertEqual(finding['status'], 'review_required')

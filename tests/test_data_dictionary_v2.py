@@ -5,11 +5,15 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 import subprocess
 import sys
 import tempfile
 import unittest
 
+
+_text = run_path(str(Path(__file__).with_name('text_fixtures.py')))
+read_utf8, write_utf8 = _text['read_utf8'], _text['write_utf8']
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / 'skills/data-model-accelerator'
@@ -89,7 +93,7 @@ class DictionaryV2Tests(unittest.TestCase):
 
     def test_real_rental_shape_preserves_fields_without_inferred_model_roles(self):
         path = SKILL / 'examples/dbt-rental-trial/candidate/docs/data-dictionary.json'
-        original = json.loads(path.read_text())
+        original = json.loads(read_utf8(path))
         result = migrate_dictionary(original)
         self.assertEqual(validate_dictionary(result), [])
         self.assertIsNone(result['model_inventory_sha256'])
@@ -238,7 +242,7 @@ class DictionaryV2Tests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec('jsonschema'), 'Install the pinned metadata verification dependencies for JSON Schema parity')
     def test_json_schema_and_dependency_free_validator_agree_on_contract_cases(self):
         from jsonschema import Draft202012Validator
-        schema = json.loads((SKILL / 'schemas/data-dictionary-v2.schema.json').read_text())
+        schema = json.loads(read_utf8(SKILL / 'schemas/data-dictionary-v2.schema.json'))
         Draft202012Validator.check_schema(schema)
         validator = Draft202012Validator(schema)
         self.assertFalse(list(validator.iter_errors(self.value)))
@@ -264,16 +268,16 @@ class MigrationFileTests(unittest.TestCase):
         result = migrate_file(self.source, self.destination)
         self.assertEqual(self.source.read_bytes(), self.raw)
         self.assertEqual(result['migration']['source_file_sha256'], hashlib.sha256(self.raw).hexdigest())
-        self.assertEqual(json.loads(self.destination.read_text()), result)
+        self.assertEqual(json.loads(read_utf8(self.destination)), result)
         self.assertEqual(self.destination.stat().st_mode & 0o777, 0o600)
 
     def test_same_existing_hardlinked_and_symlink_outputs_are_refused(self):
         with self.assertRaises(ValueError):
             migrate_file(self.source, self.source)
-        self.destination.write_text('keep existing')
+        write_utf8(self.destination, 'keep existing')
         with self.assertRaises(ValueError):
             migrate_file(self.source, self.destination)
-        self.assertEqual(self.destination.read_text(), 'keep existing')
+        self.assertEqual(read_utf8(self.destination), 'keep existing')
         self.destination.unlink()
         os.link(self.source, self.destination)
         with self.assertRaises(ValueError):
@@ -296,7 +300,7 @@ class MigrationFileTests(unittest.TestCase):
 
     def test_invalid_duplicate_and_nonfinite_json_leave_no_output(self):
         for raw in ('{"schema_version":1,"schema_version":1}', '{"value":NaN}', 'not JSON'):
-            self.source.write_text(raw)
+            write_utf8(self.source, raw)
             with self.assertRaises(ValueError):
                 migrate_file(self.source, self.destination)
             self.assertFalse(self.destination.exists())

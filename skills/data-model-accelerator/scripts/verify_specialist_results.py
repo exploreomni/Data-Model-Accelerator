@@ -52,7 +52,7 @@ def inside(root, relative):
 
 
 def read_json(path):
-    data = json.loads(path.read_text(), object_pairs_hook=unique_object)
+    data = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique_object)
     if not isinstance(data, dict):
         raise ValueError("Expected a JSON object: " + path.name)
     return data

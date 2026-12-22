@@ -2,10 +2,13 @@
 import hashlib
 import json
 from pathlib import Path
+from runpy import run_path
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+write_utf8 = run_path(str(Path(__file__).with_name('text_fixtures.py')))['write_utf8']
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'
 sys.path.insert(0, str(SCRIPTS))
@@ -72,7 +75,7 @@ class DestinationTests(unittest.TestCase):
             root = Path(tmp).resolve()
             packet = captured()
             for key in ('target', 'effective', 'authored'):
-                (root / key).write_text(json.dumps(packet[key]))
+                write_utf8(root / key, json.dumps(packet[key]))
             args = ['capture']
             for k in ('target', 'authored', 'effective', 'output'):
                 args.extend(['--' + k, str(root / k)])
@@ -93,7 +96,7 @@ class EngagementTests(unittest.TestCase):
             source.mkdir()
             guided.start_engagement(source, run, {})
             def register(packet, path):
-                path.write_text(json.dumps(packet))
+                write_utf8(path, json.dumps(packet))
                 return guided.record_evidence(run, path, dest.KIND)
             first = captured()
             register(first, root / 'v1.json')
@@ -105,7 +108,7 @@ class EngagementTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'current_receipt_required'):
                 dest.from_engagement(run, first['sha256'])
             self.assertEqual(dest.from_engagement(run, second['sha256']), second)
-            (root / 'v2.json').write_text('{}')
+            write_utf8(root / 'v2.json', '{}')
             with self.assertRaisesRegex(ValueError, 'current_receipt_required'):
                 dest.from_engagement(run, second['sha256'])
 

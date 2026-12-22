@@ -21,8 +21,8 @@ CONTEXT = {'platform_instance':PLATFORM,'connection_id':CONNECTION_ID,'catalog':
 
 
 def _sha(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-def _json(path): return json.loads(Path(path).read_text(),object_pairs_hook=unique_object)
-def _write(path,value): Path(path).write_text(json.dumps(value,indent=2)+'\n')
+def _json(path): return json.loads(Path(path).read_text(encoding='utf-8'),object_pairs_hook=unique_object)
+def _write(path,value): Path(path).write_text(json.dumps(value,indent=2)+'\n', encoding='utf-8', newline='\n')
 
 
 def _normal_type(column):
@@ -42,7 +42,7 @@ def _ddl_columns(case):
     from sqlglot.errors import ErrorLevel
     result={}
     path=case/'target/snowflake/00_raw_contract.sql'
-    for tree in sqlglot.parse(path.read_text(),read='snowflake',error_level=ErrorLevel.RAISE):
+    for tree in sqlglot.parse(path.read_text(encoding='utf-8'),read='snowflake',error_level=ErrorLevel.RAISE):
         if not isinstance(tree,exp.Create) or str(tree.args.get('kind')).upper()!='TABLE': continue
         if not isinstance(tree.this,exp.Schema): raise ValueError('Raw bootstrap requires explicit column declarations')
         table=tree.this.this
@@ -62,7 +62,7 @@ def _validate_inputs(case, ddl):
     if not isinstance(raw,dict) or set(raw)!={'origin','snapshot_at','INVOICE_CDC','PAYMENT_CDC','CUSTOMER_HISTORY'} or raw['origin']!='synthetic':
         raise ValueError('Raw fixture identity/table inventory mismatch')
     csv_path=case/'input/repo/adjustments.csv'
-    with csv_path.open(newline='') as stream:
+    with csv_path.open(newline='', encoding='utf-8') as stream:
         reader=csv.DictReader(stream)
         if reader.fieldnames!=list(RAW_COLUMNS['ADJUSTMENTS']): raise ValueError('CSV column inventory/order mismatch')
         adjustments=list(reader)

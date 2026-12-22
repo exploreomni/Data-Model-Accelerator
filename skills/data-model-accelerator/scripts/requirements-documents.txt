@@ -1,4 +1,6 @@
 # Qualified optional local rich-document disclosure readers. Missing or different
 # versions fail closed; install this file with the scanner's Python interpreter.
 pypdf==7.1.0
-Pillow==13.0.0
+pypng==0.20220715.0
+simplejpeg==1.10.1
+numpy==2.5.5

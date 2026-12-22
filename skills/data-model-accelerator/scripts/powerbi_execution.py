@@ -161,7 +161,7 @@ def build_models(con,dbt_root):
     if len(paths)!=len(files): raise PowerBIExecutionError('Duplicate dbt model identity')
     if set(files)!=set(MODEL_MAP): raise PowerBIExecutionError('dbt model inventory changed')
     for name,(schema,table) in MODEL_MAP.items():
-        source=files[name].read_text();sql=render_dbt(source)
+        source=files[name].read_text(encoding='utf-8');sql=render_dbt(source)
         configs=re.findall(r'{{\s*config\(([^{}]*)\)\s*}}',source)
         if len(configs)!=1: raise PowerBIExecutionError('One explicit fixture model config required')
         call=ast.parse('config('+configs[0]+')',mode='eval').body
@@ -188,10 +188,10 @@ are absent. That local contract is explicit; native Omni acceptance is pending.
     """
     def __init__(self,root):
         self.root=Path(root)
-        self.views={p.stem:yaml.safe_load(p.read_text()) for p in sorted(self.root.glob('*.view'))}
-        self.topic=yaml.safe_load((self.root/'billing.topic').read_text())
-        self.relationships=yaml.safe_load((self.root/'relationships').read_text())
-        self.companion=json.loads((self.root/'report-context.json').read_text())
+        self.views={p.stem:yaml.safe_load(p.read_text(encoding='utf-8')) for p in sorted(self.root.glob('*.view'))}
+        self.topic=yaml.safe_load((self.root/'billing.topic').read_text(encoding='utf-8'))
+        self.relationships=yaml.safe_load((self.root/'relationships').read_text(encoding='utf-8'))
+        self.companion=json.loads((self.root/'report-context.json').read_text(encoding='utf-8'))
         if set(self.views)!={'invoices','customers'} or self.topic.get('base_view')!='invoices' or self.topic.get('joins')!={'customers':{}}: raise PowerBIExecutionError('Omni view/topic inventory mismatch')
         expected=[{'field':'invoices.tenant_id','user_attribute':'tenant_id'},{'field':'customers.tenant_id','user_attribute':'tenant_id'}]
         if self.topic.get('access_filters')!=expected: raise PowerBIExecutionError('Omni tenant security contract mismatch')
