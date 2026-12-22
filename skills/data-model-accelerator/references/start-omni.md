@@ -174,6 +174,8 @@ Pass the full `qa_handoff` to the QA agent, including `qa_handoff.diagnostics`. 
 
 **For debugging only** — Start with static inspection. Never run diagnostics on third-party pages or load scripts from a CDN to debug. Use synthetic data only in an approved, isolated offline runner with outbound traffic blocked. Require explicit approval for exact version and integrity pins before loading dependencies. If unavailable, stop that test and report it unverified. Preserve authorized native Omni App resources and governed QA. See [diagnostic boundaries](diagnostic-execution.md).
 
+For all migrations, refactors and new builds, vet direct, transitive and bundled dependencies before adding, changing or loading them. Check reuse, provenance, license, advisories and exact version and SHA-256 pins. Require scoped human approval. Hold the affected step if evidence is missing. [Dependency vetting](dependency-vetting.md)
+
 **2. Excel migration template**
 
 > Would you like me to prefill an Excel migration template from your source reports? Your team can use the yellow cells to set priorities, assign owners and explain business needs.

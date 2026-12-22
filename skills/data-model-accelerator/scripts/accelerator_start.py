@@ -30,6 +30,18 @@ REVIEWS = {
 }
 
 
+def dependency_step(scope, *, host=None):
+    """Use the trusted local helper only for a specific dependency operation."""
+    try:
+        spec = importlib.util.spec_from_file_location('_start_review', Path(__file__).with_name('dependency_review.py'))
+        policy = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(policy)
+    except (OSError, ImportError, SyntaxError):
+        return dict(status='held', reason='dependency_policy_unavailable',
+                    execution_authorized=False, installs_dependencies=False)
+    return policy.preflight(scope, host)
+
+
 def guided_text_input(source, *, purpose, task_id, evidence_dir, signed=False, delimiter=None):
     """Local file intake after user selection. Opening Start Omni never reads a supplied file."""
     spec = importlib.util.spec_from_file_location('_start_text', Path(__file__).with_name('text_recovery.py'))
@@ -403,7 +415,7 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
             drafts = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(drafts)
             # Keep setup diagnostics and package inventories out of the recap.
-            result['setup'] = {k: setup[k] for k in ('host', 'pair', 'task')}
+            result['setup'] = {k: setup[k] for k in ('host', 'pair', 'task', 'dependency_policy')}
             return dict(result, **drafts.find(task['work_parent'], resume_request))
         return dict(result, next_action='resume_existing',
                     message='Which saved interview or project would you like to resume? Its name is enough in this workspace.')

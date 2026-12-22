@@ -7,6 +7,8 @@ description: Start Omni, guide a first visit, and coordinate migration and refac
 
 **For debugging only** — Start with static inspection. Never run diagnostics on third-party pages or load scripts from a CDN to debug. Use synthetic data only in an approved, isolated offline runner with outbound traffic blocked. Require explicit approval for exact version and integrity pins before loading dependencies. If unavailable, stop that test and report it unverified. Preserve authorized native Omni App resources and governed QA. See [diagnostic boundaries](references/diagnostic-execution.md).
 
+For all migrations, refactors and new builds, vet direct, transitive and bundled dependencies before adding, changing or loading them. Check reuse, provenance, license, advisories and exact version and SHA-256 pins. Require scoped human approval. Hold the affected step if evidence is missing. [Dependency vetting](references/dependency-vetting.md)
+
 Use [Start Omni](references/start-omni.md) for first contact, setup and routing. Preserve existing runs, scoped requests and focused fixes. For migrations and refactors check model reuse and downstream effects together. Use `guided_workflow.py joint-assessment --run RUN` for the saved review context. Return artifact-led work to its owner. Never initialize a modeling run for a tour or verified reuse.
 
 For “Show me around” or a sample, follow the interactive tour in Start Omni. Show one fictional step, wait for a choice, and keep the tour in chat. Leave the tour on request. Discard sample choices before real setup.

@@ -50,3 +50,7 @@ authorization. Never pass a diagnostic reproduction to a modeling callback.
 Use a fresh packet for a new dispatch after a policy change. Leave historical
 receipts and saved decisions intact. Re-export an older handoff to a new
 versioned folder when its contents differ. Keep the same project and route.
+
+## Dependency review across workflows
+
+Apply [dependency vetting](dependency-vetting.md) before introducing or using any third-party dependency. Keep all existing approvals and isolation controls in force.

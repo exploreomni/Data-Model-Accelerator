@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from email.parser import BytesParser
 from hashlib import sha256
 from io import BytesIO
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,9 @@ from zipfile import ZipFile, BadZipFile
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = 'dma-smoke-cpython312.v1'
 SCRIPTS = ROOT / 'skills/data-model-accelerator/scripts'
+_spec = importlib.util.spec_from_file_location('_profile_policy', SCRIPTS / 'dependency_review.py')
+policy = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(policy)
 DEPLOY = SCRIPTS / 'requirements-deployment.txt'
 CLOSURE = ROOT / '.github/requirements/deployment.txt'
 PARSERS = SCRIPTS / 'requirements-migration-parsers.txt'
@@ -188,7 +192,7 @@ def review(directory, modules):
         payload[name] = raw
     need(reviewed.keys() == pins.keys(), 'missing_wheel')
     files = [ROOT / 'tests' / (module + '.py') for module in modules]
-    files += [Path(__file__), ROOT / 'tests/run_windows_smoke.py']
+    files += [Path(__file__), ROOT / 'tests/run_windows_smoke.py', SCRIPTS / 'dependency_review.py']
     return dict(profile=PROFILE, runtime=current, wheels=reviewed, modules=list(modules),
                 source_sha256=digest(str(folder)), locks_sha256=digest(list(LOCKS.values())),
                 code_sha256=digest([sha256(path.read_bytes()).hexdigest() for path in files])), payload
@@ -203,6 +207,11 @@ def check_grant(scope, grant):
     except ValueError:
         raise Hold('approval_expired') from None
     need(expires.tzinfo and expires > datetime.now(timezone.utc), 'approval_expired')
+    try:
+        reviewed = policy.check_review(digest(scope), grant.get('review'))
+    except (ValueError, TypeError, OverflowError):
+        raise Hold('dependency_review_required') from None
+    need(grant.get('review_sha256') == reviewed, 'dependency_review_required')
 
 
 def _stage(root, payload):
