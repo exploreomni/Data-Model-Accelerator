@@ -4,7 +4,7 @@ The six numbered Markdown lessons are the editable source of truth. The PDF read
 
 ## Rebuild
 
-From this directory, use an isolated Python 3.12 environment. The Python binding for Typst is the only build dependency. Use the reviewed wheel hashes in [requirements-build.txt](requirements-build.txt).
+From this directory, use an isolated Python 3.12 environment. The only build dependency is the same version of pypdf used by the document scanner. Use the reviewed wheel hashes in [requirements-build.txt](requirements-build.txt).
 
 ```sh
 python3.12 -m venv /absolute/path/to/training-build-env
@@ -13,9 +13,9 @@ python3.12 -m venv /absolute/path/to/training-build-env
 /absolute/path/to/training-build-env/bin/python -I build_guide.py --check
 ```
 
-The builder sends lesson text as JSON to the local [Typst template](guide.typ). The template treats each string as text and uses only the bundled fonts. The build runs offline, preserves links, selectable text and bookmarks, and writes `data-model-accelerator-guide.pdf`. The `--check` command rebuilds in memory, compares all PDF bytes and leaves the checkout untouched.
+The builder runs offline, embeds the reviewed local fonts and writes `data-model-accelerator-guide.pdf` with selectable text, links and bookmarks. It checks the SHA-256 digests of all four illustrations and four font files before reading their metrics or image data. Keep updates to those inputs under review. Update the corresponding digest in `ARTWORK` or `FONTS` after reviewing any new artwork or fonts. The `--check` command rebuilds in memory and compares all PDF bytes without changing the checkout.
 
-The existing workflow, review-route, Billing and wordmark PNGs are reviewed inputs. The builder verifies their SHA-256 digests before compilation. To change an illustration, review the revised file, update its digest in `ARTWORK`, then rebuild and inspect the PDF. To change the compiler, review the release, wheel hashes and new output, update both the requirement and builder version check, and regenerate the training dependency lock.
+Each lesson has two letter pages. The headings in `SECOND_PAGE` start the second page of each lesson. If a lesson changes, adjust that heading or shorten the text to keep the content inside the margins. The embedded Latin fonts use PDF WinAnsi encoding. Unsupported glyphs and page overflows fail the build. If the writer version changes, update the pin, version check and training dependency lock together.
 
 The deliberately small Markdown renderer supports headings, paragraphs, lists, inline links/emphasis/code, tables, blockquotes, fenced text and the three registered illustrations. Keep unsupported HTML and nested structures out of the six lessons. The separate optional practice page uses GitHub details elements and is not included in the PDF. A font/license or compiler change requires a rebuild and visual review.
 

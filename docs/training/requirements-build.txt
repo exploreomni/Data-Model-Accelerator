@@ -1,8 +1,3 @@
-# Maintainer-only PDF compiler. Install with --only-binary=:all: --require-hashes.
-# CPython 3.12 on macOS (ARM64/x64), Linux (x64/ARM64) and Windows (x64).
-typst==0.15.2 \
-    --hash=sha256:19d77c2eb4c423f2517f585ce7876bd4fc96d9c2355985c7b1e0943c1b3c4541 \
-    --hash=sha256:d6d8a9c7700202fdd8488ffbcbe959d3f730590905bfbbfdcbb781e1c403e923 \
-    --hash=sha256:99fe0916980cab453e60332125e133c737bf3b76efd325b60d055c551e5887a1 \
-    --hash=sha256:11c6f06b47dd0e3448720d120ab79dd488b83a5c525f66133f8ebc6f909404b1 \
-    --hash=sha256:98b69d80bf15ce36528b89e68a83a5af130071865f0bf96e24c118fa114592ec
+# Maintainer-only PDF writer. Use DMA's reviewed document reader and wheel hash.
+pypdf==7.1.0 \
+    --hash=sha256:47cca6b24bdcf4c4d65b5f7b8b972535c61710a061261e737688777cfd9a7bfb
