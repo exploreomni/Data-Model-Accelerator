@@ -17,7 +17,7 @@ from powerbi_catalogue import build_catalogue
 from run_hex_omni_e2e import doc_contract
 
 
-def write(path,value): Path(path).write_text(json.dumps(value,indent=2,default=str)+'\n')
+def write(path,value): Path(path).write_text(json.dumps(value,indent=2,default=str)+'\n', encoding='utf-8', newline='\n')
 def require(value,message):
     if not value: raise AssertionError(message)
 def compare(actual,expected):
@@ -48,7 +48,7 @@ def documentation(case,con):
 def gold(con,expected):
     return p.query(con,'SELECT '+','.join(k.upper() for k in expected[0])+' FROM DMA_POWERBI.GOLD.FCT_INVOICES ORDER BY TENANT_ID,INVOICE_ID')[0]
 def load_plan(case):
-    plan=json.loads((case/'test-plan.json').read_text())
+    plan=json.loads((case/'test-plan.json').read_text(encoding='utf-8'))
     for name,digest in plan['frozen_input_hashes'].items(): require(p.sha(case/name)==digest,'Frozen input/oracle changed: '+name)
     require(len(set(plan['required_test_ids']))==len(plan['required_test_ids']),'Duplicate required test id')
     return plan
@@ -59,7 +59,7 @@ def negative_cases(case,raw,adjustments,expected,scenario):
     def source_model(change,phrase=None):
         with tempfile.TemporaryDirectory(prefix='dma-powerbi-source-') as tmp:
             clone=Path(tmp)/'case';shutil.copytree(case,clone)
-            path=clone/'input/repo/Billing.SemanticModel/model.bim';model=json.loads(path.read_text());change(model);write(path,model)
+            path=clone/'input/repo/Billing.SemanticModel/model.bim';model=json.loads(path.read_text(encoding='utf-8'));change(model);write(path,model)
             return rejected(lambda:compare(p.replay_source(clone,inspect_repo(clone/'input/repo'),raw,adjustments)[0]['kpi_totals'],scenario['kpi_totals']),phrase)
     def measure(model,name,text):
         next(m for table in model['model']['tables'] for m in table.get('measures',[]) if m['name']==name)['expression']=text
@@ -72,9 +72,9 @@ def negative_cases(case,raw,adjustments,expected,scenario):
                 p.build_models(con,clone/'target/dbt')
                 return rejected(lambda:compare(p.OmniSubset(clone/'target/omni').render(con,'kpi_totals',parameters)[0],scenario['kpi_totals']),phrase)
     def yaml_change(clone,name,change):
-        path=clone/'target/omni'/name;value=yaml.safe_load(path.read_text());change(value);path.write_text(yaml.safe_dump(value,sort_keys=False))
+        path=clone/'target/omni'/name;value=yaml.safe_load(path.read_text(encoding='utf-8'));change(value);path.write_text(yaml.safe_dump(value,sort_keys=False), encoding='utf-8', newline='\n')
     def json_change(clone,name,change):
-        path=clone/name;value=json.loads(path.read_text());change(value);write(path,value)
+        path=clone/name;value=json.loads(path.read_text(encoding='utf-8'));change(value);write(path,value)
     def invalid_raw(change,phrase=None):
         copied=deepcopy(raw);change(copied);return rejected(lambda:p.validate_inputs(copied,adjustments),phrase)
     cases={
@@ -128,7 +128,7 @@ def run(case,output):
         except Exception as error: item['status']='fail';item['error']=type(error).__name__+': '+str(error);report['failures'].append(identifier)
         report['checks'].append(item)
     try:
-        plan=load_plan(case);raw,adjustments=p.load_inputs(case);expected=json.loads((case/'expected/expected_rows.json').read_text())['invoices'];scenarios=json.loads((case/'expected/expected_reports.json').read_text())
+        plan=load_plan(case);raw,adjustments=p.load_inputs(case);expected=json.loads((case/'expected/expected_rows.json').read_text(encoding='utf-8'))['invoices'];scenarios=json.loads((case/'expected/expected_reports.json').read_text(encoding='utf-8'))
         graph=inspect_repo(case/'input/repo');write(output/'source-graph.json',graph)
         inventory={'schema_version':1,'origin':'synthetic','source':'powerbi','assets':graph['assets'],'counts':graph['counts'],'projects':graph['projects']};write(output/'inventory.json',inventory)
         check('source-native-inventory','source_contract',lambda:p.validate_graph(graph))
@@ -149,7 +149,7 @@ def run(case,output):
             assertions=[]
             for path in sorted((case/'target/dbt/tests').glob('*.sql')):
                 def assertion(path=path):
-                    rows,sql=p.query(con,p.render_dbt(path.read_text()));require(not rows,'dbt assertion violations');assertions.append({'name':path.stem,'sha256':p.sha(path),'sql':sql,'violations':0});return {'violations':0}
+                    rows,sql=p.query(con,p.render_dbt(path.read_text(encoding='utf-8')));require(not rows,'dbt assertion violations');assertions.append({'name':path.stem,'sha256':p.sha(path),'sql':sql,'violations':0});return {'violations':0}
                 check('dbt-'+path.stem,'history' if 'history' in path.stem else 'grain',assertion)
             write(output/'dbt-assertions.json',assertions)
             omni=p.OmniSubset(case/'target/omni')

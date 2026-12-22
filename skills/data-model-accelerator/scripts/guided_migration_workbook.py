@@ -168,7 +168,11 @@ def apply(run, action, *, inventory=None, source_evidence=None, source_ref=None,
                     guided._require(tracker is not None, 'Select an existing local tracker file.')
                     path = guided._path(tracker)
                     mapping = guided._nonsecret_json(config, answer_file=True)[0] if config else None
-                    preview(source, path, mapping)  # Validate the exact input before saving the choice.
+                    adopting = route and route.get('coordinator') == 'oaa' and route.get('confirmed_wave_sha256')
+                    review = preview(source, path, mapping, guided=not adopting,
+                                     reviewed_sha256=entry.get('tracker_sha256') if entry.get('tracker') == str(path) else None)
+                    if review.get('next_action') in ('review_encoding', 'select_export'):
+                        return review
                     if (entry.get('choice'), entry.get('tracker'), entry.get('config')) != ('use_existing', str(path), mapping):
                         for key in ('tracker_sha256', 'preview', 'confirmation', 'previous_tracker'):
                             entry.pop(key, None)
@@ -188,7 +192,11 @@ def apply(run, action, *, inventory=None, source_evidence=None, source_ref=None,
                                         and received.get('status') == 'confirmed', 'A confirmed-wave receipt is required.')
                         digest, confirmation_ref = received.get('preview_sha256'), received.get('confirmation_ref')
                     if action in ('preview', 'adopt'):
-                        result = preview(source, path, mapping)
+                        # Keep a previously confirmed handoff byte-exact. New edits get a fresh review.
+                        result = preview(source, path, mapping, guided=action == 'preview',
+                                         reviewed_sha256=entry.get('tracker_sha256'))
+                        if result.get('next_action') in ('review_encoding', 'select_export'):
+                            return result
                         if entry.get('preview', {}).get('preview_sha256') != result['preview_sha256']:
                             entry.pop('confirmation', None)
                             entry['status'] = 'preview'

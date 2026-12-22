@@ -18,7 +18,7 @@ from tableau_source import inspect_repo, inspect_package
 from run_hex_omni_e2e import doc_contract
 
 
-def write(path,value): Path(path).write_text(json.dumps(value,indent=2,default=str)+'\n')
+def write(path,value): Path(path).write_text(json.dumps(value,indent=2,default=str)+'\n', encoding='utf-8', newline='\n')
 def require(value,message):
     if not value: raise AssertionError(message)
 
@@ -43,7 +43,7 @@ def rejected(fn,phrase=None):
     raise AssertionError('Defect was not caught')
 
 def load_plan(case):
-    plan=json.loads((case/'test-plan.json').read_text())
+    plan=json.loads((case/'test-plan.json').read_text(encoding='utf-8'))
     for name,digest in plan['frozen_input_hashes'].items(): require(t.sha(case/name)==digest,'Frozen input/oracle changed: '+name)
     require(plan['required_test_ids'] and len(plan['required_test_ids'])==len(set(plan['required_test_ids'])),'Invalid test denominator')
     return plan
@@ -78,8 +78,8 @@ def run(case,output):
         report['checks'].append(item)
     try:
         plan=load_plan(case);raw,adjustments=t.load_inputs(case)
-        expected=json.loads((case/'expected/expected_rows.json').read_text())['invoices']
-        scenarios=json.loads((case/'expected/expected_reports.json').read_text())
+        expected=json.loads((case/'expected/expected_rows.json').read_text(encoding='utf-8'))['invoices']
+        scenarios=json.loads((case/'expected/expected_reports.json').read_text(encoding='utf-8'))
         graph=inspect_repo(case/'input/repo');write(output/'source-graph.json',graph)
         inventory={'schema_version':1,'origin':'synthetic','source':'tableau','assets':graph['assets'],'workbooks':graph['workbooks'],'worksheets':graph['worksheets']}
         write(output/'inventory.json',inventory)
@@ -107,7 +107,7 @@ def run(case,output):
             assertions=[]
             for path in sorted((case/'target/dbt/tests').glob('*.sql')):
                 def assertion(path=path):
-                    rows,sql=t.query(con,t.render_dbt(path.read_text()));require(not rows,'dbt SQL assertion returned violations');assertions.append({'name':path.stem,'sha256':t.sha(path),'sql':sql,'violations':len(rows)})
+                    rows,sql=t.query(con,t.render_dbt(path.read_text(encoding='utf-8')));require(not rows,'dbt SQL assertion returned violations');assertions.append({'name':path.stem,'sha256':t.sha(path),'sql':sql,'violations':len(rows)})
                     return {'violations':len(rows)}
                 check('dbt-'+path.stem,'history' if path.stem in ('invoice_history_exactly_one','source_history_overlap') else 'grain',assertion)
             write(output/'dbt-assertions.json',assertions)
@@ -188,7 +188,7 @@ def mutations(case,con,graph,raw,adjustments,scenarios,expected,check):
     altered_source('unsafe-function',lambda g:field(g,'[Net Cents]').update(formula='SCRIPT_REAL("external", [Amount Cents])'))
     def bad_xml():
         with tempfile.TemporaryDirectory(prefix='dma-tableau-xml-') as d:
-            root=Path(d);(root/'bad.twb').write_text('<!DOCTYPE workbook [<!ENTITY x SYSTEM "file:///private/tmp/never-read">]><workbook>&x;</workbook>')
+            root=Path(d);(root/'bad.twb').write_text('<!DOCTYPE workbook [<!ENTITY x SYSTEM "file:///private/tmp/never-read">]><workbook>&x;</workbook>', encoding='utf-8', newline='\n')
             result=inspect_repo(root);require(result['counts']['errors']>0,'DOCTYPE not rejected')
             return {'errors':result['gaps']}
     check('negative-xml-doctype','security',bad_xml,True)
@@ -201,7 +201,7 @@ def mutations(case,con,graph,raw,adjustments,scenarios,expected,check):
     def mirror():
         with tempfile.TemporaryDirectory(prefix='dma-tableau-mirror-') as d:
             repo=Path(d)/'repo';shutil.copytree(case/'input/repo',repo)
-            path=repo/'billing.tds';path.write_text(path.read_text().replace('[Amount Cents] + ZN','[Amount Cents] - ZN'))
+            path=repo/'billing.tds';path.write_text(path.read_text(encoding='utf-8').replace('[Amount Cents] + ZN','[Amount Cents] - ZN'), encoding='utf-8', newline='\n')
             result=inspect_repo(repo);require(result['counts']['errors']>0,'Datasource mirror drift not rejected');return {'gaps':result['gaps']}
     check('negative-tds-mirror','source_contract',mirror,True)
     def raw_error(name,change):
@@ -224,27 +224,27 @@ def mutations(case,con,graph,raw,adjustments,scenarios,expected,check):
                 return rejected(lambda:compare(t.OmniSubset(target).report(con,role,scenario['parameters'])[0],scenario['outputs'][role]))
         check('negative-target-'+name,'negative_controls',test,True)
     def edit_yaml(folder,name,change):
-        path=folder/name;data=yaml.safe_load(path.read_text());change(data);path.write_text(yaml.safe_dump(data))
+        path=folder/name;data=yaml.safe_load(path.read_text(encoding='utf-8'));change(data);path.write_text(yaml.safe_dump(data), encoding='utf-8', newline='\n')
     target_change('lod-filter',lambda p:edit_yaml(p,'invoices.view',lambda v:v['dimensions']['fixed_customer_revenue_cents']['level_of_detail'].pop('filters')))
     target_change('lod-blanket-cancel',lambda p:edit_yaml(p,'invoices.view',lambda v:v['dimensions']['fixed_customer_revenue_cents']['level_of_detail'].update(cancel_query_filters=True)))
     target_change('access',lambda p:edit_yaml(p,'billing.topic',lambda v:v.pop('access_filters')))
     target_change('join-fanout',lambda p:edit_yaml(p,'relationships',lambda v:v[0].update(on_sql='${invoices.customer_id} = ${customers.customer_id}')),'revenue_trend',default)
     def edit_context(p,change):
-        path=p/'report-context.json';v=json.loads(path.read_text());change(v);write(path,v)
+        path=p/'report-context.json';v=json.loads(path.read_text(encoding='utf-8'));change(v);write(path,v)
     target_change('context-order',lambda p:edit_context(p,lambda v:v['reports']['customer_value'].update(context_order=['segment_dimension','fixed_lod'])) )
     target_change('partition',lambda p:edit_context(p,lambda v:v['reports']['revenue_share']['presentation'][0].update(partition_by=[],address_by=['month','segment'])),'revenue_share',default)
     def model_change():
         with tempfile.TemporaryDirectory(prefix='dma-tableau-model-') as d:
             target=Path(d)/'dbt';shutil.copytree(case/'target/dbt',target)
-            path=target/'models/gold/fct_invoices.sql';text=path.read_text();changed=text.replace('i.AMOUNT_CENTS + COALESCE(a.ADJUSTMENT_CENTS, 0)','i.AMOUNT_CENTS - COALESCE(a.ADJUSTMENT_CENTS, 0)')
-            require(changed!=text,'Model mutation did not apply');path.write_text(changed)
+            path=target/'models/gold/fct_invoices.sql';text=path.read_text(encoding='utf-8');changed=text.replace('i.AMOUNT_CENTS + COALESCE(a.ADJUSTMENT_CENTS, 0)','i.AMOUNT_CENTS - COALESCE(a.ADJUSTMENT_CENTS, 0)')
+            require(changed!=text,'Model mutation did not apply');path.write_text(changed, encoding='utf-8', newline='\n')
             with t.connection(raw,adjustments) as local:
                 t.build_models(local,target);return rejected(lambda:compare(gold(local,expected),expected),'Value mismatch')
     check('negative-target-model-sign','negative_controls',model_change,True)
     def dictionary_gap():
         with tempfile.TemporaryDirectory(prefix='dma-tableau-docs-') as d:
             tmp=Path(d);shutil.copytree(case/'documentation',tmp/'documentation')
-            path=tmp/'documentation/data-dictionary.json';v=json.loads(path.read_text());v['models'][0]['columns'].pop();write(path,v)
+            path=tmp/'documentation/data-dictionary.json';v=json.loads(path.read_text(encoding='utf-8'));v['models'][0]['columns'].pop();write(path,v)
             return rejected(lambda:doc_contract(tmp))
     check('negative-dictionary-coverage','logic',dictionary_gap,True)
     def replay_duplicates():

@@ -228,12 +228,12 @@ def run_validation(examples_dir: Path = EXAMPLES_DIR) -> dict:
     try:
         missing = [name for name in REQUIRED_FILES if not (examples_dir / name).is_file()]
         require(not missing, f"Missing required bundled example input: {', '.join(missing)}")
-        source = json.loads((examples_dir / "source_fixture.json").read_text())
-        contract = json.loads((examples_dir / "report_contract.json").read_text())
-        expected = json.loads((examples_dir / "expected_saas_export.json").read_text())
-        candidate_sql = (examples_dir / "candidate.sql").read_text()
-        row_sql = (examples_dir / "report_rows.sql").read_text().strip().rstrip(";")
-        legacy_sql = (examples_dir / "legacy.sql").read_text()
+        source = json.loads((examples_dir / "source_fixture.json").read_text(encoding='utf-8'))
+        contract = json.loads((examples_dir / "report_contract.json").read_text(encoding='utf-8'))
+        expected = json.loads((examples_dir / "expected_saas_export.json").read_text(encoding='utf-8'))
+        candidate_sql = (examples_dir / "candidate.sql").read_text(encoding='utf-8')
+        row_sql = (examples_dir / "report_rows.sql").read_text(encoding='utf-8').strip().rstrip(";")
+        legacy_sql = (examples_dir / "legacy.sql").read_text(encoding='utf-8')
         checks.check("fixture_contract", lambda: validate_contract(source, contract, expected))
         if checks.results[-1]["status"] != "passed":
             raise ValueError("Invalid fixture contract; SQL execution blocked")
@@ -441,7 +441,7 @@ def main(argv: list[str] | None = None) -> int:
             require(args.output.resolve() not in {(EXAMPLES_DIR / name).resolve() for name in REQUIRED_FILES},
                     "Output path must not overwrite a bundled example input")
             args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(json.dumps(report, indent=2) + "\n")
+            args.output.write_text(json.dumps(report, indent=2) + "\n", encoding='utf-8', newline='\n')
         except (OSError, AssertionError) as exc:
             print(f"FAILED: cannot write report: {exc}", file=sys.stderr)
             return 1

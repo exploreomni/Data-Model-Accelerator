@@ -173,7 +173,12 @@ def main(argv=None):
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args(argv)
     require(not args.text_file.is_symlink() and args.text_file.stat().st_size <= 65536, 'Bounded plain text required')
-    pack = validate(from_text(args.text_file.read_text(), rule_id=args.rule_id, domain=args.domain,
+    try:
+        wording = args.text_file.read_text(encoding='utf-8-sig')
+    except UnicodeDecodeError:
+        parser.exit(2, 'I couldn’t read the rules file as UTF-8. I can show a private preview in chat '
+                       'before saving a separate UTF-8 copy. The original is unchanged.\n')
+    pack = validate(from_text(wording, rule_id=args.rule_id, domain=args.domain,
                              source_reference=args.source_reference))
     _private_file(args.output, pack)
     print('Proposed business rule saved. Register it in the engagement; acceptance remains a separate human decision.')

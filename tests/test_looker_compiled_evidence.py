@@ -7,6 +7,10 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from runpy import run_path
+
+_text = run_path(str(Path(__file__).with_name('text_fixtures.py')))
+read_utf8, write_utf8 = _text['read_utf8'], _text['write_utf8']
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'))
 import delivery_portal
@@ -55,7 +59,7 @@ class LookerCompiledEvidenceTests(unittest.TestCase):
                                     dict(alternate, status='observed', case_id=other['case_id']),
                                     dict(base, state_id='untested', status='unresolved', reason='Branch unavailable'),
                                     dict(base, element_id=None, state_id='other', status='outside_scope', reason='Deferred')]}
-        self.path.write_text(json.dumps(self.packet))
+        write_utf8(self.path, json.dumps(self.packet))
 
     def register(self):
         return guided_workflow.record_evidence(self.run, self.path, evidence.KIND)
@@ -75,7 +79,7 @@ class LookerCompiledEvidenceTests(unittest.TestCase):
         key = frontend_continuation.choose(state, request)
         output = self.engagement.root / 'out'
         frontend_continuation.prepare(state, key, self.path.parent, output, 'synthetic://disclosure')
-        public = (output / 'inputs/domain-context.json').read_text()
+        public = read_utf8(output / 'inputs/domain-context.json')
         summary, = json.loads(public)[evidence.KIND]
         self.assertEqual(summary['packet_sha256'], hashlib.sha256(self.path.read_bytes()).hexdigest())
         self.assertEqual([summary[k] for k in ('observed', 'unresolved', 'outside_scope', 'sql_files')], [2, 1, 1, 1])

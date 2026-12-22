@@ -58,7 +58,7 @@ def _page(title, content, data, *, index=False):
     script = INDEX_JS if index else DETAIL_JS
     if index and data.get('topic_coverage'):
         assets = Path(__file__).resolve().parent.parent / 'assets/guided-delivery'
-        script += '\n' + (assets / 'portal-svg.js').read_text() + '\n' + (assets / 'topic-panel.js').read_text()
+        script += '\n' + (assets / 'portal-svg.js').read_text(encoding='utf-8') + '\n' + (assets / 'topic-panel.js').read_text(encoding='utf-8')
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     policy = "default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-" + digest + "'; frame-src 'self' file:; img-src data:; base-uri 'none'; form-action 'none'"
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'

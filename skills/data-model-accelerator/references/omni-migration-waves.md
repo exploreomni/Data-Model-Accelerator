@@ -20,6 +20,56 @@ For maintenance also supply `removals: [{id,file,key_path}]` and `use_before_def
 
 ## Scope existing Looker dashboard regression
 
+### Check a saved branch in chat
+
+Use [Start Omni](start-omni.md#saved-branch-check) for “Check this branch against main”.
+This pilot checks a saved, confirmed Looker dashboard migration with an existing
+development branch. It cannot build, merge, publish or clean up a branch.
+If the signed-in host lacks an independent record or permission, pause that
+check. The analyst does not need a console, a script or a key in chat.
+
+**Host integration**
+
+1. Bind the reviewed OAA `omni_wave_parity` module and saved dashboard groups in
+   memory. Authenticate the registered prior outcomes and all query states.
+   Call `looker_branch_check.GuidedBranchCheck.from_host(vault, parity, groups,
+   authenticate=authenticate, yaml_parser=approved_parser)` once per signed-in
+   project. Use the same session for `accelerator_start.branch_check_step(entry,
+   session, action)`. A substituted transport always selects simulation.
+2. The host owns the protected journal. Its `read(kind, key)` returns a current
+   record or nothing. Its `record(kind, key, value)` persists private evidence
+   for authenticated readback. Allow only the independent review service to
+   issue approvals. Bind `project/active` to the saved migration route, confirmed
+   API choice, existing target, wave, account, environment, private profile
+   revision, lead, validity window and baseline, roster and policy digests.
+   Keep credentials in the local private profile. Never copy them into records.
+3. The trusted capture service calls `capture_roster` with the OAA registration,
+   the original main snapshot, folder ID, complete document observations and
+   principal populations. Include each document's dashboard ID, target,
+   `updatedAt`, workbook revision, workbook names and all case bindings. Supply
+   each case's population and reviewed limit when needed. Refresh mismatched
+   versions before retrying. Use the returned digest in the active project.
+4. Bind the policy's `limits` to seconds, metadata requests, plans and data
+   executions (`rows`). Provide explicit `cases`, `new_names` and `access` rules.
+   Only approved cases and new names can be marked `ungoverned`. Resolve each
+   other rule from the private probe keyed by the digest of the context hash,
+   category, subject and rule reference. Changed access filters require AC-1
+   and separate AC-2 evidence. For multiple cases use `cases` keyed by every
+   protected case with main and branch fingerprints for restricted and control
+   plans. A manual sign-off remains labeled manual.
+5. Present the precise scope through `vault.review(scope)` when the analyst
+   chooses review. Verify the lead's authenticated `approval` record keyed
+   by `scope_sha256`, including `reviewer_ref`, `reference`, `decision`,
+   `issued_at` and `expires_at` (UTC epoch seconds). Separate metadata GETs,
+   plan-only POSTs and actual data comparisons. The latter require a matching
+   branch snapshot and room for main, branch and repeat-main reads. Reuse
+   only current matching approvals. A journal decision pointer grants no access.
+6. Return the redacted result to chat. Keep plans, rows, grants, raw probes
+   and authenticated receipts out of chat and `decisions.md`. A missing service,
+   expired decision or incomplete observation holds the check. Preserve past
+   receipts. Retire local `impact_check.py` copies only after the guided pilot
+   reproduces the four comparison cases and verifies restricted access.
+
 ### Use the packaged host for a checked Looker migration
 
 The operator integration uses `looker_wave_client.LookerWaveClient` and

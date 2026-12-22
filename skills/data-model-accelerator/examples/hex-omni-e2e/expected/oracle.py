@@ -69,7 +69,7 @@ def read_adjustments(value):
     """Accept CSV text or a list of uppercase-column dictionaries; never a path."""
     required = {"TENANT_ID", "INVOICE_ID", "ADJUSTMENT_CENTS", "REASON"}
     if isinstance(value, str):
-        reader = csv.DictReader(io.StringIO(value))
+        reader = csv.DictReader(io.StringIO(value, newline=''))
         require(reader.fieldnames is not None and len(reader.fieldnames) == len(required)
                 and set(reader.fieldnames) == required,
                 "missing_adjustments", "Adjustment CSV must include the declared header")
@@ -361,8 +361,9 @@ def self_check(raw, adjustments):
 def main():
     case = Path(__file__).resolve().parent.parent
     hashes = {p: hashlib.sha256((case / p).read_bytes()).hexdigest() for p in INPUT_PATHS}
-    raw = json.loads((case / "input/raw-data.json").read_text())
-    adjustments = (case / "input/repo/adjustments.csv").read_text()
+    raw = json.loads((case / "input/raw-data.json").read_text(encoding='utf-8'))
+    with (case / "input/repo/adjustments.csv").open(encoding='utf-8', newline='') as stream:
+        adjustments = stream.read()
     result = self_check(raw, adjustments)
     rows = {"schema_version": 1, "origin": "synthetic_independent_oracle", "input_sha256": hashes,
             "invoices": result["invoices"], "customer_months": result["customer_months"]}
@@ -376,7 +377,7 @@ def main():
         reports["error_scenarios"].append({"scenario_id": scenario_id, "parameters": params,
                                            "expected_error_code": code})
     for name, value in (("expected_rows.json", rows), ("expected_reports.json", reports)):
-        (case / "expected" / name).write_text(json.dumps(value, indent=2, default=str) + "\n")
+        (case / "expected" / name).write_text(json.dumps(value, indent=2, default=str) + "\n", encoding='utf-8', newline='\n')
     print(json.dumps({"invoice_rows": len(result["invoices"]), "customer_month_rows": len(result["customer_months"]),
         "report_scenarios": len(SCENARIOS), "error_scenarios": len(ERROR_SCENARIOS),
         "report_rows": sum(len(v) for s in reports["scenarios"] for v in s["outputs"].values()),

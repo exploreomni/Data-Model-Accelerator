@@ -7,10 +7,14 @@ import hashlib
 import io
 import json
 from pathlib import Path
+from runpy import run_path
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+_text = run_path(str(Path(__file__).with_name('text_fixtures.py')))
+read_utf8, write_utf8 = _text['read_utf8'], _text['write_utf8']
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'
 sys.path.insert(0, str(SCRIPTS))
@@ -50,9 +54,9 @@ class StageTests(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.repo = self.root / 'source'; self.repo.mkdir()
         for name in ('customers', 'orders', 'products'):
-            (self.repo / (name + '.sql')).write_text('select 1 as ' + name + '_id')
+            write_utf8(self.repo / (name + '.sql'), 'select 1 as ' + name + '_id')
         self.catalogue = self.root / 'catalogue.json'
-        self.catalogue.write_text(json.dumps({'objects': {n: {'columns': [n + '_id']} for n in ('customers', 'orders', 'products')}}))
+        write_utf8(self.catalogue, json.dumps({'objects': {n: {'columns': [n + '_id']} for n in ('customers', 'orders', 'products')}}))
         self.run = self.root / 'engagement'
         self.artifacts = self.root / 'candidate'; self.artifacts.mkdir()
         self.patch = patch.object(guided, '_assess_repository', collector)
@@ -65,7 +69,7 @@ class StageTests(unittest.TestCase):
             self.key = Ed25519PrivateKey.generate()
             public = self.key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
             self.policy = self.root / 'policy.json'
-            self.policy.write_text(json.dumps({'schema_version': 1, 'kind': 'deployment_runner_policy',
+            write_utf8(self.policy, json.dumps({'schema_version': 1, 'kind': 'deployment_runner_policy',
                 'runner_id': 'synthetic-review-service', 'mode': 'live', 'allowed_actions': ['publish_pr'],
                 'destinations': {'unused': {}}, 'state_root': str(self.root / 'issuer-state'),
                 'issuers': {'review-service': {'purposes': ['model_signoff'], 'actors': ['reviewer'],
@@ -108,7 +112,7 @@ class StageTests(unittest.TestCase):
         task = next(t for t in plan['tasks'] if t['id'] == task_id)
         spec = next(t for t in self.state['workflow']['tasks'] if t['id'] == task_id)
         for path in spec['outputs']:
-            (self.artifacts / path).write_text('Synthetic output for ' + task_id)
+            write_utf8(self.artifacts / path, 'Synthetic output for ' + task_id)
         self.action('record-task', artifact_root=self.artifacts, document={
             'task_id': task_id, 'run_id': task_id + '-run', 'plan_sha256': plan['plan_sha256'],
             'fingerprint': task['fingerprint'], 'outputs': stages._output_hashes(self.artifacts, spec['outputs']),
@@ -135,7 +139,7 @@ class StageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'stale'):
             self.action('approve-design', entities=['orders'], document=stale)
         path = self.root / 'human-review.json'
-        path.write_text(json.dumps(request))
+        write_utf8(path, json.dumps(request))
         with redirect_stdout(io.StringIO()):
             code = guided.main(['approve-design', '--run', str(self.run), '--entities', 'orders',
                                 '--document', str(path), '--no-render'])
@@ -165,7 +169,7 @@ class StageTests(unittest.TestCase):
         validation = next(s for s in stages.public_view(self.state)['stages'] if s['id'] == 'validation')
         self.assertEqual(validation['status'], 'not_planned')
         self.assertIn('independent validation', validation['next_action'])
-        (self.artifacts / 'orders.sql').write_text('tampered')
+        write_utf8(self.artifacts / 'orders.sql', 'tampered')
         changed = {t['id']: t['action'] for t in self.plan()['tasks']}
         self.assertEqual(changed, {'build-customers': 'reuse', 'build-products': 'reuse', 'build-orders': 'regenerate', 'semantic': 'blocked'})
         with self.assertRaisesRegex(ValueError, 'separate signed deployment'):
@@ -173,7 +177,7 @@ class StageTests(unittest.TestCase):
 
     def test_scoped_source_and_definition_changes_keep_unrelated_scope(self):
         self.approve()
-        (self.repo / 'orders.sql').write_text('select 2 as orders_id')
+        write_utf8(self.repo / 'orders.sql', 'select 2 as orders_id')
         self.state = guided.resume_engagement(self.run)
         self.assertEqual(stages.approved_entities(self.state), {'customers', 'products'})
         self.doc['revision'] += 1
@@ -292,7 +296,7 @@ class StageTests(unittest.TestCase):
         with self.assertRaises(ValueError): stages._source_hash(self.state, 'linked.sql')
 
     def test_credential_slice_rejected(self):
-        (self.repo / '.env').write_text('not a real secret')
+        write_utf8(self.repo / '.env', 'not a real secret')
         with self.assertRaises(ValueError): stages._source_hash(self.state, '.env')
 
     def test_effort_binding_and_stale_reassessment(self):
@@ -322,10 +326,10 @@ class StageTests(unittest.TestCase):
     def test_design_change_immediately_invalidates_prepared_handoff(self):
         from test_guided_workflow import GuidedWorkflowTests
         review_path, root = GuidedWorkflowTests.handoff(self, self.state)
-        review = json.loads(review_path.read_text())
+        review = json.loads(read_utf8(review_path))
         design = self.state['workflow']['design']
         review['design_binding'] = {key: design[key] for key in ('id', 'revision', 'sha256')}
-        review_path.write_text(json.dumps(review))
+        write_utf8(review_path, json.dumps(review))
         self.state = guided.record_handoff(self.run, review_path, root)
         self.assertEqual(self.state['status'], 'handoff_prepared')
         self.doc['revision'] += 1

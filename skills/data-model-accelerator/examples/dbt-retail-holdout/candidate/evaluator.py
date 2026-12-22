@@ -14,9 +14,9 @@ import duckdb
 from jinja2 import Environment, StrictUndefined
 
 ROOT = Path(__file__).resolve().parent
-CONTRACT = json.loads((ROOT / 'contract.json').read_text())
-MODELS = json.loads((ROOT / 'model-map.json').read_text())
-REPORT = json.loads((ROOT / 'semantic/report-map.json').read_text())
+CONTRACT = json.loads((ROOT / 'contract.json').read_text(encoding='utf-8'))
+MODELS = json.loads((ROOT / 'model-map.json').read_text(encoding='utf-8'))
+REPORT = json.loads((ROOT / 'semantic/report-map.json').read_text(encoding='utf-8'))
 SOURCE_NAMES = {'orders':'ORDER_CDC','order_lines':'ORDER_LINE_CDC',
                 'fulfillments':'FULFILLMENT_CDC','returns':'RETURN_CDC'}
 MAX_INT = 2**63-1
@@ -143,7 +143,7 @@ def render(path,params):
     # Only this authored template subset is evaluated, without arbitrary includes.
     env.globals.update(ref=ref,source=source,var=lambda k,default=None:params.get(k,default),
                        sql_literal=sql_literal,config=lambda **kw:'',validate_report_context=lambda:'')
-    return env.from_string(Path(path).read_text()).render()
+    return env.from_string(Path(path).read_text(encoding='utf-8')).render()
 
 
 def rows(con,sql):
@@ -179,7 +179,7 @@ def evaluate(raw_data,params):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--raw',type=Path,required=True);p.add_argument('--params',default='{}');p.add_argument('--output',type=Path)
-    args=p.parse_args();result=evaluate(json.loads(args.raw.read_text()),json.loads(args.params));text=json.dumps(result,indent=2)+'\n'
-    if args.output:args.output.write_text(text)
+    args=p.parse_args();result=evaluate(json.loads(args.raw.read_text(encoding='utf-8')),json.loads(args.params));text=json.dumps(result,indent=2)+'\n'
+    if args.output:args.output.write_text(text, encoding='utf-8', newline='\n')
     else:print(text,end='')
 if __name__=='__main__':main()

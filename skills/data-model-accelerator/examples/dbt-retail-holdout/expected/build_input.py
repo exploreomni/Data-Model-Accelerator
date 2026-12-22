@@ -2,7 +2,7 @@ from pathlib import Path
 import json,hashlib
 base=Path('/private/tmp/dma-dbt-holdout/input')
 def write(rel,obj):
- p=base/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(json.dumps(obj,indent=2)+'\n')
+ p=base/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(json.dumps(obj,indent=2)+'\n', encoding='utf-8', newline='\n')
 columns={
  'ORDER_CDC':{'TENANT_ID':'VARCHAR','ORDER_ID':'VARCHAR','ORDER_DATE':'VARCHAR','STATUS':'VARCHAR','SEQUENCE':'NUMBER(38,0)','IS_DELETED':'BOOLEAN'},
  'ORDER_LINE_CDC':{'TENANT_ID':'VARCHAR','ORDER_ID':'VARCHAR','LINE_ID':'VARCHAR','PRODUCT_ID':'VARCHAR','QUANTITY':'NUMBER(38,0)','UNIT_PRICE_CENTS':'NUMBER(38,0)','DISCOUNT_CENTS':'NUMBER(38,0)','SEQUENCE':'NUMBER(38,0)','IS_DELETED':'BOOLEAN'},

@@ -116,7 +116,7 @@ def build_models(con,dbt_root):
     if len(paths)!=len(files): raise TableauExecutionError('Duplicate dbt model identity')
     if set(files)!=set(MODEL_MAP): raise TableauExecutionError('dbt model inventory changed')
     for name,(schema,table) in MODEL_MAP.items():
-        source=files[name].read_text();sql=render_dbt(source)
+        source=files[name].read_text(encoding='utf-8');sql=render_dbt(source)
         configs=re.findall(r'{{\s*config\(([^{}]*)\)\s*}}',source)
         if len(configs)!=1: raise TableauExecutionError('One explicit fixture model config required')
         call=ast.parse('config('+configs[0]+')',mode='eval').body
@@ -264,10 +264,10 @@ class OmniSubset:
     """Render native model fields/LOD and a declared local presentation contract."""
     def __init__(self,root):
         self.root=Path(root)
-        self.views={p.stem:yaml.safe_load(p.read_text()) for p in self.root.glob('*.view')}
-        self.relationships=yaml.safe_load((self.root/'relationships').read_text())
-        self.topic=yaml.safe_load((self.root/'billing.topic').read_text())
-        self.contract=json.loads((self.root/'report-context.json').read_text())
+        self.views={p.stem:yaml.safe_load(p.read_text(encoding='utf-8')) for p in self.root.glob('*.view')}
+        self.relationships=yaml.safe_load((self.root/'relationships').read_text(encoding='utf-8'))
+        self.topic=yaml.safe_load((self.root/'billing.topic').read_text(encoding='utf-8'))
+        self.contract=json.loads((self.root/'report-context.json').read_text(encoding='utf-8'))
         if set(self.views)!={'invoices','customers'}: raise TableauExecutionError('Omni view inventory changed')
         if self.topic.get('base_view')!='invoices' or self.topic.get('access_filters')!=[{'field':'invoices.tenant_id','user_attribute':'tenant_id'}]:
             raise TableauExecutionError('Omni tenant access contract changed')

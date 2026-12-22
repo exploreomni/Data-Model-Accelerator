@@ -128,6 +128,52 @@ def inspect_plan(value, expected):
                 parameters_sha256=digest(value['parameters']))
 
 
+def _without_scope(sql, clauses):
+    """Recover the unfiltered control by removing exactly one reviewed conjunct per read."""
+    groups = _groups(_tokens(sql))
+    rules = iter(clauses)
+
+    def strip(items):
+        # Same traversal as _selects. The restricted plan has already passed
+        # _reads, including clause count, balanced groups and derived exemptions.
+        pos = 0
+        while pos < len(items):
+            token = items[pos]
+            if isinstance(token, list):
+                strip(token)
+            elif token == 'SELECT':
+                clause = next(rules)
+                if clause is not None:
+                    predicate = _plain(_groups(_tokens(clause)))
+                    start = items.index('WHERE', pos)
+                    end = next((i for i in range(start+1, len(items)) if isinstance(items[i], str)
+                                and (items[i] in _END or items[i] in _SET)), len(items))
+                    terms = [[]]
+                    for part in _plain(items[start+1:end]):
+                        if part == 'AND':
+                            terms.append([])
+                        else:
+                            terms[-1].append(part)
+                    remaining = [term for term in terms if _plain(term) != predicate]
+                    need(len(remaining) == len(terms)-1 and all(remaining), 'restricted_control_ambiguous')
+                    items[start:end] = [v for i, term in enumerate(remaining)
+                                        for v in (['AND' if i else 'WHERE'] + term)]
+            pos += 1
+
+    strip(groups)
+    return groups
+
+
+def restricted_pair(pair, predicates):
+    """An unrelated difference in SQL or parameters is not evidence of delegation."""
+    restricted, control = pair['restricted'], pair['control']
+    checked = inspect_plan(restricted, predicates)
+    need(len(control['statements']) == len(predicates), 'restricted_control_coverage')
+    for sql, clauses, baseline in zip(restricted['statements'], predicates, control['statements']):
+        need(_without_scope(sql, clauses) == _groups(_tokens(baseline)), 'restricted_control_scope')
+    return checked
+
+
 def compare(probe, plans, context, authorize):
     checked = {side:inspect_plan(plans[side], probe[side]['predicates']) for side in ('main','branch')}
     delta = None

@@ -335,8 +335,8 @@ def main():
     reports = [{"scenario_id":name,"parameters":parameters,"rows":report(data,**parameters)} for name,parameters in SCENARIOS]
     arithmetic = baseline_arithmetic_checks(data,rows,reports)
     invariants = invariant_checks(data,rows)
-    (expected_dir / "expected_rows.json").write_text(json.dumps(rows,indent=2)+"\n")
-    (expected_dir / "expected_reports.json").write_text(json.dumps({"schema_version":1,"origin":"synthetic_independent_oracle","scenarios":reports},indent=2,default=str)+"\n")
+    (expected_dir / "expected_rows.json").write_text(json.dumps(rows,indent=2)+"\n", encoding='utf-8', newline='\n')
+    (expected_dir / "expected_reports.json").write_text(json.dumps({"schema_version":1,"origin":"synthetic_independent_oracle","scenarios":reports},indent=2,default=str)+"\n", encoding='utf-8', newline='\n')
     notes = f"""# Independent billing oracle
 
 Only `input/raw-data.json` and `input/scenario.md` supplied the business evidence.
@@ -404,7 +404,7 @@ Local persona rejection is only a functional simulator check. It does not
 establish warehouse row-access policy, Omni access enforcement, or production
 readiness. No source SQL, macros, external systems or deployment were executed.
 """
-    (expected_dir / "oracle-notes.md").write_text(notes)
+    (expected_dir / "oracle-notes.md").write_text(notes, encoding='utf-8', newline='\n')
     print(json.dumps({"gold_rows":len(rows),"report_scenarios":len(reports),"report_result_rows":sum(len(s["rows"]) for s in reports),"arithmetic_checks":arithmetic,"invariant_checks":invariants},indent=2))
 
 

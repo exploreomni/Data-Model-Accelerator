@@ -1,5 +1,6 @@
 """Exercise the DMA smoke selector, interruption policy and capability checks."""
 import io
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -12,10 +13,29 @@ import windows_test_support as support
 
 
 class SmokeTests(unittest.TestCase):
+    def test_encoding_preflight_runs_once_and_blocks_before_launch(self):
+        for passed in (True, False):
+            gate = Mock(return_value={'passed': passed})
+            with self.subTest(passed=passed), patch.object(smoke.runpy, 'run_path', return_value={'scan': gate}), \
+                    patch.object(smoke, 'run', return_value={'status': 'PASSED'}) as run, \
+                    patch.object(sys, 'stdout', io.StringIO()):
+                self.assertEqual(smoke.checked_run(['IR', 'WB']), int(not passed))
+                gate.assert_called_once_with()
+                self.assertEqual(run.call_count, int(passed))
+        with patch.object(smoke.runpy, 'run_path') as check, \
+                patch.object(smoke, 'run', return_value={'status': 'PASSED'}) as launch:
+            self.assertEqual(smoke.checked_run(['EN-5']), 0)
+            check.assert_not_called()
+            launch.assert_called_once_with(['EN-5'])
+
     def test_versioned_map_and_defaults_have_no_duplicates(self):
         self.assertEqual(smoke.VERSION, 'dma_windows_smoke.v1')
         modules = smoke.selection(smoke.DEFAULT)
         self.assertEqual(len(modules), 12)
+        self.assertEqual(smoke.selection(['EN-3', 'EN-5']), ['test_text_encoding'])
+        self.assertIn('test_looker_branch_review', smoke.selection(['RT-6']))
+        self.assertIn('test_windows_smoke_profile', smoke.selection(['RT-3']))
+        self.assertEqual(smoke.selection(['EN-2', 'EN-7', 'EN-8']), ['test_product_encoding', 'test_text_recovery'])
         self.assertEqual(modules, smoke.selection([*smoke.DEFAULT, 'IR-7', 'SM-1', 'DMA-6']))
         self.assertEqual(smoke.selection(['GV-2']), ['test_looker_branch_audit', 'test_looker_wave_client'])
         self.assertEqual(smoke.selection(['RG-3', 'RG-4', 'GV-1']),
@@ -70,6 +90,81 @@ class SmokeTests(unittest.TestCase):
         launch.assert_not_called()
         self.assertEqual(result['unrun'], list(smoke.GROUPS['IR']))
         self.assertFalse(result['under_ten_minutes'])
+
+    def test_windows_utf8_is_scoped_to_child_and_preserves_isolation(self):
+        for platform in ('win32', 'darwin', 'linux'):
+            for approved in (True, False):
+                with self.subTest(platform=platform, approved=approved), patch.object(sys, 'platform', platform):
+                    args = smoke._arguments('test_modeling_lints', approved)
+                    self.assertEqual(args[:4], [sys.executable, '-I', '-S', '-B'])
+                    self.assertEqual(args[4:6] == ['-X', 'utf8'], platform == 'win32')
+                    self.assertEqual('-c' in args, approved)
+                    self.assertEqual('--module' in args, not approved)
+                    self.assertNotIn('site-packages', str(args))
+
+    def test_utf8_backstop_round_trips_but_still_fails_encoding_lint(self):
+        source = ("from pathlib import Path\nimport sys\n"
+                  "p = Path('synthetic.txt')\n"
+                  "value = 'R\\xe9sidence \\xb7 \\u2014 \\u6771\\u4eac'\n"
+                  "p.write_text(value)\n"
+                  "assert p.read_text() == value and p.read_bytes() == value.encode('utf-8')\n"
+                  "print(sys.flags.utf8_mode)")
+        lint = smoke.runpy.run_path(str(smoke.TESTS.parent / 'scripts/check_text_encoding.py'))
+        issues = list(lint['inspect_source'](source, 'synthetic.py'))
+        self.assertEqual([item['reason'] for item in issues], ['missing_encoding'] * 2)
+        with patch.object(sys, 'platform', 'win32'):
+            prefix = smoke._arguments('test_windows_smoke', False)[:6]
+        args = [*prefix, '-c', source]
+        with tempfile.TemporaryDirectory() as tmp:
+            if sys.platform == 'win32':
+                child = smoke._windows(args, {}, Path(tmp).resolve(), 10)
+            else:
+                child = subprocess.run(args, cwd=tmp, env={}, capture_output=True, timeout=10)
+        self.assertEqual((child.returncode, child.stdout.strip()), (0, b'1'))
+
+    def test_only_recognized_platform_skips_can_coexist_with_pass(self):
+        key = 'test_engagement_stages.StageTests.test_source_symlink_rejected'
+        class Unavailable(unittest.TestCase):
+            def id(self):
+                return key
+
+            def runTest(self):
+                self.skipTest(support.LINK_REASON)
+        with patch.object(sys, 'platform', 'win32'), patch.object(
+                unittest.TestLoader, 'discover', return_value=unittest.TestSuite([Unavailable()])):
+            report = smoke.run_module('test_engagement_stages')
+            self.assertEqual(report['status'], 'PASSED')
+            self.assertEqual(report['executed'], 0)
+            def launch(module, timeout):
+                if module == report['module']:
+                    return report.copy()
+                return dict(status='PASSED', module=module, discovered=1, executed=1, passed=1)
+            summary = smoke.run(['WT-7'], launch=launch, emit=Mock())
+            self.assertEqual(summary['status'], 'PASSED')
+            self.assertEqual(summary['platform_skipped'], 1)
+            self.assertEqual(summary['platform_holds'][0]['case'], key)
+            self.assertFalse(summary['platform_holds'][0]['verified'])
+            self.assertEqual(summary['dependency_holds'], [])
+            report['skipped'][0]['reason'] = 'other'
+            self.assertEqual(smoke.run(['WT-7'], launch=launch, emit=Mock())['status'], 'INCOMPLETE')
+
+    def test_summary_distinguishes_actual_missing_runtime_methods_from_platform(self):
+        covered = smoke._pending(smoke.selection(['DMA']))
+        def launch(name, timeout):
+            skipped = [dict(case=test, status='runtime_pending',
+                            reason=smoke.SIGNING if dep == 'cryptography' else smoke.YAML)
+                       for dep, tests in covered.items() for test in tests if test.startswith(name + '.')]
+            skipped += [dict(case=test, status='platform_skipped', reason=support.LINK_REASON)
+                        for test in smoke.LINK_CASES if test.startswith(name + '.')]
+            return dict(status='PENDING' if skipped else 'PASSED', module=name, discovered=1 + len(skipped),
+                        executed=1, passed=1, skipped=skipped)
+        with patch.object(sys, 'platform', 'win32'), patch.object(smoke.profile, 'visibility', return_value='unknown'):
+            summary = smoke.run(['DMA'], launch=launch, emit=Mock())
+        self.assertEqual(summary['status'], 'PENDING')
+        self.assertEqual(summary['runtime_pending'], 15)
+        self.assertEqual(summary['platform_skipped'], 2)
+        self.assertEqual({row['dependency']: row['tests'] for row in summary['dependency_holds']}, covered)
+        self.assertEqual({row['case'] for row in summary['platform_holds']}, smoke.LINK_CASES)
 
     def test_progress_and_failed_assertion_do_not_disappear(self):
         output = io.StringIO()

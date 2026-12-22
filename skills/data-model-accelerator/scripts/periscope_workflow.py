@@ -119,7 +119,7 @@ def run_periscope_workflow(source_root, output_dir, *, source_profiles=(), sourc
     plan = plan_repository(source, output / 'discovery', source_profiles=source_profiles,
                            inspect_git=inspect_git, max_files=max_files, max_file_bytes=max_file_bytes,
                            max_total_bytes=max_total_bytes, require_source_adapters=True)
-    inventory = read_json((output / 'discovery/inventory.json').read_text())
+    inventory = read_json((output / 'discovery/inventory.json').read_text(encoding='utf-8'))
     tasks = [t for t in plan['tasks'] if t['source_type'] == 'periscope']
     projects = sorted(t['project_root'] for t in tasks)
     identity, gaps = _identity(source_identity, source, projects)
@@ -249,12 +249,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         result = run_periscope_workflow(args.root, args.output, source_profiles=args.source_profile,
-                    source_identity=read_json(args.source_identity.read_text()) if args.source_identity else None,
-                    verified_connection_dialects=read_json(args.verified_connection_dialects.read_text()) if args.verified_connection_dialects else (),
+                    source_identity=read_json(args.source_identity.read_text(encoding='utf-8-sig')) if args.source_identity else None,
+                    verified_connection_dialects=read_json(args.verified_connection_dialects.read_text(encoding='utf-8-sig')) if args.verified_connection_dialects else (),
                     inspect_git=not args.no_git)
         print(json.dumps({'status': result['status'], 'coverage': result['coverage']['counts'],
                           'report': str(args.output / 'periscope-workflow.json'), 'native_validation': 'not_run'}))
         return 2 if result['status'] != 'subset_extracted' else 0
+    except UnicodeDecodeError:
+        print('Please choose a UTF-8 export of the selected metadata files.')
+        return 1
     except (ValueError, OSError, ImportError):
         print('Periscope workflow failed: check source/output boundary, explicit metadata and pinned dependencies.')
         return 1

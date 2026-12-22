@@ -41,7 +41,7 @@ class SetupError(ValueError):
         'invalid_profile', 'invalid_origin', 'invalid_environment', 'invalid_action',
         'invalid_entry_method', 'prepare_required', 'private_storage_required',
         'local_unsynced_storage_required', 'outside_project_required', 'local_session_required',
-        'unexpected_or_duplicate_setting', 'profile_origin_mismatch', 'invalid_credential',
+        'unexpected_or_duplicate_setting', 'profile_origin_mismatch', 'profile_encoding', 'invalid_credential',
         'credentials_incomplete', 'profile_missing_or_unsafe', 'editor_unavailable', 'editor_denied',
     })
 
@@ -191,7 +191,15 @@ def _valid(provider, values):
 def _parse(provider, origin, raw, *, partial=False):
     # A deliberately small data format. No shell, interpolation, export or implicit global environment.
     parsed = {}
-    for line in raw.decode('utf-8-sig').splitlines():
+    try:
+        lines = raw.decode('utf-8-sig').splitlines()
+    except UnicodeDecodeError:
+        # Never offer to edit a profile visibly bound to another origin.
+        for line in raw.removeprefix(b'\xef\xbb\xbf').splitlines():
+            if line.startswith(b'API_ORIGIN='):
+                require(line == b'API_ORIGIN=' + origin.encode('utf-8'), 'profile_origin_mismatch')
+        raise SetupError('profile_encoding') from None
+    for line in lines:
         if not line or line.startswith('#'):
             continue
         key, delimiter, val = line.partition('=')
@@ -388,7 +396,15 @@ def prepare(provider, profile, origin, *, open_local=False, environment='auto'):
         _create(root, name, _template(provider, origin))
         created = True
     raw = _read(root, name)
-    _parse(provider, origin, raw, partial=True)
+    try:
+        _parse(provider, origin, raw, partial=True)
+    except SetupError as exc:
+        # Only the existing private editor can repair a malformed profile.
+        # Do not interpret another encoding, disclose lines or create a copy.
+        if str(exc) != 'profile_encoding' or not open_local:
+            raise
+        _open_editor(root / name, environment=environment)
+        return 'review_encoding'
     if open_local:
         _open_editor(root / name, environment=environment)
     return 'template_created' if created else 'existing_preserved'
@@ -414,7 +430,12 @@ def setup_action(action, provider, profile, origin, *, environment='auto', open_
         elif action == 'prepare':
             status = prepare(provider, profile, origin, open_local=open_local, environment=environment)
             result['status'] = status
-            if open_local:
+            if status == 'review_encoding':
+                result.update(next_action='confirm_editor_visible_save_then_check',
+                              message='Save this private file in UTF-8 and check the API address. '
+                                      'Keep all values here on this device. Tell me when saved.',
+                              choices=['Saved', 'It didn’t open', 'Continue without connecting'])
+            elif open_local:
                 result.update(next_action='confirm_editor_visible_save_then_check',
                               message='Did the private file open? Fill in the required values there, leave API_ORIGIN '
                                       'unchanged and save in place. Tell me when you’ve saved it. Keep keys out of chat.',
@@ -450,6 +471,11 @@ def setup_action(action, provider, profile, origin, *, environment='auto', open_
                           choices=['Reopen private file', *_ALTERNATIVES])
         elif status == 'editor_denied':
             result['message'] = 'Opening the editor was denied. I kept the file and won’t try again automatically.'
+        elif status == 'profile_encoding':
+            result.update(next_action='review_existing_profile_locally',
+                          message='I couldn’t read the private API file as UTF-8. Would you like to reopen '
+                                  'it locally to save as UTF-8? Keep keys out of chat.',
+                          choices=['Reopen private file', *_ALTERNATIVES])
         elif status in ('credentials_incomplete', 'invalid_credential'):
             result.update(next_action='review_existing_profile_locally',
                           message='Some required values are missing or invalid. Would you like me to reopen '
@@ -484,7 +510,7 @@ def main(argv=None):
     result = setup_action(**vars(parser.parse_args(argv)))
     print(json.dumps(result))
     return 0 if result['status'] in ('check_connector_first', 'existing_preserved', 'template_created',
-                                     'local_values_present') else 2
+                                     'local_values_present', 'review_encoding') else 2
 
 
 if __name__ == '__main__':

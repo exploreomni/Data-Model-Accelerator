@@ -12,11 +12,25 @@ spec = importlib.util.spec_from_file_location('interview_entry', Path(__file__).
 fixtures = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixtures)
 S = fixtures.FIXTURES.S
+MANAGED_RULE = fixtures.load(fixtures.SCRIPTS / 'diagnostic_policy.py').DEBUG_RULE
 
 
 class InterviewTests(unittest.TestCase):
     setUp = fixtures.StartTests.setUp
     cli = fixtures.StartTests.cli
+
+    def assert_qa_boundary(self, options):
+        qa = options['qa_handoff']
+        self.assertTrue(qa['read_only'])
+        self.assertTrue(qa['requires_host_confirmation'])
+        self.assertEqual(qa['status'], 'unverified')
+        self.assertFalse(options['authorizes_read'] or options['authorizes_write'] or options['starts_work'])
+        self.assertEqual(qa['diagnostics'], {
+            'rule': MANAGED_RULE, 'execution_authorized': False,
+            'browser_script_injection_allowed': False, 'host_isolation_verified': False,
+        })
+        self.assertNotIn(MANAGED_RULE, json.dumps(options['preferences']))
+        self.assertNotIn(MANAGED_RULE, json.dumps(options.get('offer')))
 
     def accounts(self):
         return {
@@ -328,11 +342,10 @@ class InterviewTests(unittest.TestCase):
             data['configuration'] = dict(config['preferences'], browser_qa=browser)
             second = self.report(data, role='oaa')
             template = second['interview']['configuration']
+            self.assert_qa_boundary(template)
             self.assertEqual(template['offer']['step'], 'template')
             self.assertIn('yellow', second['message'])
             self.assertEqual(set(template['offer']['choices']), {'create', 'use_existing', 'continue'})
-            self.assertEqual(template['qa_handoff']['status'], 'unverified')
-            self.assertTrue(template['qa_handoff']['read_only'])
             self.assertEqual(template['qa_handoff']['mode'], browser)
             self.assertIn('displayed_totals', template['qa_handoff']['checks'])
         for choice in ('create', 'use_existing', 'continue'):
@@ -386,18 +399,27 @@ class InterviewTests(unittest.TestCase):
                 data[side]['accounts'][0]['identity'] = 'verified'
             return ask()
         for source in S.BI_SOURCES:
-            self.assertEqual(ready(source)['configuration']['offer']['step'], 'browser_qa')
+            with self.subTest(source=source):
+                config = ready(source)['configuration']
+                self.assertEqual(config['offer']['step'], 'browser_qa')
+                self.assert_qa_boundary(config)
             if source != 'sigma':
                 selected = ready(source, selection='selected')
                 self.assertIn('selected report', selected['message'])
                 self.assertEqual(selected['configuration']['offer']['step'], 'browser_qa')
+                self.assert_qa_boundary(selected['configuration'])
         self.assertNotIn('configuration', ready('snowflake'))
         self.assertNotIn('configuration', ready('sigma', guided=False))
         self.assertNotIn('configuration', self.report({}, '--route', 'offline')['interview'])
         for route in ('cli', 'api'):
             options = ready('tableau', route)['configuration']
+            self.assert_qa_boundary(options)
             self.assertEqual(options['qa_handoff']['mode'], 'unavailable')
             self.assertEqual(options['offer']['step'], 'template')
+        guide = (fixtures.SCRIPTS.parent / 'references/start-omni.md').read_text(encoding='utf-8')
+        browser_section = guide.split('**1. Browser QA**', 1)[1].split('**2. Excel migration template**', 1)[0]
+        self.assertIn(MANAGED_RULE, browser_section)
+        self.assertIn('qa_handoff.diagnostics', browser_section)
 
     def test_optional_setup_never_masks_an_api_gap_or_account_mismatch(self):
         data = self.accounts()

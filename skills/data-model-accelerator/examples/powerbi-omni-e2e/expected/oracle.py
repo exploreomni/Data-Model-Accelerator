@@ -108,7 +108,7 @@ def read_adjustments(value):
         return value
     if not isinstance(value, str):
         reject('missing_adjustments', 'Complete CSV content or adjustment records are required')
-    reader = csv.DictReader(io.StringIO(value))
+    reader = csv.DictReader(io.StringIO(value, newline=''))
     if reader.fieldnames is None or len(reader.fieldnames) != 4 or set(reader.fieldnames) != SCHEMA['ADJUSTMENTS']:
         reject('missing_adjustments', 'CSV header must contain all declared adjustment columns exactly once')
     records = []
@@ -296,8 +296,9 @@ def generate():
     case = Path(__file__).resolve().parent.parent
     names = ['input/scenario.md', 'input/raw-data.json', 'input/repo/adjustments.csv']
     hashes = {name: hashlib.sha256((case / name).read_bytes()).hexdigest() for name in names}
-    raw = json.loads((case / names[1]).read_text())
-    adjustments = (case / names[2]).read_text()
+    raw = json.loads((case / names[1]).read_text(encoding='utf-8'))
+    with (case / names[2]).open(encoding='utf-8', newline='') as stream:
+        adjustments = stream.read()
     metadata = {'schema_version': 1, 'origin': 'synthetic_independent_oracle',
                 'platform_instance': 'DMA_POWERBI_SYNTHETIC', 'catalogue': 'DMA_POWERBI', 'input_sha256': hashes}
     rows = dict(metadata, invoices=calculate(raw, adjustments)['invoices'])
@@ -316,7 +317,7 @@ def generate():
             raise AssertionError('Invalid context accepted: ' + name)
         reports['invalid_scenarios'].append({'name': name, 'parameters': params, 'expected_error_code': code})
     for name, content in [('expected_rows.json', rows), ('expected_reports.json', reports)]:
-        (case / 'expected' / name).write_text(json.dumps(content, indent=2, default=str, allow_nan=False) + '\n')
+        (case / 'expected' / name).write_text(json.dumps(content, indent=2, default=str, allow_nan=False) + '\n', encoding='utf-8', newline='\n')
     print(json.dumps({'invoices': len(rows['invoices']), 'valid_scenarios': len(reports['scenarios']),
                       'invalid_scenarios': len(reports['invalid_scenarios']),
                       'report_rows': sum(len(rows) for scenario in reports['scenarios'] for rows in scenario['outputs'].values())}))

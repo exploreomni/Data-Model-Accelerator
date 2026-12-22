@@ -6,7 +6,7 @@
     "input/scenario.md": "e897f8c89794d2c8f58db53464da25e8ccbc7441dad838ad9036de75416b6f84",
     "input/raw-data.json": "d28ffee6457c1d8ebcde1d5e756f10771ec42b4d76c844e582cd1c981ce94d9c",
     "input/repo/adjustments.csv": "43b062327e2ff07db032b1b2ceb7c31f4aa6b1c69b2ac801bb18baf3b284ba6e",
-    "expected/oracle.py": "ca32b55be8025170829ceeba3f43a74ed1046891320d8ceed5e81a1d331851b0",
+    "expected/oracle.py": "94cf22f02c09d78bb6c3f5f7ffa8791c48a8245ea42850b5da4b82f3670b0183",
     "expected/expected_rows.json": "ad4a964a7778cd655ac988847ee6a57d7eb4563e1cb6275615c715b1ada0e128",
     "expected/expected_reports.json": "3055ada6aa096af171499321e7cefe3776858dd088baa27fc03e16c29de9509d"
   },

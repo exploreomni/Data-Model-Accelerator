@@ -136,7 +136,7 @@
     },
     {
       "path": "candidate/evaluator.py",
-      "sha256": "bf2e596c90ca1212e1e3da1e6b7f82edd362837bfd8b18aa164b2e2c6b4ecab5"
+      "sha256": "e41eb03afcea9b6a3c92033dfd7d1b2f1c4be3967fa48e54b7eef6659e083972"
     },
     {
       "path": "candidate/model-map.json",
@@ -180,11 +180,11 @@
     },
     {
       "path": "candidate/test_evaluator.py",
-      "sha256": "2b26715e86dc3dd64a4d9ec762b8bed45c6e0127142af35a2298c4bf52323d0a"
+      "sha256": "dfc7714ec25e629369ba4c0233fb13bce3afae498d5b76c6db7535ab76c2e17a"
     },
     {
       "path": "candidate/validate_local.py",
-      "sha256": "5a530a0db4221ce74c053c1cf2a6256fb08320861aa05fe1c725cdb41098e097"
+      "sha256": "4d8a05d152313083fbf2df8645b2d4f2771c84bde8d59d5d500666527e559710"
     },
     {
       "path": "expected/README.md",
@@ -192,15 +192,15 @@
     },
     {
       "path": "expected/build_expected.py",
-      "sha256": "b492615803357535ce734b5a67dfa69f75c751dcb71eb091208cd6b776d25242"
+      "sha256": "1e0bcae26d5484ca3907605e72070168213fbb0c5fa3292175e030e3143050c2"
     },
     {
       "path": "expected/build_input.py",
-      "sha256": "557f321a036a775607825ef8efeb924a5c55c587c93ca45464296705d266a7bd"
+      "sha256": "672c2144e18a5443c7ef1e6f55b4668f96fcfdb24bb11d9a629d01c4349dcd5d"
     },
     {
       "path": "expected/evaluate.py",
-      "sha256": "4aecb2f1d0e881cedbd4470352f213c8ba95ba81d34225da6ece53ef595dceb5"
+      "sha256": "d64c2000a6bb3d3b91c8b623d02ba9623a59f05b440c0a4c7e4dd7d12bc2ffdf"
     },
     {
       "path": "expected/expected.json",
@@ -208,7 +208,7 @@
     },
     {
       "path": "expected/oracle-manifest.json",
-      "sha256": "7e332aeda6cbb3297e5874d28c7023f191676fa9c9d6538f701c9a5913ab7124"
+      "sha256": "10b1d921bd16490a000d1dbede1464b7152151f01e0f599c223e1ee3e3c548b1"
     },
     {
       "path": "input/README.md",

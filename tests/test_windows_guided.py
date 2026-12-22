@@ -3,11 +3,14 @@ from contextlib import contextmanager, redirect_stdout
 import io
 import json
 from pathlib import Path
+from runpy import run_path
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+
+write_utf8 = run_path(str(Path(__file__).with_name('text_fixtures.py')))['write_utf8']
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'
 sys.path.insert(0, str(SCRIPTS))
@@ -117,14 +120,14 @@ class WindowsGuidedTests(unittest.TestCase):
         self.assertEqual(set(self.root.iterdir()), before)
         model = candidate()
         for row in model['entities']:
-            (self.repo / row['source_paths'][0]).write_text('select 1')
-        (self.repo / '.env').write_text('unread')
+            write_utf8(self.repo / row['source_paths'][0], 'select 1')
+        write_utf8(self.repo / '.env', 'unread')
         answers = self.root / 'answers.json'
-        answers.write_text(json.dumps({'engagement_type': 'new_model', 'priority_domain': 'commerce',
+        write_utf8(answers, json.dumps({'engagement_type': 'new_model', 'priority_domain': 'commerce',
             'framework': 'native_sql', 'warehouse': 'snowflake', 'semantic_target': 'omni',
             'deliverables': ['documentation']}))
         catalogue = self.root / 'catalogue.json'
-        catalogue.write_text(json.dumps({'objects': {row['id']: {'id': row['id']} for row in model['entities']}}))
+        write_utf8(catalogue, json.dumps({'objects': {row['id']: {'id': row['id']} for row in model['entities']}}))
         state = self.cli('start', '--repo', self.repo, '--answers', answers, '--catalogue', catalogue, render=True)
         self.assertEqual(state['answers']['priority_domain'], 'commerce')
         self.assertTrue((self.run / 'START_HERE.html').is_file())
@@ -134,16 +137,16 @@ class WindowsGuidedTests(unittest.TestCase):
         self.assertEqual(self.cli('status')['inputs']['source']['fingerprint'], original)
         self.assertEqual(self.cli('resume')['inputs']['source']['fingerprint'], original)
         packet = self.root / 'packet.json'
-        packet.write_text(json.dumps({'kind': 'looker_compiled_sql_evidence', 'schema_version': 1, 'cases': [],
+        write_utf8(packet, json.dumps({'kind': 'looker_compiled_sql_evidence', 'schema_version': 1, 'cases': [],
             'coverage': [{'dashboard_id': 'r1', 'element_id': 'e1', 'state_id': 'base',
                           'status': 'unresolved', 'reason': 'Authorized inputs missing'}]}))
         self.cli('record-evidence', '--kind', 'looker_compiled_sql_evidence', '--path', packet)
         model_path = self.root / 'design.json'
-        model_path.write_text(json.dumps(model))
+        write_utf8(model_path, json.dumps(model))
         state = self.cli('import-design', '--document', model_path)
         self.assertEqual(state['workflow']['design']['id'], model['id'])
         request = self.root / 'choice.json'
-        request.write_text(json.dumps({'schema_version': 2, 'choice': 'prepare_handoff', 'request_reference': 'local-choice',
+        write_utf8(request, json.dumps({'schema_version': 2, 'choice': 'prepare_handoff', 'request_reference': 'local-choice',
             'domain_id': None, 'topic_names': [], 'target_surfaces': ['app'], 'task_mode': 'migration',
             'dashboard_ids': ['r1']}))
         state = self.cli('configure-frontend', '--document', request)
@@ -160,10 +163,10 @@ class WindowsGuidedTests(unittest.TestCase):
     def test_readiness_and_snapshot_read_observed_files_only(self):
         nested = self.repo / 'nested'
         nested.mkdir()
-        (nested / 'fact.sql').write_text('select 1')
-        (self.repo / '.env').write_text('unread')
+        write_utf8(nested / 'fact.sql', 'select 1')
+        write_utf8(self.repo / '.env', 'unread')
         (self.repo / '.Git').mkdir()
-        (self.repo / '.Git' / 'config').write_text('unread')
+        write_utf8(self.repo / '.Git' / 'config', 'unread')
         result = platform_readiness.assess_repository(self.repo, None, None)
         self.assertEqual(result['coverage']['scanned_files'], 1)
         files, _ = run_source_adapter.collect(self.repo)

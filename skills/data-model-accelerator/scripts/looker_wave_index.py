@@ -35,6 +35,8 @@ class FolderManifest:
         for record in page['documents']:
             item = s['mapping'].get(record['document_id'])
             need(item and hashed(item['version_sha256']), 'manifest_unbound_document')
+            if 'updatedAt' in item:
+                need(record['updatedAt'] == item['updatedAt'], 'manifest_document_changed')
             docs.append(dict(document_id=record['document_id'], dashboard_id=item['dashboard_id'],
                              updatedAt=record['updatedAt'], workbook_revision=item['workbook_revision'],
                              version_sha256=digest([s['folder_id'],item['version_sha256'],record['metadata_sha256']])))

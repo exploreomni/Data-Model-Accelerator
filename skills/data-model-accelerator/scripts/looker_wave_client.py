@@ -14,7 +14,7 @@ import re
 import ssl
 from time import monotonic
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from api_setup import credentials
@@ -107,6 +107,14 @@ def _rows(raw, binding, limit):
     return {'rows': result, 'numeric_fields': measures, 'ordered': binding['ordered']}
 
 
+def _delegated_request(request, origin, user, payload):
+    # Check the actual HTTP object on both sides of dispatch. A query-string
+    # rewrite must never be able to reuse the approved pre-serialization pin.
+    selector = _RUN + '?userId=' + quote(user, safe='')
+    need(request.get_method() == 'POST' and request.full_url == origin + selector
+         and request.selector == selector and request.data == payload, 'delegation_dispatch_changed')
+
+
 def _safe_name(value):
     need(type(value) is str and re.fullmatch('[A-Za-z0-9][A-Za-z0-9_-]{0,127}', value)
          and value.casefold() not in ('main', 'default', 'published'), 'unsafe_branch_name')
@@ -150,7 +158,7 @@ class LookerWaveClient:
              and target['model_id'] == self.model_id, 'wrong_model')
         return target
 
-    def _send(self, operation, method, path, *, params=None, body=None, deadline=None, context=None):
+    def _send(self, operation, method, path, *, params=None, body=None, deadline=None, context=None, delegated_user=None):
         if self.wave_deadline is not None:
             deadline = min(self.wave_deadline, deadline) if deadline is not None else self.wave_deadline
         need(deadline is None or monotonic() < deadline, 'looker_time_budget')
@@ -172,6 +180,13 @@ class LookerWaveClient:
             need(method == 'POST' and path == _RUN and type(body) is dict
                  and (body.get('planOnly') is True if operation == 'plan'
                       else 'planOnly' not in body and body.get('cache') == 'SkipCache'), 'invalid_query_route')
+            need(params == ({'userId': delegated_user} if delegated_user is not None else None),
+                 'delegation_dispatch_changed')
+            if delegated_user is not None:
+                need(ident(delegated_user) and self.environment_connection_id is not None
+                     and body.get('environmentConnectionId') == self.environment_connection_id
+                     and body.get('branchId') == context['request']['target']['branch_id']
+                     and context['request']['planOnly'] is (operation == 'plan'), 'delegation_scope_changed')
         elif operation == 'branch_write':
             need(method == 'POST' and path == self._model_path + '/yaml' and type(body) is dict
                  and checked_target({'instance_url': self.instance_url, 'model_id': self.model_id,
@@ -219,6 +234,8 @@ class LookerWaveClient:
                     raise ValueError
                 headers['Authorization'] = 'Bearer ' + token
             request = Request(url, data=data, headers=headers, method=method)
+            if delegated_user is not None:
+                _delegated_request(request, self.instance_url, delegated_user, data)
             timeout = min(30, deadline - monotonic()) if deadline is not None else 30
             if timeout <= 0:
                 raise TimeoutError
@@ -236,6 +253,8 @@ class LookerWaveClient:
         except Exception:
             raise ValueError('wave.transport_unavailable') from None
         need(deadline is None or monotonic() < deadline, 'looker_time_budget')
+        if delegated_user is not None:
+            _delegated_request(request, self.instance_url, delegated_user, data)
         need(type(raw) is bytes and len(raw) <= _MAX_BYTES and type(content_type) is str
              and type(status) is int, 'invalid_response')
         if status == 429 and operation in ('plan', 'execute'):
@@ -346,7 +365,7 @@ class LookerWaveClient:
                              metadata_sha256=digest(item)))
         return dict(documents=docs, next_cursor=following, total=info['totalRecords'])
 
-    def _active_branches(self):
+    def active_branch_inventory(self):
         # modelId selects a single record. Its branches array is embedded.
         # _model rejects every contradictory page or remaining cursor.
         current = self._verify(inventory=True)
@@ -355,11 +374,11 @@ class LookerWaveClient:
 
     def branch_inventory(self, target):
         self._target(target)
-        return self._active_branches()
+        return self.active_branch_inventory()
 
     def audit_branches(self):
         """A private read-only report, independent of provisioning and cleanup."""
-        return branches.audit(self._active_branches(), self.mode)
+        return branches.audit(self.active_branch_inventory(), self.mode)
 
     def create_branch(self, name):
         _safe_name(name)
@@ -458,7 +477,7 @@ class LookerWaveClient:
         branch = target['branch_id']
         if branch is not None:
             self._target(target)
-        need(user_id is None or (ident(user_id) and user_id != self.principal_id), 'invalid_delegation')
+        need(user_id is None or (ident(user_id) and user_id.casefold() != self.principal_id.casefold()), 'invalid_delegation')
         need(type(binding) is dict and type(binding.get('query')) is dict and type(binding.get('timezone')) is str
              and re.fullmatch(r'[A-Za-z0-9_+/-]{1,80}', binding['timezone']), 'query_binding')
         q = binding['query']
@@ -495,7 +514,8 @@ class LookerWaveClient:
         self._verify(branch, delegated=user_id is not None, deadline=deadline)
         operation = 'plan' if request['planOnly'] else 'execute'
         status, raw = self._send(operation, 'POST', _RUN, params={'userId': user_id} if user_id else None,
-                                 body=body, deadline=deadline, context={'request': request, 'binding': binding})
+                                 body=body, deadline=deadline, context={'request': request, 'binding': binding},
+                                 delegated_user=user_id)
         result = {'request_sha256': digest(request), 'http_status': status}
         if status == 429:
             return result
@@ -505,4 +525,12 @@ class LookerWaveClient:
             need(len(values['rows']) < binding['promotion']['target_limit'], 'promotion_target_cap')
         if 'promotion' in binding or 'workbook' in binding:
             evidence = digest([request, binding, body, evidence])
+        if user_id is not None and request['planOnly']:
+            # Identity was verified via whoami for this dispatch. Retain hashes
+            # only. The host also requires an independent, differing plan pair.
+            result['delegation'] = dict(mode=self.mode, key_scope='organization', plan_only=True,
+                user_sha256=digest(user_id), environment_sha256=digest(self.environment_connection_id),
+                principal_sha256=digest(self.principal_id), connection_sha256=digest(self.connection_id),
+                body_sha256=digest(body), request_sha256=digest(request))
+            evidence = digest([result['delegation'], evidence])
         return dict(result, **values, complete=True, evidence_sha256=evidence)

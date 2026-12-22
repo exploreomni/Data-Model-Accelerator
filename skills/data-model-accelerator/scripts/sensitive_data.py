@@ -499,7 +499,8 @@ def _pdf_worker(body, available_bytes):
 def _inspect_pdf(body, available_bytes):
     """Parser CPU/memory isolation is required, never silently bypassed."""
     try:
-        worker = subprocess.run([sys.executable, '-I', '-B', str(Path(__file__).resolve()),
+        worker = subprocess.run([sys.executable, '-I', '-B', *(['-X', 'utf8'] if sys.platform == 'win32' else []),
+                                 str(Path(__file__).resolve()),
                                  '--bounded-pdf-worker', str(available_bytes)], input=body,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 timeout=PDF_TIMEOUT_SECONDS, check=False)

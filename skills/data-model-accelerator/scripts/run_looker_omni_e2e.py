@@ -59,12 +59,12 @@ def assert_rows(actual, expected):
 
 
 def write_json(path, value):
-    Path(path).write_text(json.dumps(normalized(value), indent=2, default=str) + '\n')
+    Path(path).write_text(json.dumps(normalized(value), indent=2, default=str) + '\n', encoding='utf-8', newline='\n')
 
 
 def load_test_plan(case):
     """Require a predeclared denominator and frozen independent oracle inputs."""
-    plan = json.loads((case / 'test-plan.json').read_text())
+    plan = json.loads((case / 'test-plan.json').read_text(encoding='utf-8'))
     required = plan['required_test_ids']
     if not required or len(required) != len(set(required)):
         raise ValueError('Test plan must predeclare unique required test IDs')
@@ -75,7 +75,7 @@ def load_test_plan(case):
     for name, digest in plan['frozen_input_hashes'].items():
         if sha(case / name) != digest:
             raise ValueError('Frozen oracle/scenario changed: ' + name)
-    scenarios = json.loads((case / 'expected/expected_reports.json').read_text())['scenarios']
+    scenarios = json.loads((case / 'expected/expected_reports.json').read_text(encoding='utf-8'))['scenarios']
     if [s['scenario_id'] for s in scenarios] != plan['scenario_ids']:
         raise ValueError('Executed scenarios differ from predeclared scenario inventory')
     return plan
@@ -141,14 +141,15 @@ def run(case, output):
         plan = load_test_plan(case)
         report['test_plan_sha256'] = sha(case / 'test-plan.json')
         report['required_test_ids'] = plan['required_test_ids']
-        raw = json.loads((case / 'input/raw-data.json').read_text())
-        expected_rows = json.loads((case / 'expected/expected_rows.json').read_text())
-        scenarios = json.loads((case / 'expected/expected_reports.json').read_text())['scenarios']
+        raw = json.loads((case / 'input/raw-data.json').read_text(encoding='utf-8'))
+        expected_rows = json.loads((case / 'expected/expected_rows.json').read_text(encoding='utf-8'))
+        scenarios = json.loads((case / 'expected/expected_reports.json').read_text(encoding='utf-8'))['scenarios']
         if not expected_rows or not scenarios:
             raise ValueError('Independent expectations cannot be empty')
         baseline = scenarios[0]
         planner = Path(__file__).with_name('plan_specialists.py')
-        dispatched = subprocess.run([sys.executable, str(planner), str(case / 'input/repo'),
+        dispatched = subprocess.run([sys.executable, *(['-X', 'utf8'] if sys.platform == 'win32' else []),
+                                     str(planner), str(case / 'input/repo'),
             '--output', str(output / 'source-plan'), '--no-git'], capture_output=True, text=True)
         if dispatched.returncode != 0:
             raise ValueError('Source inventory incomplete: ' + dispatched.stdout + dispatched.stderr)
@@ -300,10 +301,10 @@ def run(case, output):
 
         def rewrite_sql(root, name, transform):
             path = root / 'target/snowflake' / name
-            ast = sqlglot.parse_one(path.read_text(), read='snowflake')
+            ast = sqlglot.parse_one(path.read_text(encoding='utf-8'), read='snowflake')
             if not transform(ast):
                 raise RuntimeError('Mutation did not find its intended expression')
-            path.write_text(ast.sql(dialect='snowflake', pretty=True) + ';\n')
+            path.write_text(ast.sql(dialect='snowflake', pretty=True) + ';\n', encoding='utf-8', newline='\n')
         def remove_predicate(ast, predicate):
             found = False
             for node in list(ast.walk()):
@@ -339,7 +340,7 @@ def run(case, output):
             lambda r: rewrite_sql(r, '11_silver_payment.sql', early_delete)))
         def edit_yaml(root, filename, edit):
             path = root / 'target/omni' / filename
-            value = yaml.safe_load(path.read_text()); edit(value); path.write_text(yaml.safe_dump(value, sort_keys=False))
+            value = yaml.safe_load(path.read_text(encoding='utf-8')); edit(value); path.write_text(yaml.safe_dump(value, sort_keys=False), encoding='utf-8', newline='\n')
         check('kill-sum-of-row-ratios', 'negative_controls', lambda: mutation('sum of row ratios',
             lambda r: edit_yaml(r, 'invoices.view', lambda v: v['measures']['payment_rate'].update(
                 sql='${invoices.paid_cents} / NULLIF(${invoices.net_cents},0)', aggregate_type='sum')), report_query=True))
@@ -354,17 +355,17 @@ def run(case, output):
         check('kill-quoted-lowercase-physical-column', 'negative_controls', lambda: mutation('quoted physical column changes case',
             lambda r: edit_yaml(r, 'invoices.view', lambda v: v['dimensions']['tenant_id'].update(sql='"tenant_id"')), report_query=True))
         def omit_column(root):
-            path = root / 'input/catalogue/warehouse-catalogue.json'; value = json.loads(path.read_text())
+            path = root / 'input/catalogue/warehouse-catalogue.json'; value = json.loads(path.read_text(encoding='utf-8'))
             value['objects'][0]['columns'].pop(); write_json(path, value)
         check('kill-catalogue-normalization-omission', 'negative_controls', lambda: mutation('normalized catalogue omits raw column', omit_column, schema=True))
         def change_connection(root):
             path = root / 'input/repo/models/billing.model.lkml'
-            path.write_text(path.read_text().replace('synthetic_billing_snowflake', 'different_warehouse_instance'))
+            path.write_text(path.read_text(encoding='utf-8').replace('synthetic_billing_snowflake', 'different_warehouse_instance'), encoding='utf-8', newline='\n')
         check('kill-connection-binding', 'negative_controls', lambda: mutation('Looker connection points at a different warehouse instance',
             change_connection, schema=True))
         def edit_report(root, edit):
             path = root / 'target/omni/report-context.json'
-            value = json.loads(path.read_text()); edit(value); write_json(path, value)
+            value = json.loads(path.read_text(encoding='utf-8')); edit(value); write_json(path, value)
         check('kill-dashboard-default-currency', 'negative_controls', lambda: mutation('USD default silently becomes EUR',
             lambda r: edit_report(r, lambda v: v['filters'][1].update(default_value='EUR')), dashboard=True))
         check('kill-dashboard-default-dates', 'negative_controls', lambda: mutation('September default silently becomes August',
@@ -384,7 +385,7 @@ def run(case, output):
         (output / 'executed-assertions.sql').write_text(
             '-- Synthetic Snowflake-dialect assertions executed locally through DuckDB.\n'
             '-- Each statement must return violations = 0. Native execution remains unverified.\n\n' +
-            ';\n\n'.join(assertions) + ';\n')
+            ';\n\n'.join(assertions) + ';\n', encoding='utf-8', newline='\n')
         write_json(output / 'gold-rows.json', fact_rows(connection))
         report['artifact_hashes'] = {str(p.relative_to(case)):sha(p) for folder in ('input','target','expected')
                                    for p in (case/folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts}

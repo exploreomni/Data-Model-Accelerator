@@ -35,13 +35,13 @@ def run(output):
     output=Path(output).absolute()
     output.mkdir(parents=True,exist_ok=False)
     source=output/'synthetic-source';source.mkdir()
-    (source/'dbt_project.yml').write_text('name: synthetic_sales\nversion: "1.0"\nconfig-version: 2\nmodel-paths: [models]\n')
+    (source/'dbt_project.yml').write_text('name: synthetic_sales\nversion: "1.0"\nconfig-version: 2\nmodel-paths: [models]\n', encoding='utf-8', newline='\n')
     (source/'models').mkdir()
-    (source/'models'/'legacy_report.sql').write_text('-- Synthetic source; never executed by the UX exercise.\nselect order_id, customer_id, order_date, amount from raw.orders\n')
+    (source/'models'/'legacy_report.sql').write_text('-- Synthetic source; never executed by the UX exercise.\nselect order_id, customer_id, order_date, amount from raw.orders\n', encoding='utf-8', newline='\n')
     catalogue=output/'synthetic-catalogue.json'
     catalogue.write_text(json.dumps({'kind':'synthetic_catalogue_context','origin':'synthetic_fixture','objects':[
         {'name':'raw.orders','columns':['order_id','customer_id','order_date','amount']},
-        {'name':'raw.customers','columns':['customer_id','customer_name']}]}))
+        {'name':'raw.customers','columns':['customer_id','customer_name']}]}), encoding='utf-8', newline='\n')
     answers={'engagement_type':'refactor','priority_domain':'Synthetic sales','framework':'dbt','warehouse':'bigquery',
         'semantic_target':'omni','migration_scope':'model_semantic','input_handling':'pre_sanitized',
         'deliverables':['documentation','diagrams','dictionary','implementation','validation'],
@@ -107,7 +107,7 @@ def run(output):
                           {'id':'metric-parity','label':'Agreed revenue definition','scope':'semantic','status':'pending','expected':'Accepted filter/currency/history context','actual':None,'details':'Business definition remains unresolved.'}],
             'artifacts':artifacts}
     review['disclosure'] = synthetic_disclosure(artifacts, 'engineer')
-    (output/'review-content.json').write_text(json.dumps(review,indent=2))
+    (output/'review-content.json').write_text(json.dumps(review,indent=2), encoding='utf-8', newline='\n')
     state=record_handoff(run_dir,output/'review-content.json',artifact_root,audience='engineer')
     state=resume_engagement(run_dir)
     if state['status']!='handoff_prepared' or state['readiness']['execution_authorized']:
@@ -130,7 +130,7 @@ def run(output):
     result={'kind':'synthetic_guided_delivery_exercise','platform_routes':results,'packages':package_checks,
             'handoff_state':state['status'],'handoff_assurance':state['delivery']['assurance'],
             'native_execution_performed':False,'model_accuracy_tested':False,'preview':'engineer-preview/START_HERE.html'}
-    (output/'exercise-results.json').write_text(json.dumps(result,indent=2)+'\n')
+    (output/'exercise-results.json').write_text(json.dumps(result,indent=2)+'\n', encoding='utf-8', newline='\n')
     return result
 
 

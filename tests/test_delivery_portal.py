@@ -8,12 +8,16 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from runpy import run_path
 import shutil
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
+
+_text = run_path(str(Path(__file__).with_name('text_fixtures.py')))
+read_utf8, write_utf8 = _text['read_utf8'], _text['write_utf8']
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'skills/data-model-accelerator/scripts'))
 import delivery_portal as portal
@@ -189,7 +193,7 @@ class DeliveryPortalTests(unittest.TestCase):
 
     def test_quality_status_only_page_never_claims_unread_evidence_pass(self):
         self.quality();path=self.root/'QUALITY.html';portal.render_engagement(self.state,path,self.review)
-        payload=json.loads(path.read_text().split('<script id="delivery-data" type="application/json">')[1].split('</script>')[0])
+        payload=json.loads(read_utf8(path).split('<script id="delivery-data" type="application/json">')[1].split('</script>')[0])
         self.assertTrue(all(q['status']=='unknown' for q in payload['review']['quality_checks']))
         self.assertEqual(payload['files'],[])
 
@@ -210,7 +214,7 @@ class DeliveryPortalTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), 'Node is needed for the deployment UI guard regression')
     def test_deployment_absent_plan_does_not_stop_quality_and_file_controls(self):
-        source=(portal.ASSETS/'portal.js').read_text()
+        source=read_utf8(portal.ASSETS/'portal.js')
         function=re.search(r'function concreteDeploymentPlan\(action\)\{[^\n]+',source).group(0)
         script="const assert=require('node:assert/strict');let deployment;"+function+"""
 assert.equal(concreteDeploymentPlan(undefined), null);
@@ -283,7 +287,7 @@ assert.equal(concreteDeploymentPlan('promote'), null);
     def test_deployment_values_are_escaped_and_status_page_has_no_payload(self):
         self.deployment();raw=self.state['deployment_review'];raw['plan']['summary']='</script><script>alert(1)</script>'
         path=self.root/'DEPLOYMENT.html';portal.render_engagement(self.state,path,self.review)
-        page=path.read_text()
+        page=read_utf8(path)
         self.assertNotIn(raw['plan']['summary'],page)
         payload=json.loads(page.split('<script id="delivery-data" type="application/json">')[1].split('</script>')[0])
         self.assertEqual(payload['files'],[])
@@ -327,7 +331,7 @@ assert.equal(concreteDeploymentPlan('promote'), null);
         self.package(audience='engineer',include=['implementation','sample_data'])
 
     def test_changed_artifact_blocks(self):
-        (self.root/'models/gold.sql').write_text('wrong query')
+        write_utf8(self.root/'models/gold.sql', 'wrong query')
         with self.assertRaisesRegex(ValueError,'changed'):self.package(audience='engineer')
 
     def test_changed_catalogue_blocks_review(self):
@@ -359,7 +363,7 @@ assert.equal(concreteDeploymentPlan('promote'), null);
         self.artifact('docs/broken.svg','<svg><g></svg>','diagrams')
         with self.assertRaisesRegex(ValueError,'Malformed SVG XML'):
             portal.select_artifacts(self.review,self.root,'engineer',['diagrams'])
-        review_path=self.root/'review.json';review_path.write_text(json.dumps(self.review))
+        review_path=self.root/'review.json';write_utf8(review_path, json.dumps(self.review))
         output=self.root/'bad.zip';stderr=io.StringIO()
         with patch('guided_workflow.assess_engagement',return_value=self.state),contextlib.redirect_stderr(stderr):
             result=portal.main(['package','--state',str(self.root/'state.json'),'--review',str(review_path),
@@ -441,7 +445,7 @@ assert.equal(concreteDeploymentPlan('promote'), null);
 
     def test_native_omni_retains_hash_dependency_and_symlink_boundaries(self):
         record=self.artifact('omni/orders.view','dimensions: {}','implementation')
-        (self.root/record['path']).write_text('changed')
+        write_utf8(self.root/record['path'], 'changed')
         with self.assertRaisesRegex(ValueError,'changed'):self.package(audience='engineer')
         record['sha256']=hashlib.sha256(b'changed').hexdigest();record['requires']=['2']
         with self.assertRaisesRegex(ValueError,'dependencies'):self.package(audience='engineer')
@@ -534,7 +538,7 @@ Footnote[^1].
     def test_html_escapes_untrusted_review(self):
         self.review['title']='</script><script>alert("XSS")</script>'
         path=self.root/'START_HERE.html';portal.render_engagement(self.state,path,self.review)
-        page=path.read_text();self.assertNotIn(self.review['title'],page)
+        page=read_utf8(path);self.assertNotIn(self.review['title'],page)
         self.assertIn('\\u003c/script\\u003e',page)
 
     def test_integrity_verifies_after_relocation_and_detects_substitution(self):
@@ -573,7 +577,7 @@ Footnote[^1].
         self.state['inputs']['source']['path']='/private/customer/repo'
         self.state['history']=[{'private':'HISTORY_MARKER'}]
         dest=self.root/'start.html';portal.render_engagement(self.state,dest)
-        self.assertNotIn('/private/customer',dest.read_text());self.assertNotIn('HISTORY_MARKER',dest.read_text())
+        self.assertNotIn('/private/customer',read_utf8(dest));self.assertNotIn('HISTORY_MARKER',read_utf8(dest))
 
     def test_empty_selection_rejects_and_existing_output_preserved(self):
         with self.assertRaises(ValueError):self.package(include=[])

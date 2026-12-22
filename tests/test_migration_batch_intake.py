@@ -5,12 +5,15 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+
+write_utf8 = run_path(str(Path(__file__).with_name('text_fixtures.py')))['write_utf8']
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT, = ROOT.glob('skills/*/scripts/migration_tracker.py')
@@ -121,7 +124,7 @@ class BatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp).resolve()
             req=folder/'spec.json'
-            req.write_text(json.dumps({**CONFIG,'credential_names':['LOCAL_EXAMPLE']}))
+            write_utf8(req, json.dumps({**CONFIG,'credential_names':['LOCAL_EXAMPLE']}))
             env=folder/'private.env'
             env.write_bytes(b'\xef\xbb\xbfLOCAL_EXAMPLE=never_emit_this_value\r\n')
             p=subprocess.run([sys.executable,'-I','-S','-B',str(SCRIPT.with_name('migration_preflight.py')),
@@ -153,7 +156,7 @@ class BatchTests(unittest.TestCase):
                        '--request', str(req), '--source-api-profile', 'sigma=shop', '--omni-api-profile', 'shop']
 
             def run(expected):
-                req.write_text(json.dumps(selected))
+                write_utf8(req, json.dumps(selected))
                 result = subprocess.run(command, env=env, capture_output=True)
                 self.assertNotIn(b'private-example', result.stdout + result.stderr)
                 self.assertEqual(result.returncode, expected, result.stderr)
@@ -342,7 +345,7 @@ class BatchTests(unittest.TestCase):
                     P.read_only_clone(tmp)
                 subprocess.run(['git','-C',tmp,'remote','set-url','--push',remote,'disabled://push'],check=True)
             self.assertEqual(P.read_only_clone(tmp)['remote_count'],2)
-            (Path(tmp)/'changed.view.lkml').write_text('local-only')
+            write_utf8(Path(tmp)/'changed.view.lkml', 'local-only')
             with self.assertRaisesRegex(ValueError,'differs_from_revision'):
                 P.read_only_clone(tmp)
 

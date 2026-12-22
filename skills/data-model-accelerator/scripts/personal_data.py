@@ -505,6 +505,15 @@ def omni_outputs(text, scope):
 
 
 def main(argv=None):
+    try:
+        return _main(argv)
+    except UnicodeDecodeError:
+        print('I couldn’t read the selected file as UTF-8. For a CSV I can offer a private text preview. '
+              'For JSON please choose a fresh UTF-8 export.', file=sys.stderr)
+        return 2
+
+
+def _main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     imp = sub.add_parser('import-csv', help='Build a register from a personal-data inventory CSV')
@@ -520,9 +529,9 @@ def main(argv=None):
     evaluation.add_argument('--output', help='Optional new report path; report is also printed')
     args = parser.parse_args(argv)
     if args.command == 'assess':
-        report = assess(json.loads(Path(args.register).read_text()), json.loads(Path(args.outputs).read_text()))
+        report = assess(json.loads(Path(args.register).read_text(encoding='utf-8-sig')), json.loads(Path(args.outputs).read_text(encoding='utf-8-sig')))
         if args.output:
-            with open(args.output, 'x') as handle:
+            with open(args.output, 'x', encoding='utf-8', newline='\n') as handle:
                 handle.write(json.dumps(report, indent=2, sort_keys=True) + '\n')
         print(json.dumps(report, sort_keys=True))
         return 1 if report['status'] == 'violations' else 0
@@ -530,11 +539,11 @@ def main(argv=None):
         register = from_csv(args.csv, column_field=args.column_field, table_field=args.table_field,
                             attribute_field=args.attribute_field, attributes=args.attribute)
     else:
-        register = from_dictionary(json.loads(Path(args.dictionary).read_text()))
-        if args.merge: register = merge(json.loads(Path(args.merge).read_text()), register)
+        register = from_dictionary(json.loads(Path(args.dictionary).read_text(encoding='utf-8-sig')))
+        if args.merge: register = merge(json.loads(Path(args.merge).read_text(encoding='utf-8-sig')), register)
     output = Path(args.output)
     _need(not output.exists(), 'Output exists; choose a new path')
-    output.write_text(json.dumps(register, indent=2, sort_keys=True) + '\n')
+    output.write_text(json.dumps(register, indent=2, sort_keys=True) + '\n', encoding='utf-8', newline='\n')
     print(json.dumps({'entries': len(register['entries']), 'output': str(output)}))
     return 0
 

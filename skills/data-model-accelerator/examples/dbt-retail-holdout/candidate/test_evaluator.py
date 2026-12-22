@@ -83,14 +83,14 @@ class RetailTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             target=Path(temp);shutil.copytree(e.ROOT/'dbt',target/'dbt')
             p=target/e.MODELS['fct_order_line_fulfillment']['path']
-            text=p.read_text();self.assertIn('l.TENANT_ID = f.TENANT_ID and ',text)
-            p.write_text(text.replace('l.TENANT_ID = f.TENANT_ID and ',''))
+            text=p.read_text(encoding='utf-8');self.assertIn('l.TENANT_ID = f.TENANT_ID and ',text)
+            p.write_text(text.replace('l.TENANT_ID = f.TENANT_ID and ',''), encoding='utf-8', newline='\n')
             with patch.object(e,'ROOT',target),self.assertRaises(e.ValidationError):e.evaluate(raw,{})
     def test_negative_control_double_discount_changes_independent_assertion(self):
         with tempfile.TemporaryDirectory() as temp:
             target=Path(temp);shutil.copytree(e.ROOT/'dbt',target/'dbt')
             p=target/'dbt/models/staging/stg_order_lines.sql'
-            p.write_text(p.read_text().replace('- DISCOUNT_CENTS as LINE_NET_CENTS','- 2 * DISCOUNT_CENTS as LINE_NET_CENTS'))
+            p.write_text(p.read_text(encoding='utf-8').replace('- DISCOUNT_CENTS as LINE_NET_CENTS','- 2 * DISCOUNT_CENTS as LINE_NET_CENTS'), encoding='utf-8', newline='\n')
             with patch.object(e,'ROOT',target):actual=e.evaluate(fixture(),{})['gold'][0]['LINE_NET_CENTS']
             self.assertNotEqual(actual,2400)
 
@@ -99,5 +99,5 @@ if __name__=='__main__':
     result=unittest.TextTestRunner(verbosity=2).run(suite)
     evidence={'tests':result.testsRun,'failures':len(result.failures),'errors':len(result.errors),'successful':result.wasSuccessful(),'basis':'Hand-derived microfixtures and metamorphic assertions; not root hidden oracle or business acceptance','negative_controls':['removed tenant join','double discount'],'diagnostics':[(str(t),msg) for t,msg in result.failures+result.errors]}
     (e.ROOT/'evidence').mkdir(parents=True, exist_ok=True)
-    (e.ROOT/'evidence/author-tests.json').write_text(json.dumps(evidence,indent=2)+'\n')
+    (e.ROOT/'evidence/author-tests.json').write_text(json.dumps(evidence,indent=2)+'\n', encoding='utf-8', newline='\n')
     raise SystemExit(not result.wasSuccessful())

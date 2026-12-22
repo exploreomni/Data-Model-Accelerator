@@ -1,0 +1,51 @@
+name: Portable Windows text checks
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Full reviewed commit on the selected ref
+        required: true
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: windows-text-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Require the reviewed revision
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: |
+          if ($env:REVIEWED_SHA -cnotmatch '^[a-f0-9]{40}$' -or $env:REVIEWED_SHA -cne $env:GITHUB_SHA) {
+            throw 'Select the exact reviewed commit.'
+          }
+          Write-Output "$env:GITHUB_SHA $env:ImageOS $env:ImageVersion"
+      - name: Acquire reviewed source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check source identity
+        run: |
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw 'Source mismatch.' }
+      - name: Select Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Check system codec and synthetic file round trips
+        run: python -I -S -B tests/windows_encoding_probe.py --ci
+      - name: Scan product code and converted fixtures
+        run: python -I -S -B scripts/check_text_encoding.py
+      - name: Prove that a missing codec fails the gate
+        run: python -I -S -B tests/test_text_encoding.py

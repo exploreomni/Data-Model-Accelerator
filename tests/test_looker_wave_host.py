@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -308,6 +309,97 @@ class HostCases(unittest.TestCase):
                 self.assertNotIn(USER,json.dumps(r))
             elif key=='user':
                 self.assertFalse(op.queries)
+
+    def test_identity_approval_is_bound_to_revision_environment_and_approved_ac1_probe(self):
+        plan, data = setup({'access_filters':[{'field':'base.id'}]}, topic=True)
+        for variant in ('valid', 'wrong_environment', 'wrong_revision', 'wrong_control', 'expired',
+                        'not_approved', 'wrong_probe', 'unprotected', 'identical', 'wrong_parameters'):
+            op = Operator(plan)
+            op.access = 'restricted_plan'
+            original = op.policy
+            def policy(ctx, impact):
+                value = original(ctx, impact)
+                rule = value['access']['sales']
+                rule.update(environment_connection_id='test-environment', main_revision=ctx['main_revision'],
+                            branch_revision=ctx['branch_revision'])
+                if variant == 'wrong_environment':
+                    rule['environment_connection_id'] = 'different-environment'
+                if variant == 'wrong_revision':
+                    rule['branch_revision'] += 1
+                if variant == 'expired':
+                    rule.update(checked_on='2020-01-01', expires_on='2020-01-02')
+                if variant == 'wrong_control':
+                    rule['control_id'] = USER
+                if variant == 'identical':
+                    rule['expected']['branch']['control'] = stamp(RESTRICTED)
+                if variant == 'wrong_probe':
+                    value['cases']['one']['user_id'] = CONTROL
+                if variant == 'unprotected':
+                    value['cases']['one']['branch']['predicates'] = [['other=1']]
+                if variant == 'wrong_parameters':
+                    pin = _plan(dict(statements=[RESTRICTED], parameters=[dict(job={}, summary={'params':[9]})]))
+                    rule['expected']['branch']['restricted'] = pin
+                    value['cases']['one']['branch']['plan_sha256'] = pin
+                return value
+            op.policy = policy
+            if variant == 'not_approved':
+                op.verify_plan = lambda ctx, detail: None
+            with self.subTest(variant=variant):
+                receipt = run(plan, data, op)
+                self.assertEqual(receipt['status']=='regression_verified', variant=='valid', receipt.get('finding'))
+                self.assertTrue(all(body['planOnly'] for _,body in op.queries))
+                if variant in ('wrong_environment','wrong_revision','wrong_control','expired','wrong_probe'):
+                    self.assertEqual(op.queries, [])
+
+    def test_replay_requires_current_approvals_unchanged_environment_and_bound_fingerprints(self):
+        plan, data = setup({'access_filters':[{'field':'base.id'}]}, topic=True)
+        for kind in ('manual', 'restricted_plan'):
+            op = Operator(plan)
+            op.access = kind
+            receipt = run(plan, data, op)
+            report = receipt['regression']
+            context, proof = report['context'], report['governance']
+            self.assertEqual(proof['access']['sales']['kind'], kind)
+            def resume(ctx, env='test-environment'):
+                client = LookerWaveClient(plan['target']['instance_url'],'model', api_profile='scoped',
+                                          authorize=op.grant, principal_id='operator', connection_id='conn',
+                                          environment_connection_id=env, transport=op.transport)
+                return LookerWaveHost(plan, client, op, data).verify_restricted(ctx, proof)
+            count = len(op.queries)
+            self.assertTrue(resume(context))
+            with self.assertRaisesRegex(ValueError, 'context_changed'):
+                resume(dict(context, branch_revision=context['branch_revision']+1))
+            with patch('looker_wave_host._today', return_value=datetime(2099,1,1).date()):
+                with self.assertRaises(ValueError):
+                    resume(context)
+            with self.assertRaisesRegex(ValueError, 'restricted_delegation_unverified'):
+                resume(context, env='wrong-environment')
+            if kind == 'restricted_plan':
+                op.verify_plan = lambda ctx, detail: None
+            else:
+                op.denied = True
+            with self.assertRaises(ValueError):
+                resume(context)
+            self.assertEqual(len(op.queries), count)
+
+    def test_missing_or_relabelled_dispatch_trace_never_proves_restricted_access(self):
+        plan, data = setup({'access_filters':[{'field':'base.id'}]}, topic=True)
+        original = LookerWaveClient.query
+        for variant in ('missing','mode','principal','body'):
+            op = Operator(plan)
+            op.access = 'restricted_plan'
+            def query(client, *args, **kwargs):
+                value = original(client, *args, **kwargs)
+                if kwargs.get('user_id') == USER:
+                    if variant == 'missing':
+                        del value['delegation']
+                    elif variant == 'mode':
+                        value['delegation']['mode'] = 'qualified_host'
+                    else:
+                        value['delegation'][variant+'_sha256'] = digest('unverified')
+                return value
+            with self.subTest(variant=variant), patch.object(LookerWaveClient,'query',query):
+                self.assertEqual(run(plan, data, op)['status'], 'blocked')
 
     def test_missing_access_proof_blocks_original_merge_host(self):
         p,_=setup({'access_filters':[{'field':'base.id','user_attribute':'allowed'}]},topic=True)

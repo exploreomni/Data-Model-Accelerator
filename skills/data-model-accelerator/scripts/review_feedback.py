@@ -71,7 +71,11 @@ def main():
     args = parser.parse_args()
     path = Path(args.responses)
     require(path.stat().st_size <= 2 * 1024 * 1024, 'Feedback file exceeds the size limit')
-    print(json.dumps(verify_feedback(Path(args.page).read_bytes(), json.loads(path.read_text())), indent=2))
+    try:
+        responses = path.read_text(encoding='utf-8-sig')
+    except UnicodeDecodeError:
+        parser.exit(2, 'Please choose a fresh UTF-8 export of the review responses.\n')
+    print(json.dumps(verify_feedback(Path(args.page).read_bytes(), json.loads(responses)), indent=2))
 
 
 if __name__ == '__main__':

@@ -57,13 +57,42 @@ lists tests outside the smoke set. An interrupt or expired ten-minute budget
 marks unfinished modules separately from those never started. Rerun affected
 selectors after investigating. A hard process kill may leave only progress lines.
 
-- Exit 0 with `PASSED` covers the selected checks only.
-- Exit 0 with `PENDING` means a known method still needs a supported runtime or
-  host. Isolated checks omit optional signing and YAML dependencies. WinError
-  1314 during link creation skips only the two link checks. The synthetic
-  credential-file denial still runs. Keep Windows unelevated and verify actual
-  link rejection separately on a capable host. A pending result cannot qualify
-  that capability for release.
+- Exit 0 with `PASSED` covers the selected checks only. Only the two recognized
+  link creation skips on native Windows with WinError 1314 can accompany it.
+  Their methods remain unverified under `platform_holds`. Keep Windows
+  unelevated and rerun them on a capable worker. Credential denial still runs.
+- Exit 0 with `PENDING` means known checks still need an optional runtime.
+  Review `dependency_holds` for affected test IDs, pinned versions, availability
+  and the next action. Isolated Python can hide installed packages. A pending
+  method cannot qualify that capability for release.
 - Exit 1 means an assertion, test or launcher error. Exit 2 covers incomplete
   runs, unexpected skips, timeouts and invalid selectors. Review the individual
   results for any additional failures before rerunning.
+
+### Optional signing and YAML checks
+
+In chat ask to review optional smoke coverage. The paired host can offer
+`dma-smoke-cpython312.v1` on an isolated CPython 3.12 virtual environment.
+Keep the default run dependency-free. For maintainers these checks inspect
+metadata only and never activate a profile.
+
+```sh
+python -I -S -B tests/run_windows_smoke.py --dependency-status DMA
+python -I -S -B tests/run_windows_smoke.py --dependency-status --profile-wheels FOLDER DMA
+```
+
+The host supplies one local directory with exactly one compatible, locked wheel
+each for cryptography, cffi, pycparser, PyYAML and sqlglot. The signed-off
+distribution must cover this Python and platform. The existing deployment and
+migration parser locks pin the bytes. An unavailable wheel stays pending.
+There is no automatic download, system install or fallback to site packages.
+
+Bind `run_windows_smoke.profile_step` to the selectors and folder in the
+approved host. On explicit opt-in pass a trusted approval callback that reviews
+the exact runtime, wheels, hashes, source, lock and modules. It returns the
+approved decision, scope digest, reference and expiry. Keep that decision
+outside the project and CLI. The isolated worker verifies the bytes again.
+Only the two affected test modules receive the private dependencies.
+Windows cleans up native libraries after the worker exits. A declined,
+expired or mismatched review leaves coverage pending. Run `RT-3 RT-6 EN-3 EN-9`
+for the focused synthetic regression checks.

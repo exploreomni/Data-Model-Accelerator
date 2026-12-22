@@ -76,7 +76,7 @@
   "frozen_input_hashes": {
     "expected/expected_rows.json": "b5ecab7ce84733fa6e0758ea7e31c18d62c640b36c079b5615771075822c9601",
     "expected/expected_reports.json": "856f7c9050c7c5554043193ccbc6b05d80e140db8b4749edfb8a886513a4bd42",
-    "expected/oracle.py": "1bb111c4f28d059dbbb82ff87c8a9ed693d9a90a484a9a7b00b8031e7b6c16a8",
+    "expected/oracle.py": "c758d268b2750d46532ffa8faf263a6ee40a2d6e404ea62753b5ecb362966430",
     "input/scenario.md": "cef44718d15b689c7a6c6ec15492e3de72503c2eecfc9181fd80fe76bf5602c7",
     "input/raw-data.json": "f345f387c7df7c65d480878dd92c7cab4cfc8454a58843621271c9c9e8388d48"
   },

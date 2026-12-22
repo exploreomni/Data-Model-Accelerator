@@ -62,7 +62,11 @@ def load_json(path):
         return obj
     def invalid(_):
         raise ValueError('invalid_json_number')
-    return json.loads(read_bytes(path).decode('utf-8-sig'), object_pairs_hook=pairs, parse_constant=invalid)
+    try:
+        text = read_bytes(path).decode('utf-8-sig')
+    except UnicodeDecodeError:
+        raise ValueError('I couldn’t read the selected JSON as UTF-8. Please choose a fresh UTF-8 export.') from None
+    return json.loads(text, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def credential_names(names):
@@ -76,7 +80,11 @@ def load_env(raw, names):
     """Return allowlisted values to the caller in memory. No shell, interpolation, or env mutation."""
     result = {}
     credential_names(names)
-    for line in raw.decode('utf-8-sig').splitlines():
+    try:
+        lines = raw.decode('utf-8-sig').splitlines()
+    except UnicodeDecodeError:
+        raise ValueError('Please save the private file as UTF-8 in the local editor. Keep keys out of chat.') from None
+    for line in lines:
         line = line.strip()
         if not line or line.startswith('#'):
             continue

@@ -48,6 +48,56 @@ class StartTests(unittest.TestCase):
         self.assertFalse(result.get('created_project'))
         return result
 
+    def test_explicit_branch_check_requires_resume_and_a_matching_host_pair(self):
+        for role in self.entries:
+            entry = self.cli(role, '--intent', 'resume', '--host', 'codex', '--check-branch',
+                             '--work-parent', self.folder)
+            self.assertEqual(entry['next_action'], 'check_saved_branch')
+            self.assertFalse(entry['authorizes_read'])
+            self.assertEqual(START.branch_check_step(entry, None)['next_action'], 'review_pending')
+            for intent in ('tour', 'welcome', 'migration', 'refactor', 'pre-migration-refactor', 'net-new'):
+                with self.assertRaises(ValueError):
+                    START.start(intent, check_branch=True)
+            with self.assertRaises(ValueError):
+                START.branch_check_step(entry, None, 'merge')
+        self.entries['dma'].unlink()
+        self.assertEqual(self.cli('oaa','--intent','resume','--check-branch','--host','codex',
+                                  '--work-parent',self.folder)['next_action'], 'recover')
+
+    def test_branch_review_is_separate_and_never_deletes_from_chat(self):
+        for role in self.entries:
+            entry = self.cli(role, '--intent', 'resume', '--host', 'codex', '--review-branches',
+                             '--work-parent', self.folder)
+            self.assertEqual(entry['next_action'], 'review_migration_branches')
+            self.assertFalse(entry['authorizes_read'])
+            self.assertEqual(START.branch_review_step(entry, None)['next_action'], 'review_pending')
+            for action in ('delete', 'cleanup', 'merge', 'request_cleanup', 'hold'):
+                with self.assertRaises(ValueError):
+                    START.branch_review_step(entry, None, action)
+        for intent in ('tour', 'welcome', 'migration', 'refactor', 'pre-migration-refactor', 'net-new'):
+            with self.assertRaises(ValueError):
+                START.start(intent, review_branches=True)
+        with self.assertRaises(ValueError):
+            START.start('resume', review_branches=True, check_branch=True)
+        self.entries['dma'].unlink()
+        self.assertEqual(self.cli('oaa', '--intent', 'resume', '--review-branches', '--host', 'codex',
+                                  '--work-parent', self.folder)['next_action'], 'recover')
+
+    def test_smoke_setup_is_opt_in_and_requires_host_approval(self):
+        calls = []
+        def profile(*, approve):
+            calls.append(approve)
+            return {'status':'REVIEW' if approve is None else 'PENDING'}
+        self.assertEqual(START.smoke_profile_step(None)['status'], 'PENDING')
+        self.assertEqual(START.smoke_profile_step(profile, action='decline')['status'], 'PENDING')
+        self.assertEqual(calls, [])
+        self.assertEqual(START.smoke_profile_step(profile)['status'], 'REVIEW')
+        for action, value in (('check', 'yes'), ('review', 'approved'), ('check', profile)):
+            with self.assertRaises(ValueError):
+                START.smoke_profile_step(profile, action=action, approve=value)
+        self.assertEqual(START.smoke_profile_step(profile, action='review', approve=profile)['status'], 'PENDING')
+        self.assertEqual(calls, [None, profile])
+
     def test_real_local_entries_and_host_prompts(self):
         result = START.start()
         name = SCRIPTS.parent.name

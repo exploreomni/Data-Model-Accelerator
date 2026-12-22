@@ -22,7 +22,7 @@ from verify_model_documentation import verify as verify_documentation
 
 
 def write_json(path,value):
-    Path(path).write_text(json.dumps(value,indent=2,default=str)+'\n')
+    Path(path).write_text(json.dumps(value,indent=2,default=str)+'\n', encoding='utf-8', newline='\n')
 
 def compare(actual,expected):
     if len(actual)!=len(expected): raise AssertionError(f'Row count mismatch: {len(actual)} vs {len(expected)}')
@@ -47,7 +47,7 @@ def gold_rows(con,expected):
 
 
 def doc_contract(case):
-    root=Path(case)/'documentation';inventory=json.loads((root/'model-inventory.json').read_text())
+    root=Path(case)/'documentation';inventory=json.loads((root/'model-inventory.json').read_text(encoding='utf-8'))
     records={'inventory':('model_spec',root/'model-inventory.json'),'dictionary':('data_dictionary',root/'data-dictionary.json'),
              'readable':('data_dictionary',root/'data-dictionary.md'),'erd':('erd',root/'model-erd.md')}
     layers=[]
@@ -74,7 +74,7 @@ def validate_documentation(case,con):
 
 
 def load_plan(case):
-    plan=json.loads((case/'test-plan.json').read_text())
+    plan=json.loads((case/'test-plan.json').read_text(encoding='utf-8'))
     required_pins={'input/scenario.md','input/raw-data.json','input/repo/adjustments.csv','expected/oracle.py','expected/expected_rows.json','expected/expected_reports.json'}
     if set(plan['frozen_input_hashes'])!=required_pins: raise ValueError('Independent oracle/input pin inventory changed')
     for name,digest in plan['frozen_input_hashes'].items():
@@ -113,8 +113,8 @@ def run(case,output):
     try:
         plan=load_plan(case)
         check('frozen-oracle','source_contract',lambda: {'hashes_verified':len(plan['frozen_input_hashes'])})
-        expected=json.loads((case/'expected/expected_rows.json').read_text())
-        scenarios=json.loads((case/'expected/expected_reports.json').read_text())
+        expected=json.loads((case/'expected/expected_rows.json').read_text(encoding='utf-8'))
+        scenarios=json.loads((case/'expected/expected_reports.json').read_text(encoding='utf-8'))
         require([s['scenario_id'] for s in scenarios['scenarios']]==plan['scenario_ids'],'Scenario inventory changed')
         graph=inspect_repo(case/'input/repo');write_json(output/'source-graph.json',graph)
         native_ids=sorted(c['id'] for c in graph['cells'])
@@ -127,8 +127,8 @@ def run(case,output):
         catalogue=build_catalogue(case,output/'catalogue',h.sha(output/'inventory.json'))
         write_json(output/'catalogue-verification.json',catalogue['verification'])
         check('catalogue-bindings','source_contract',lambda:require(catalogue['verification']['catalogue_context_complete'],'Catalogue failed'))
-        source_contract=json.loads((case/'input/repo/report-contract.json').read_text())
-        target_context=json.loads((case/'target/omni/report-context.json').read_text())
+        source_contract=json.loads((case/'input/repo/report-contract.json').read_text(encoding='utf-8'))
+        target_context=json.loads((case/'target/omni/report-context.json').read_text(encoding='utf-8'))
         def context_check():
             require(target_context['defaults']==h.DEFAULTS,'Target defaults changed')
             for item in source_contract['projects']:
@@ -170,7 +170,7 @@ def run(case,output):
             data_test_results=[]
             for test in sorted((case/'target/dbt/tests').glob('*.sql')):
                 def execute_test(test=test):
-                    query=h.render_dbt(test.read_text());frame,compiled=h.sql_frame(con,query)
+                    query=h.render_dbt(test.read_text(encoding='utf-8'));frame,compiled=h.sql_frame(con,query)
                     data_test_results.append({'name':test.stem,'sql':compiled,'rows':h.rows(frame)})
                     require(len(frame)==0,'dbt assertion found invalid rows: '+test.name)
                     return {'rows':0}
@@ -220,7 +220,7 @@ def run(case,output):
             def target_formula():
                 with tempfile.TemporaryDirectory(prefix='dma-hex-mutation-') as tmp:
                     target=Path(tmp)/'omni';shutil.copytree(case/'target/omni',target)
-                    path=target/'invoices.view';spec=yaml.safe_load(path.read_text());spec['measures']['revenue_cents']['sql']='COALESCE(${raw_net_cents_sum}, 0) + 1';path.write_text(yaml.safe_dump(spec))
+                    path=target/'invoices.view';spec=yaml.safe_load(path.read_text(encoding='utf-8'));spec['measures']['revenue_cents']['sql']='COALESCE(${raw_net_cents_sum}, 0) + 1';path.write_text(yaml.safe_dump(spec), encoding='utf-8', newline='\n')
                     altered,_=h.OmniSubset(target).report(con,'revenue',h.parameters(),target_context['reports']['revenue'])
                     return rejected(lambda:compare(altered,scenarios['scenarios'][0]['outputs']['revenue']),AssertionError,'value mismatch')
             check('negative-target-formula','negative_controls',target_formula,True)
@@ -241,7 +241,7 @@ def run(case,output):
             def target_access():
                 with tempfile.TemporaryDirectory(prefix='dma-hex-access-') as tmp:
                     target=Path(tmp)/'omni';shutil.copytree(case/'target/omni',target)
-                    path=target/'billing.topic';spec=yaml.safe_load(path.read_text());spec.pop('access_filters');path.write_text(yaml.safe_dump(spec))
+                    path=target/'billing.topic';spec=yaml.safe_load(path.read_text(encoding='utf-8'));spec.pop('access_filters');path.write_text(yaml.safe_dump(spec), encoding='utf-8', newline='\n')
                     return rejected(lambda:h.OmniSubset(target),h.HexExecutionError,'tenant access')
             check('negative-target-access','negative_controls',target_access,True)
         write_json(output/'rendered-queries.json',traces)
