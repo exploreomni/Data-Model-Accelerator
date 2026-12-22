@@ -1,2 +1,2 @@
 -r requirements-hex-e2e.txt
-lxml==6.1.3
+lxml==6.2.1
