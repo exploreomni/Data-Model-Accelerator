@@ -6,27 +6,42 @@ Submit original contributions you are authorized to license under the [project t
 
 ## Run checks
 
-Use isolated Python 3.12 for the complete dependency set:
+Start with the standard-library checks. No dependency installation or customer data is needed.
 
 ```sh
-python3.12 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-python -m pip check
-python skills/data-model-accelerator/scripts/bootstrap_hex_schema.py
-python -m unittest discover -s tests -v
+python3.12 -I -S -B scripts/check_dependency_changes.py
+python3.12 -I -S -B -m unittest discover -s tests -p 'test_dependency_profiles.py'
 ```
 
-The Hex bootstrap explicitly downloads a checksum-pinned publisher schema; analysis does not fetch it automatically. A lightweight Python 3.12 run can omit optional dependencies, but its skips are coverage gaps. CI also exercises generated models and rejects skips in the full-dependency lane. See [reproduction commands and limits](docs/qualification.md).
+Select only the profile needed for the task. The input files describe the scope for review. They do not authorize package installation. Follow [dependency vetting](skills/data-model-accelerator/references/dependency-vetting.md) for the exact platform, artifact bytes, dependency tree and action before using any packages. Use a fresh isolated Python 3.12 environment per approved profile.
+
+| Purpose | Review input | Linux CI lock |
+| --- | --- | --- |
+| Development and metadata contracts | `requirements-dev.txt` | `.github/requirements/development.txt` |
+| Full maintainer qualification | `requirements-qualification.txt` | `.github/requirements/qualification.txt` |
+
+The development profile includes metadata SQL tests, lint, signed contracts, source parsing and YAML generation. Full qualification adds native local dbt, BI simulations, document readers and their test fixtures. The Hex, Tableau and Power BI simulation profiles also require NumPy independently of image scanning. Use full qualification only for a separately approved regression run. It is unnecessary for onboarding or scanning a single document.
+
+An approved full run uses the checksum-pinned Hex schema and runs `python -m unittest discover -s tests -v`. The Hex bootstrap requires a separate publisher download or an approved offline copy. Skips represent coverage gaps. The full CI job rejects every skip. See [reproduction commands and limits](docs/qualification.md).
 
 For changes to file handling, run the [portable and desktop Windows text checks](docs/windows-encoding.md).
 
+## Approve optional hosted test packages
+
+The `hex`, `tableau`, `powerbi` and `qualification` jobs check for a scoped approval before installing anything with pip. Approval covers the specified synthetic job only. A maintainer can reuse it while the review and decision remain current and unchanged. Users starting an accelerator never go through this process.
+
+1. In a trusted Linux checkout of the reviewed revision, run `python3.12 -I -S -B .github/scripts/optional_ci.py` to list the scopes and their digests. Inspect the job, runtime, installer, provenance and every locked artifact. The command never creates approvals.
+2. Have the authorized operator verify the evidence and human decision under the [dependency policy](skills/data-model-accelerator/references/dependency-vetting.md). For each approved job, supply its key above in a JSON object. The value contains the authenticated `review` record, `scope_sha256`, `review_sha256` (canonical digest of that record), `decision`, opaque `reference` and timezone-aware `expires_at`. Both records must cover the same scope. Include only non-sensitive metadata and evidence digests.
+3. Publish this object as the `DMA_OPTIONAL_CI_REVIEWS` environment variable in the dedicated GitHub Actions environment `dma-optional-ci`. Only administrators may manage that environment. Keep it free of credentials. The workflows reject a matching repository or organization variable to prevent fallback. Protect the workflows and the approval check independently. Variables are visible to workflows and the checker cannot authenticate the person who set one. Leave the jobs blocked if that boundary is unavailable. Never store real approvals in a pull request or test fixture.
+4. Remove a revoked entry immediately, cancel affected runs and re-review new advisories or changes to the scope. Missing, expired, blocked, or mismatched evidence stops the affected job. The advisory audits and full regression checks still apply.
+
 ## Reproduce the hardened Linux CI environment
 
-CI uses Ubuntu 24.04 x86_64 and Python 3.12. In a fresh Linux virtual environment:
+CI uses Ubuntu 24.04 x86_64 and Python 3.12. After approval of the installer and selected closure, reproduce the development environment in a fresh Linux virtual environment. For approved full qualification, substitute `qualification.txt` for `development.txt` in the final install command in a separate environment.
 
 ```sh
-python .github/scripts/update_locks.py --check
+python -I -S -B scripts/check_dependency_changes.py
+python -I -S -B .github/scripts/update_locks.py --check
 python -m pip install --require-hashes --only-binary=:all: -r .github/requirements/bootstrap.txt
 python -m pip install --require-hashes --only-binary=:all: -r .github/requirements/development.txt
 python -m pip check
@@ -40,7 +55,10 @@ The locks target Linux x86_64, not macOS or customer deployment platforms.
 To update dependencies, change the owning source requirements, then regenerate
 with Python 3.12 and the exact uv version recorded in
 [the generator](.github/scripts/update_locks.py). Review the package, URL and hash
-changes; run the advisory audit and existing qualification checks before merging.
+changes. Run the advisory audit and existing qualification checks before merging.
+Rebuild both development and qualification when their shared inputs change.
+Keep the development lock free of document readers and simulation-only packages.
+Check the affected deployment and simulation locks when their inputs also change.
 Do not hand-edit lock digests to make stale locks pass. Native wheel updates also
 require reviewed publisher provenance in `native-wheels.json`; the generator
 checks the downloaded wheel identity and digest. For the complete advisory audit,

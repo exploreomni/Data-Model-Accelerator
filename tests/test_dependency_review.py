@@ -86,6 +86,65 @@ class DependencyReview(unittest.TestCase):
                     scope_sha256=gate.digest(self.scope), review_sha256=gate.digest(self.review)))
                 self.assertEqual(self.host.measured_dependencies.called, action not in ('acquire', 'add', 'update'))
 
+    def test_reader_use_requires_independent_need_before_scope_review(self):
+        for action in ('acquire', 'install', 'import'):
+            for purpose, names in [
+                ('disclosure-pdf', ['PyPDF']), ('disclosure-png', ['PyPNG']),
+                ('disclosure-jpeg', ['simplejpeg', 'numpy']), ('training-guide', ['pypdf']),
+                ('numeric-analysis', ['pandas', 'numpy']),
+            ]:
+                with self.subTest(action=action, purpose=purpose):
+                    self.scope.update(action=action, packages=[
+                        dict(name=n, version='1.0', source='https://example.invalid/' + n, sha256=gate.digest(n))
+                        for n in names])
+                    key = gate.digest(self.scope)
+                    self.review['scope_sha256'] = key
+                    self.host.measured_dependencies.return_value = [x['sha256'] for x in self.scope['packages']]
+                    self.host.reset_mock()
+                    for invalid in (None, True, dict(scope_sha256='0'*64, purpose=purpose),
+                                    dict(scope_sha256=key, purpose='onboarding')):
+                        self.host.dependency_need.return_value = invalid
+                        self.assertEqual(self.held()['reason'], 'optional_dependency_not_requested')
+                    self.host.dependency_review.assert_not_called()
+                    self.host.authorize_dependency.assert_not_called()
+                    self.host.dependency_need.return_value = dict(scope_sha256=key, purpose=purpose)
+                    self.assertEqual(start.dependency_step(self.scope, host=self.host)['status'], 'verified')
+                    self.host.authorize_dependency.assert_called_once()
+
+    def test_reader_requests_cannot_bundle_unrelated_or_partial_deps(self):
+        for purpose, names in [('disclosure-png', ['pypng', 'numpy']),
+                               ('disclosure-jpeg', ['simplejpeg']),
+                               ('disclosure-pdf', ['pypdf', 'pypng']),
+                               ('numeric-analysis', ['numpy', 'simplejpeg']),
+                               ('training-guide', ['pypdf', 'PYPDF'])]:
+            self.scope.update(action='install', packages=[
+                dict(name=n, version='1.0', source='https://example.invalid/' + n, sha256=gate.digest(n))
+                for n in names])
+            self.host.dependency_need.return_value = dict(scope_sha256=gate.digest(self.scope), purpose=purpose)
+            self.held()
+        self.host.authorize_dependency.assert_not_called()
+
+    def test_no_reader_bootstrap_even_with_ambient_packages(self):
+        import sys
+        from unittest.mock import patch
+        watched = {'png', 'numpy', 'pypdf', 'simplejpeg'}
+        seen = []
+        import builtins
+        original = builtins.__import__
+
+        def track(name, *args, **kwargs):
+            if name.split('.')[0] in watched:
+                seen.append(name)
+                raise AssertionError(name)
+            return original(name, *args, **kwargs)
+
+        with patch.dict(sys.modules, {name: None for name in watched}), patch('builtins.__import__', track):
+            for intent in start.INTENTS:
+                result = start.start(intent)
+                self.assertFalse(result['authorizes_write'])
+                self.assertFalse(any(name in json.dumps(result).lower() for name in ('pypdf', 'pypng', 'simplejpeg', 'numpy')))
+        self.assertEqual(seen, [])
+
     def test_request_cannot_supply_its_own_approval_or_unpinned_code(self):
         self.assertEqual(start.dependency_step(self.scope)['status'], 'held')
         self.held(dict(self.scope, approved=True))

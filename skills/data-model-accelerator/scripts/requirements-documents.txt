@@ -1,5 +1,5 @@
-# Qualified optional local rich-document disclosure readers. Missing or different
-# versions fail closed; install this file with the scanner's Python interpreter.
+# Aggregate pins for approved full qualification only. Never install this entire
+# list during setup or to inspect one file. Use the required reader profile.
 pypdf==7.1.0
 pypng==0.20220715.0
 simplejpeg==1.10.1
