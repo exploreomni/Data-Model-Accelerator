@@ -18,6 +18,7 @@ DMA = 'data-model-accelerator'
 PROTOCOL = 'omni-start-v1'
 # Setup runs independently of the managed workflow. Keep this portable copy
 # in sync with the managed rule without importing code from inspected skills.
+DEPENDENCY_RULE = 'For all migrations, refactors and new builds, vet direct, transitive and bundled dependencies before adding, changing or loading them. Check reuse, provenance, license, advisories and exact version and SHA-256 pins. Require scoped human approval. Hold the affected step if evidence is missing.'
 QA_DEBUG_RULE = (
     "Never run diagnostics on third-party pages or load scripts from a CDN to debug. "
     "Use synthetic data only in an approved, isolated offline runner with outbound traffic blocked. "
@@ -37,6 +38,7 @@ crystal-reports-migrator backend-handoff 3d-modeler
 DMA_OPTIONAL = tuple('data-model-' + name for name in
                      'design implement semantic validate deploy package migration-plan'.split())
 SHARED = ('scripts/accelerator_start.py', 'scripts/accelerator_setup.py', 'scripts/windows_files.py',
+          'scripts/dependency_review.py', 'references/dependency-vetting.md',
           'references/start-omni.md', 'references/migration-routing.md',
           'scripts/interview_decisions.py', 'scripts/interview_draft.py', 'references/interview-decisions.md',
           'scripts/task_routing.py', 'references/task-routing.md')
@@ -265,7 +267,7 @@ def _inspect(main, supplied, references):
         result['revision'] = _revision(roots[0])
         # Both releases must carry the exact same first-party startup code.
         result['entry_hashes'] = [files.get(main + '/scripts/' + f)
-                                  for f in ('accelerator_start.py', 'accelerator_setup.py')]
+                                  for f in ('accelerator_start.py', 'accelerator_setup.py', 'dependency_review.py')]
         # Compare the migration setup pair separately. Other workflows and
         # pinned projects don't acquire a new credential prerequisite.
         result['profile_hashes'] = [files.get(main + '/' + name)
@@ -353,7 +355,9 @@ def inspect_setup(skills_root, *, companion_root=None, reference_root=None, comp
     roots = [skills_root] + ([companion_root] if companion_root is not None else [])
     references = [path for path in (reference_root, companion_reference_root) if path is not None]
     result = dict(host=host, host_activation='unknown', native_integration='unknown',
-                  qualification='local_files_only', expected_protocol=PROTOCOL)
+                  qualification='local_files_only', expected_protocol=PROTOCOL,
+                  dependency_policy=dict(rule=DEPENDENCY_RULE, review='required_before_use',
+                                         execution_authorized=False, install_authorized=False))
     for key, main in (('oaa', OAA), ('dma', DMA)):
         row = _inspect(main, roots, references)
         row['recovery'] = RECOVERY[row['status']]
@@ -752,7 +756,7 @@ def _migration_configuration(result, saved, route, overrides, single, account_pi
     if any(overrides.get(side, route) in ('cli', 'api') for side in ('source-read', 'omni-read')):
         browser = 'unavailable'
     tracker = choices.get('template')
-    qa = dict(mode=browser, status='unverified', read_only=True, requires_host_confirmation=True,
+    qa = dict(dependency_rule=DEPENDENCY_RULE, mode=browser, status='unverified', read_only=True, requires_host_confirmation=True,
               diagnostics=dict(rule=QA_DEBUG_RULE, execution_authorized=False,
                                browser_script_injection_allowed=False, host_isolation_verified=False),
               checks=['layout', 'filters', 'displayed_totals', 'tooltips', 'interactions', 'reset'])

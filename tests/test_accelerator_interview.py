@@ -25,6 +25,7 @@ class InterviewTests(unittest.TestCase):
         self.assertTrue(qa['requires_host_confirmation'])
         self.assertEqual(qa['status'], 'unverified')
         self.assertFalse(options['authorizes_read'] or options['authorizes_write'] or options['starts_work'])
+        self.assertEqual(qa['dependency_rule'], S.DEPENDENCY_RULE)
         self.assertEqual(qa['diagnostics'], {
             'rule': MANAGED_RULE, 'execution_authorized': False,
             'browser_script_injection_allowed': False, 'host_isolation_verified': False,

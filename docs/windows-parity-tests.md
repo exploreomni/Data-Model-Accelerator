@@ -90,7 +90,9 @@ There is no automatic download, system install or fallback to site packages.
 Bind `run_windows_smoke.profile_step` to the selectors and folder in the
 approved host. On explicit opt-in pass a trusted approval callback that reviews
 the exact runtime, wheels, hashes, source, lock and modules. It returns the
-approved decision, scope digest, reference and expiry. Keep that decision
+approved decision, scope digest, reference and expiry. Include the authenticated
+`review` and its `review_sha256` for this exact scope, following the
+[dependency vetting contract](../skills/data-model-accelerator/references/dependency-vetting.md). Keep that decision
 outside the project and CLI. The isolated worker verifies the bytes again.
 Only the two affected test modules receive the private dependencies.
 Windows cleans up native libraries after the worker exits. A declined,

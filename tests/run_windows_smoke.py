@@ -323,9 +323,11 @@ def approved_run(groups, wheelhouse, approve):
     profile.check_grant(scope, grant)
     if not runpy.run_path(str(TESTS.parent / 'scripts/check_text_encoding.py'))['scan']()['passed']:
         raise profile.Hold('encoding_gate_failed')
+    if not runpy.run_path(str(TESTS.parent / 'scripts/check_dependency_changes.py'))['scan']()['passed']:
+        raise profile.Hold('dependency_inventory_changed')
     profile.need(profile.review(wheelhouse, modules)[0] == scope, 'profile_changed')
     packet = dict(directory=str(Path(wheelhouse).absolute()), scope=scope,
-                  grant={k: grant[k] for k in ('reference', 'decision', 'scope_sha256', 'expires_at')})
+                  grant={k: grant[k] for k in ('reference', 'decision', 'scope_sha256', 'expires_at', 'review', 'review_sha256')})
     def launch(module, timeout):
         if module not in profile.MODULES:
             return isolated(module, timeout)
@@ -370,6 +372,8 @@ def profile_step(groups, *, wheelhouse=None, approve=None):
         action, message = 'prepare_isolated_python312', 'These checks need an isolated Python 3.12 virtual environment.'
     elif reason.startswith('approval'):
         action, message = 'keep_pending', 'The optional checks remain pending without current approval.'
+    elif reason.startswith('dependency_'):
+        action, message = 'review_dependencies', 'The operator must verify the exact packages and their current security review.'
     elif reason == 'encoding_gate_failed':
         action, message = 'review_encoding_checks', 'Resolve the text encoding checks before using this profile.'
     else:
@@ -386,6 +390,10 @@ def checked_run(groups):
         print(json.dumps(dict(check='EN-5', status='PASSED' if report['passed'] else 'FAILED', **report)), flush=True)
         if not report['passed']:
             return 1
+    inventory = runpy.run_path(str(TESTS.parent / 'scripts/check_dependency_changes.py'))['scan']()
+    if not inventory['passed']:
+        print(json.dumps(dict(check='dependency_inventory', status='FAILED', **inventory)), flush=True)
+        return 1
     return exit_code(run(groups)['status'])
 
 

@@ -16,17 +16,26 @@ class SmokeTests(unittest.TestCase):
     def test_encoding_preflight_runs_once_and_blocks_before_launch(self):
         for passed in (True, False):
             gate = Mock(return_value={'passed': passed})
-            with self.subTest(passed=passed), patch.object(smoke.runpy, 'run_path', return_value={'scan': gate}), \
+            inventory = Mock(return_value={'passed': True})
+            with self.subTest(passed=passed), patch.object(smoke.runpy, 'run_path', side_effect=[
+                    {'scan': gate}, {'scan': inventory}]), \
                     patch.object(smoke, 'run', return_value={'status': 'PASSED'}) as run, \
                     patch.object(sys, 'stdout', io.StringIO()):
                 self.assertEqual(smoke.checked_run(['IR', 'WB']), int(not passed))
                 gate.assert_called_once_with()
+                self.assertEqual(inventory.call_count, int(passed))
                 self.assertEqual(run.call_count, int(passed))
-        with patch.object(smoke.runpy, 'run_path') as check, \
+        with patch.object(smoke.runpy, 'run_path', return_value={'scan': lambda: {'passed': True}}) as check, \
                 patch.object(smoke, 'run', return_value={'status': 'PASSED'}) as launch:
             self.assertEqual(smoke.checked_run(['EN-5']), 0)
-            check.assert_not_called()
+            check.assert_called_once_with(str(smoke.TESTS.parent / 'scripts/check_dependency_changes.py'))
             launch.assert_called_once_with(['EN-5'])
+
+    def test_changed_dependency_inventory_blocks_before_launch(self):
+        with patch.object(smoke.runpy, 'run_path', return_value={'scan': lambda: {'passed': False}}), \
+                patch.object(smoke, 'run') as launch, patch.object(sys, 'stdout', io.StringIO()):
+            self.assertEqual(smoke.checked_run(['EN-5']), 1)
+            launch.assert_not_called()
 
     def test_versioned_map_and_defaults_have_no_duplicates(self):
         self.assertEqual(smoke.VERSION, 'dma_windows_smoke.v1')

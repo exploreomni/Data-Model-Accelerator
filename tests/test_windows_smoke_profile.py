@@ -20,7 +20,12 @@ profile = smoke.profile
 
 
 def permit(scope):
+    now = datetime.now(timezone.utc)
+    review = dict(scope_sha256=profile.digest(scope), reviewed_at=now.isoformat(),
+                  expires_at=(now + timedelta(minutes=10)).isoformat(), verdict='cleared', open_advisories=0,
+                  evidence={k: profile.digest(k) for k in profile.policy.EVIDENCE})
     return dict(decision='approved', scope_sha256=profile.digest(scope), reference='operator-1',
+                review=review, review_sha256=profile.digest(review),
                 expires_at=(datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat())
 
 
@@ -192,6 +197,8 @@ class SmokeProfile(unittest.TestCase):
                 (True, 'approval_required'), (lambda _: None, 'approval_declined'),
                 (lambda _: {'decision': 'declined'}, 'approval_declined'),
                 (lambda _: True, 'approval_required'),
+                (lambda s: dict(permit(s), review=None), 'dependency_review_required'),
+                (lambda s: dict(permit(s), review_sha256='0' * 64), 'dependency_review_required'),
                 (lambda scope: dict(permit(scope), expires_at='2000-01-01T00:00:00Z'), 'approval_expired'),
                 (lambda scope: dict(permit(scope), scope_sha256='x'), 'approval_required'),
                 (Mock(side_effect=ValueError('private diagnostic')), 'approval_unavailable')]:
