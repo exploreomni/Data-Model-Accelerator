@@ -337,9 +337,26 @@ class StartTests(unittest.TestCase):
         FIXTURES.bundle(installed, START.NAMES['oaa'])
         FIXTURES.bundle(installed, START.NAMES['dma'])
         self.cli('oaa', '--inspect-root', installed, '--intent', 'migration', expected=2)
+        peer = self.entries['dma'].parents[2]
+        for name in FIXTURES.S.DMA_OPTIONAL[:3]:
+            FIXTURES.put(peer / name / 'SKILL.md', 'reviewed')
+            if name != FIXTURES.S.DMA_OPTIONAL[2]:
+                FIXTURES.put(installed / name / 'SKILL.md', 'reviewed')
+        stage = installed / FIXTURES.S.DMA_OPTIONAL[0]
+        FIXTURES.put(stage / 'scripts/example.py', 'raise RuntimeError("never import this")')
+        self.assertNotIn('stage_comparison', self.cli('oaa', '--workspace', self.folder)['setup']['dma'])
         result = self.cli('oaa', '--inspect-root', installed, '--companion-reference-root',
                           self.entries['dma'].parents[2])
         self.assertEqual(result['next_action'], 'review_installation')
+        stages = result['setup']['dma']['stage_comparison']
+        self.assertEqual([stages[name] for name in FIXTURES.S.DMA_OPTIONAL[:4]],
+                         ['different', 'match', 'missing', 'unverified'])
+        self.assertFalse(result['ready_skills'] or result['authorizes_read'])
+        self.assertNotIn('never import this', json.dumps(result))
+        FIXTURES.put(peer / FIXTURES.S.DMA_OPTIONAL[1] / 'SKILL.md', ' ')
+        checked = self.cli('dma', '--inspect-root', installed, '--companion-reference-root',
+                           self.entries['oaa'].parents[2])
+        self.assertEqual(checked['setup']['dma']['stage_comparison'][FIXTURES.S.DMA_OPTIONAL[1]], 'unverified')
         for key in ('dma', 'oaa'):
             self.assertEqual(result['setup'][key]['status'], 'drift')
             self.assertEqual(result['setup'][key]['comparison'], 'different')

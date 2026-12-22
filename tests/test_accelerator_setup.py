@@ -56,6 +56,53 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(names, {S.DMA, *S.DMA_OPTIONAL})
         self.assertTrue(all(S.inspect_setup(ROOT / 'skills')['dma']['optional_skills'].values()))
 
+    def test_pair_rechecks_shared_decisions_after_edits_without_using_timestamps(self):
+        bundle(self.root, S.OAA)
+        bundle(self.other, S.DMA)
+        for key in ('scripts/interview_decisions.py', 'scripts/interview_draft.py',
+                    'references/interview-decisions.md', 'references/dependency-vetting.md'):
+            with self.subTest(key=key):
+                path = self.other / S.DMA / key
+                before = path.read_bytes()
+                path.write_bytes(before.replace(b'never', b'prior'))
+                self.assertEqual(S.inspect_setup(self.root, companion_root=self.other)['pair'], 'entry_mismatch')
+                path.write_bytes(before)
+                self.assertEqual(S.inspect_setup(self.root, companion_root=self.other)['pair'], 'compatible_entry')
+
+    def test_scan_uses_live_directory_handle_and_rechecks_changed_files(self):
+        from contextlib import contextmanager
+        bundle(self.root, S.DMA)
+        baseline = S._snapshot(self.root, S.DMA)
+        opened = []
+        reads = []
+
+        @contextmanager
+        def pinned(path):
+            handle = SimpleNamespace(path=path)
+            opened.append(handle)
+            try:
+                yield handle
+            finally:
+                self.assertIs(opened.pop(), handle)
+
+        def read(parent, name, limit):
+            self.assertIs(opened[-1], parent)
+            self.assertEqual(Path(name).name, name)
+            data = (parent.path / name).read_bytes()
+            self.assertLessEqual(len(data), limit)
+            reads.append(name)
+            return data
+
+        adapter = SimpleNamespace(pinned_directory=pinned, read=read, canonical_path=lambda path: path)
+        with patch.object(S, '_windows', return_value=adapter):
+            self.assertEqual(S._snapshot(self.root, S.DMA), baseline)
+            self.assertFalse(opened)
+            self.assertEqual(len(reads), len(baseline[1]))
+            with patch.object(adapter, 'read', return_value=b''):
+                with self.assertRaisesRegex(ValueError, 'file changed'):
+                    S._snapshot(self.root, S.DMA)
+            self.assertFalse(opened)
+
     def test_joint_install_has_unknown_version_and_unknown_host_state(self):
         bundle(self.root, S.OAA)
         bundle(self.root, S.DMA)

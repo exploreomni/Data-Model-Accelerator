@@ -122,12 +122,13 @@ def run_module(name):
     failures += [test.id() for test in result.unexpectedSuccesses]
     errors = [getattr(test, 'test_case', test).id() for test, _ in result.errors]
     failed, errored = sorted(set(failures)), sorted(set(errors))
-    incomplete = (count == 0 or count != result.testsRun or result.expectedFailures
+    executed = max(0, result.testsRun - len(skipped))
+    incomplete = (not executed or count != result.testsRun or result.expectedFailures
                   or any(s['status'] == 'unexpected_skip' for s in skipped))
-    passed = result.testsRun - len(skipped) - len(set(failed + errored)) - len(result.expectedFailures)
+    passed = executed - len(set(failed + errored)) - len(result.expectedFailures)
     status = ('ERROR' if errors else 'FAILED' if failures else 'INCOMPLETE' if incomplete
               else 'PENDING' if any(s['status'] == 'runtime_pending' for s in skipped) else 'PASSED')
-    return dict(module=name, status=status, discovered=count, executed=result.testsRun - len(skipped),
+    return dict(module=name, status=status, discovered=count, executed=executed,
                 passed=max(0, passed), failed=failed, errors=errored, skipped=skipped)
 
 
@@ -255,6 +256,44 @@ def _coverage(results):
                 platform_holds=platform)
 
 
+def _checked_report(name, report):
+    """Reconcile child evidence before counting a module toward smoke coverage."""
+    invalid = dict(module=name, status='INCOMPLETE', reason='invalid_module_result')
+    if type(report) is not dict or report.get('module') != name:
+        return invalid
+    status = report.get('status')
+    if status not in ('PASSED', 'PENDING', 'INCOMPLETE', 'FAILED', 'ERROR'):
+        return invalid
+    if status == 'ERROR' and 'discovered' not in report:
+        return dict(module=name, status='ERROR', reason='invalid_module_result', exit_code=report.get('exit_code'))
+    if (any(type(report.get(k)) is not int or report[k] < 0 for k in ('discovered', 'executed', 'passed'))
+            or any(type(report.get(k, [])) is not list for k in ('failed', 'errors', 'skipped'))):
+        return invalid
+    skipped = []
+    seen = set()
+    for row in report.get('skipped', []):
+        if (type(row) is not dict or set(row) != {'case', 'status', 'reason'}
+                or type(row['case']) is not str or row['case'] in seen):
+            return invalid
+        seen.add(row['case'])
+        expected = skip_status(row['case'], row['reason'])
+        if (expected == 'unexpected_skip' or row['status'] != expected
+                or not row['case'].startswith(name + '.')):
+            row = dict(case=row['case'], reason='unexpected', status='unexpected_skip')
+        skipped.append(row)
+    if not report['passed'] <= report['executed'] <= report['discovered']:
+        return invalid
+    if status in ('PASSED', 'PENDING'):
+        pending = any(row['status'] == 'runtime_pending' for row in skipped)
+        if (report['discovered'] != report['executed'] + len(skipped)
+                or report['passed'] != report['executed'] or report.get('failed') or report.get('errors')
+                or report.get('exit_code', 0) != 0 or (status == 'PENDING') != pending):
+            return invalid
+        if not report['executed'] or any(row['status'] == 'unexpected_skip' for row in skipped):
+            status = 'INCOMPLETE'
+    return dict(report, status=status, skipped=skipped)
+
+
 def run(groups, *, launch=isolated, emit=print):
     modules = selection(groups)
     results = []
@@ -266,20 +305,13 @@ def run(groups, *, launch=isolated, emit=print):
             break
         emit(f'[{index + 1}/{len(modules)}] {name}', flush=True)
         try:
-            report = launch(name, remaining)
+            report = _checked_report(name, launch(name, remaining))
         except KeyboardInterrupt:
             report = dict(module=name, status='INTERRUPTED')
         except subprocess.TimeoutExpired:
             report = dict(module=name, status='TIMEOUT')
         except (OSError, ValueError, KeyError, RuntimeError):
             report = dict(module=name, status='ERROR', reason='launcher_or_cleanup_error')
-        if report.get('status') in ('PASSED', 'PENDING'):
-            for skipped in report.get('skipped', []):
-                expected = skip_status(skipped['case'], skipped['reason'])
-                if (expected == 'unexpected_skip' or skipped['status'] != expected
-                        or not skipped['case'].startswith(name + '.')):
-                    report['status'] = 'INCOMPLETE'
-                    skipped.update(reason='unexpected', status='unexpected_skip')
         report['seconds'] = round(monotonic() - before, 3)
         results.append(report)
         emit(json.dumps(report, sort_keys=True), flush=True)
@@ -301,9 +333,14 @@ def run(groups, *, launch=isolated, emit=print):
                    platform_skipped=sum(item['status'] == 'platform_skipped' for r in results for item in r.get('skipped', [])),
                    skipped=sum(len(r.get('skipped', [])) for r in results))
     summary.update(_coverage(results))
-    incomplete = unrun or not results or elapsed >= BUDGET or statuses & {'INCOMPLETE', 'INTERRUPTED', 'TIMEOUT'}
-    summary['status'] = ('INCOMPLETE' if incomplete else 'FAILED' if statuses & {'FAILED', 'ERROR'}
-                         else 'PENDING' if 'PENDING' in statuses or summary['runtime_pending'] else 'PASSED')
+    if unrun or elapsed >= BUDGET or statuses & {'INCOMPLETE', 'INTERRUPTED', 'TIMEOUT'}:
+        summary['status'] = 'INCOMPLETE'
+    elif statuses & {'FAILED', 'ERROR'}:
+        summary['status'] = 'FAILED'
+    elif incomplete_modules or not summary['executed']:
+        summary['status'] = 'INCOMPLETE'
+    else:
+        summary['status'] = 'PENDING' if summary['runtime_pending'] else 'PASSED'
     emit(json.dumps(summary, sort_keys=True), flush=True)
     return summary
 

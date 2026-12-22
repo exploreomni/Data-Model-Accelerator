@@ -133,21 +133,32 @@ class SmokeTests(unittest.TestCase):
 
     def test_only_recognized_platform_skips_can_coexist_with_pass(self):
         key = 'test_engagement_stages.StageTests.test_source_symlink_rejected'
+        class Available(unittest.TestCase):
+            def runTest(self):
+                pass
+
         class Unavailable(unittest.TestCase):
             def id(self):
                 return key
 
             def runTest(self):
                 self.skipTest(support.LINK_REASON)
-        with patch.object(sys, 'platform', 'win32'), patch.object(
-                unittest.TestLoader, 'discover', return_value=unittest.TestSuite([Unavailable()])):
+        with patch.object(sys, 'platform', 'win32'), patch.object(unittest.TestLoader, 'discover', side_effect=[
+                unittest.TestSuite([Unavailable()]), unittest.TestSuite([Unavailable(), Available()])]):
             report = smoke.run_module('test_engagement_stages')
-            self.assertEqual(report['status'], 'PASSED')
+            self.assertEqual(report['status'], 'INCOMPLETE')
             self.assertEqual(report['executed'], 0)
             def launch(module, timeout):
                 if module == report['module']:
                     return report.copy()
                 return dict(status='PASSED', module=module, discovered=1, executed=1, passed=1)
+            summary = smoke.run(['WT-7'], launch=launch, emit=Mock())
+            self.assertEqual(summary['status'], 'INCOMPLETE')
+            self.assertEqual(summary['incomplete'], ['test_engagement_stages'])
+            self.assertEqual(summary['platform_skipped'], 1)
+            report = smoke.run_module('test_engagement_stages')
+            self.assertEqual(report['status'], 'PASSED')
+            self.assertEqual(report['executed'], 1)
             summary = smoke.run(['WT-7'], launch=launch, emit=Mock())
             self.assertEqual(summary['status'], 'PASSED')
             self.assertEqual(summary['platform_skipped'], 1)
@@ -157,6 +168,40 @@ class SmokeTests(unittest.TestCase):
             report['skipped'][0]['reason'] = 'other'
             self.assertEqual(smoke.run(['WT-7'], launch=launch, emit=Mock())['status'], 'INCOMPLETE')
 
+    def test_summary_rejects_missing_or_inconsistent_success_counts(self):
+        module = smoke.selection(['WT-8'])[0]
+        valid = dict(status='PASSED', module=module, discovered=1, executed=1, passed=1)
+        missing = [{k: v for k, v in valid.items() if k != key} for key in valid]
+        contradictory = [
+            dict(discovered=0, executed=0, passed=0), dict(discovered=2), dict(executed=True),
+            dict(passed=None), dict(passed=0), dict(executed=-1), dict(failed=['fixture']),
+            dict(errors=['fixture']), dict(status='PENDING'), dict(module='other'), dict(exit_code=1),
+            dict(skipped=None), dict(skipped=[{}]), dict(status='UNKNOWN'),
+        ]
+        for report in [None, *missing, *(dict(valid, **overrides) for overrides in contradictory)]:
+            with self.subTest(report=report):
+                result = smoke.run(['WT-8'], launch=Mock(return_value=report), emit=Mock())
+                self.assertEqual(result['status'], 'INCOMPLETE')
+                self.assertEqual(smoke.exit_code(result['status']), 2)
+                self.assertEqual(result['incomplete'], [module])
+                self.assertEqual((result['passed'], result['completed']), (0, 0))
+
+    def test_pending_must_match_unique_optional_methods_and_real_execution(self):
+        module = 'test_modeling_lints'
+        row = dict(case=module + '.ModelingLintTests.test_clean_page_passes',
+                   status='runtime_pending', reason=smoke.YAML)
+        for override in (dict(status='PASSED'), dict(discovered=3, skipped=[row, row]),
+                         dict(discovered=1, executed=0, passed=0)):
+            def launch(name, timeout):
+                if name == module:
+                    return dict(module=name, status='PENDING', discovered=2,
+                                executed=1, passed=1, skipped=[row]) | override
+                return dict(module=name, status='PASSED', discovered=1, executed=1, passed=1)
+            with self.subTest(override=override), patch.object(smoke.profile, 'visibility', return_value='unknown'):
+                result = smoke.run(['DMA'], launch=launch, emit=Mock())
+                self.assertEqual(result['status'], 'INCOMPLETE')
+                self.assertEqual(result['incomplete'], [module])
+
     def test_summary_distinguishes_actual_missing_runtime_methods_from_platform(self):
         covered = smoke._pending(smoke.selection(['DMA']))
         def launch(name, timeout):
@@ -165,7 +210,8 @@ class SmokeTests(unittest.TestCase):
                        for dep, tests in covered.items() for test in tests if test.startswith(name + '.')]
             skipped += [dict(case=test, status='platform_skipped', reason=support.LINK_REASON)
                         for test in smoke.LINK_CASES if test.startswith(name + '.')]
-            return dict(status='PENDING' if skipped else 'PASSED', module=name, discovered=1 + len(skipped),
+            pending = any(row['status'] == 'runtime_pending' for row in skipped)
+            return dict(status='PENDING' if pending else 'PASSED', module=name, discovered=1 + len(skipped),
                         executed=1, passed=1, skipped=skipped)
         with patch.object(sys, 'platform', 'win32'), patch.object(smoke.profile, 'visibility', return_value='unknown'):
             summary = smoke.run(['DMA'], launch=launch, emit=Mock())
@@ -184,6 +230,15 @@ class SmokeTests(unittest.TestCase):
         self.assertEqual(result['status'], 'FAILED')
         self.assertEqual(result['failures'], 2)
         self.assertIn('[2/2] test_looker_wave_client', output.getvalue())
+
+    def test_launcher_error_keeps_failure_exit_and_zero_completed(self):
+        for launch in (Mock(side_effect=OSError), Mock(return_value=dict(
+                status='ERROR', module='test_windows_smoke', reason='invalid_module_result', exit_code=1))):
+            with self.subTest(launch=launch):
+                result = smoke.run(['WT-8'], launch=launch, emit=Mock())
+                self.assertEqual(result['incomplete'], ['test_windows_smoke'])
+                self.assertEqual((result['completed'], result['errors']), (0, 1))
+                self.assertEqual(smoke.exit_code(result['status']), 1)
 
 
 if __name__ == '__main__':

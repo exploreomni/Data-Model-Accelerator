@@ -148,7 +148,8 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
     spec = importlib.util.spec_from_file_location('_start_setup', here.with_name('accelerator_setup.py'))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    result = module.inspect_setup(inspect_root if inspect_root is not None else here.parents[2], **options)
+    result = module.inspect_setup(inspect_root if inspect_root is not None else here.parents[2],
+                                  compare_stages=inspect_root is not None, **options)
     if manifest is not None:
         result['release'] = module.check_manifest(result, manifest)
     guidance = None
@@ -364,14 +365,16 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     ready = [key for key in NAMES if setup[key]['status'] == 'ready']
     paired = not save_only and intent in (*MIGRATIONS, 'refactor')
     result = {'protocol': START_PROTOCOL, 'intent': intent, 'setup': setup,
-              'ready_skills': ready, 'paired_assessment': paired, 'authorizes_write': False,
+              'ready_skills': ready if inspect_root is None else [], 'paired_assessment': paired, 'authorizes_write': False,
               'agents_dispatched': False, 'created_project': False}
     if manifest is not None and (setup['release']['status'] != 'match' or setup['pair'] != 'compatible_entry'):
         return dict(result, next_action='recover', pending_setup=setup['release']['mismatch'] or list(NAMES),
                     message='Use the original reviewed pair for this project. Preserve local edits and saved decisions.')
     if inspect_root is not None:
-        return dict(result, next_action='review_installation',
-                    message='Review missing or changed files. Select a trusted copy before starting work.')
+        # Inspection is never a dispatch path, even for a byte-identical copy.
+        return dict(result, next_action='review_installation', authorizes_read=False,
+                    message='Use the verified checkout for new work and the original project versions for '
+                            'saved work. Keep unverified installed skills out of this session.')
     if save_only:
         hold = setup['task']['first_hold']
         if Path(__file__).parents[1].name not in (NAMES[key] for key in ready):
