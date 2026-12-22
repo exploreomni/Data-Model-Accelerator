@@ -3,6 +3,9 @@
 -r requirements-dev.txt
 -r skills/data-model-accelerator/scripts/requirements-dbt-qualification.txt
 -r skills/data-model-accelerator/scripts/requirements-powerbi-e2e.txt
+# For a single document, request only the matching reader with its own approval.
+# Dependabot indexes the reader pins here and in the included file. After a
+# reader update, check both entries and refresh Dependabot alerts if they differ.
 -r skills/data-model-accelerator/scripts/requirements-documents.txt
 # Generic OOXML image fixtures only; not required by the disclosure scanner.
 python-docx==1.2.0
