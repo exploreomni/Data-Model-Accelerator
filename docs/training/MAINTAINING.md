@@ -4,7 +4,7 @@ The six numbered Markdown lessons are the editable source of truth. The PDF read
 
 ## Rebuild
 
-From this directory, use an isolated Python 3.12 environment. The only build dependency is the same version of pypdf used by the document scanner. Use the reviewed wheel hashes in [requirements-build.txt](requirements-build.txt).
+Reading the checked-in guide and running the tour require no PDF tools. Only for an explicitly requested rebuild or reproducibility check, follow [dependency vetting](../../skills/data-model-accelerator/references/dependency-vetting.md) with the training-guide purpose. Obtain scoped approval for acquisition, installation and use before running the relevant steps below. Reuse a matching approved environment when possible. From this directory, use an isolated Python 3.12 environment. The only build dependency is the same version of pypdf used by the document scanner. Use the reviewed wheel hashes in [requirements-build.txt](requirements-build.txt).
 
 ```sh
 python3.12 -m venv /absolute/path/to/training-build-env

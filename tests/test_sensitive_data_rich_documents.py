@@ -13,7 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/data-model-
 import sensitive_data as scanner
 from test_sensitive_data_ooxml import archive, replace_member
 
-try:
+from reader_fixture import ReaderFixture, pin
+
+
+def load_fixture_tools():
+    global Document, numpy, png, simplejpeg, pypdf, PdfWriter, JavaScript
+    global ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject, TextStringObject
     from docx import Document
     import numpy
     import png
@@ -23,9 +28,6 @@ try:
     from pypdf.actions import JavaScript
     from pypdf.generic import (ArrayObject, DecodedStreamObject, DictionaryObject,
                               NameObject, NumberObject, TextStringObject)
-    AVAILABLE = True
-except ImportError:
-    AVAILABLE = False
 
 
 def chunk(kind, data):
@@ -56,16 +58,24 @@ def text_pdf(text='Synthetic migration plan', mutate=None):
     return out.getvalue()
 
 
-@unittest.skipUnless(AVAILABLE, 'Install requirements-dev.txt for qualified rich-document fixtures')
 class RichDocumentScanTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        try:
+            load_fixture_tools()
+        except ImportError:
+            raise unittest.SkipTest('Rich-document fixtures require approved full qualification')
         cls.png = raster()
         document = Document()
         document.add_paragraph('Synthetic migration plan')
         document.add_picture(io.BytesIO(cls.png))
         out = io.BytesIO(); document.save(out)
         cls.document = out.getvalue()
+
+    def setUp(self):
+        session = scanner.document_review(ReaderFixture(), context_sha256=pin('synthetic-qualification'))
+        session.__enter__()
+        self.addCleanup(session.__exit__, None, None, None)
 
     def assert_unsupported(self, body, name, reason=None):
         report = scanner.scan_bytes(body, name)

@@ -5,6 +5,9 @@ Callers must scan the exact bytes they disclose and separately enforce reviewed
 classification, destination policy and the host boundary before agent access.
 """
 import argparse
+from contextlib import contextmanager
+from contextvars import ContextVar
+import importlib.util
 import base64
 import hashlib
 import html
@@ -18,6 +21,7 @@ import stat
 import struct
 import subprocess
 import sys
+import time
 import warnings
 import xml.etree.ElementTree as ET
 import zipfile
@@ -67,6 +71,65 @@ LIMITATIONS = [
 
 class _UnsupportedDocument(ValueError):
     """Only fixed, value-free reason codes may cross the scanner boundary."""
+
+
+# Authority is injected by the protected host only while inspecting a selected
+# artifact. There is no persistent switch, environment variable or CLI grant.
+_REVIEW = ContextVar('document_review', default=None)
+_READERS = {
+    'pdf': {'pypdf': '7.1.0'},
+    'png': {'pypng': '0.20220715.0'},
+    'jpeg': {'simplejpeg': '1.10.1', 'numpy': '2.5.5'},
+}
+
+
+@contextmanager
+def document_review(host, *, context_sha256):
+    """Provide a protected review provider for a single scan or delivery operation."""
+    if type(context_sha256) is not str or not re.fullmatch('[0-9a-f]{64}', context_sha256):
+        raise ValueError('invalid_document_review')
+    token = _REVIEW.set((host, context_sha256))
+    try:
+        yield
+    finally:
+        _REVIEW.reset(token)
+
+
+def reader_preflight(kind, *, host, context_sha256, artifact_sha256, action):
+    """Check one detected reader. Only the trusted host can carry out a separate install."""
+    held = dict(status='held', reason='document_review_required',
+                execution_authorized=False, installs_dependencies=False)
+    try:
+        if (kind not in _READERS or action not in ('acquire', 'install', 'import')
+                or not all(type(pin) is str and re.fullmatch('[0-9a-f]{64}', pin)
+                           for pin in (context_sha256, artifact_sha256))):
+            return held
+        spec = importlib.util.spec_from_file_location('_reader_policy', Path(__file__).with_name('dependency_review.py'))
+        policy = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(policy)
+        purpose = 'disclosure-' + kind
+        need = dict(purpose=purpose, context_sha256=context_sha256, artifact_sha256=artifact_sha256,
+                    action=action, versions=dict(_READERS[kind]))
+        key = policy.digest(need)
+        packages = host.reader_packages(need)
+        if (policy.digest(need) != key or type(packages) is not list or len(packages) != len(_READERS[kind])
+                or {item['name'].casefold(): item['version'] for item in packages} != _READERS[kind]):
+            return held
+        scope = dict(action=action, context_sha256=key, packages=packages)
+        return policy.preflight(scope, host, required_purpose=purpose)
+    except Exception:
+        return held
+
+
+def _require_reader(kind, artifact_sha256):
+    session = _REVIEW.get()
+    if session is not None:
+        host, context = session
+        result = reader_preflight(kind, host=host, context_sha256=context,
+                                  artifact_sha256=artifact_sha256, action='import')
+        if result['status'] == 'verified':
+            return
+    raise _UnsupportedDocument('coverage.' + kind + '_review_required')
 
 
 def _validate_exif(value, metadata):
@@ -213,22 +276,31 @@ def _validate_png_pixels(png, body, compressed):
         raise _UnsupportedDocument('coverage.invalid_image')
 
 
-def _image_text(body, suffix):
-    """Validate passive raster framing, metadata and decoded pixel bounds.
+def _image_text(body, suffix, *, artifact_sha256=None):
+    """Request a decoder only for recognized media inside an Office package."""
+    kind = 'png' if suffix == '.png' else 'jpeg'
+    if not body.startswith(b'\x89PNG\r\n\x1a\n' if kind == 'png' else b'\xff\xd8'):
+        raise _UnsupportedDocument('coverage.invalid_image')
+    _require_reader(kind, artifact_sha256 or hashlib.sha256(body).hexdigest())
+    return _decode_image(body, suffix)
 
-    No files are created, external resources opened or metadata executed. Unknown
-    PNG chunks/JPEG application payloads fail closed; EXIF/ICC are passive metadata.
-    Textual metadata is scanned in common encodings, never returned in reports.
-    """
+
+def _decode_image(body, suffix):
+    """Validate framing, metadata and decoded pixel bounds after review."""
     try:
-        import png
-        import simplejpeg
-        import numpy
+        if suffix == '.png':
+            import png
+            simplejpeg = None
+            qualified = getattr(png, '__version__', None) == _READERS['png']['pypng']
+        else:
+            import numpy
+            import simplejpeg
+            png = None
+            qualified = (getattr(simplejpeg, '__version__', None) == _READERS['jpeg']['simplejpeg']
+                         and getattr(numpy, '__version__', None) == _READERS['jpeg']['numpy'])
     except (ImportError, OSError):
         raise _UnsupportedDocument('coverage.image_dependency_missing') from None
-    if (getattr(png, '__version__', None) != '0.20220715.0'
-            or getattr(simplejpeg, '__version__', None) != '1.10.1'
-            or getattr(numpy, '__version__', None) != '2.5.5'):
+    if not qualified:
         raise _UnsupportedDocument('coverage.image_dependency_unqualified')
     try:
         with warnings.catch_warnings():
@@ -348,7 +420,7 @@ def _inspect_raster(body, suffix, png, simplejpeg):
     return metadata.texts
 
 
-def _pdf_worker(body, available_bytes):
+def _pdf_worker(body, available_bytes, *, jpeg=False):
     """Run only in a resource-limited child; return no extracted input values."""
     import logging
     class RejectRecovery(logging.Handler):
@@ -365,7 +437,7 @@ def _pdf_worker(body, available_bytes):
                                   IndirectObject, NameObject, StreamObject, TextStringObject)
     except ImportError:
         raise _UnsupportedDocument('coverage.pdf_dependency_missing') from None
-    if pypdf.__version__ != '7.1.0':
+    if getattr(pypdf, '__version__', None) != _READERS['pdf']['pypdf']:
         raise _UnsupportedDocument('coverage.pdf_dependency_unqualified')
     stream_limit = min(MAX_BYTES, available_bytes)
     pypdf.overwrite_configuration(
@@ -490,7 +562,11 @@ def _pdf_worker(body, available_bytes):
                             or width * height > MAX_IMAGE_PIXELS):
                         raise _UnsupportedDocument('coverage.image_pixel_limit')
                     if '/DCTDecode' in stream_filters:
-                        for text in _image_text(decoded, '.jpg'):
+                        if not decoded.startswith(b'\xff\xd8'):
+                            raise _UnsupportedDocument('coverage.invalid_image')
+                        if not jpeg:
+                            raise _UnsupportedDocument('coverage.pdf_jpeg_required')
+                        for text in _decode_image(decoded, '.jpg'):
                             add_text(text)
                     elif '/FlateDecode' not in stream_filters and stream_filters:
                         raise _UnsupportedDocument('coverage.pdf_stream_encoding')
@@ -589,14 +665,34 @@ def _pdf_worker(body, available_bytes):
             'decoded_bytes': consumed, 'objects_inspected': len(objects) + len(reader.pages)}
 
 
-def _inspect_pdf(body, available_bytes):
-    """Parser CPU/memory isolation is required, never silently bypassed."""
+def _inspect_pdf(body, available_bytes, artifact_sha256):
+    """Discover nested JPEGs in the bounded PDF parser, never by guessing from raw strings."""
+    if not body.startswith(b'%PDF-'):
+        raise _UnsupportedDocument('coverage.invalid_pdf')
+    _require_reader('pdf', artifact_sha256)
+    started = time.monotonic()
+    try:
+        return _run_pdf(body, available_bytes, PDF_TIMEOUT_SECONDS, jpeg=False)
+    except _UnsupportedDocument as exc:
+        if str(exc) != 'coverage.pdf_jpeg_required':
+            raise
+    remaining = PDF_TIMEOUT_SECONDS - (time.monotonic() - started)
+    if remaining <= 0:
+        raise _UnsupportedDocument('coverage.pdf_worker_timeout')
+    _require_reader('jpeg', artifact_sha256)
+    _require_reader('pdf', artifact_sha256)
+    return _run_pdf(body, available_bytes, remaining, jpeg=True)
+
+
+def _run_pdf(body, available_bytes, timeout, *, jpeg):
+    # Static launcher only. No approval CLI switch, user code or file contents in argv.
+    worker_entry = "import runpy,sys; runpy.run_path(sys.argv[1])['_pdf_worker_main']"
+    worker_entry += '(jpeg=True)' if jpeg else '(jpeg=False)'
     try:
         worker = subprocess.run([sys.executable, '-I', '-B', *(['-X', 'utf8'] if sys.platform == 'win32' else []),
-                                 str(Path(__file__).resolve()),
-                                 '--bounded-pdf-worker', str(available_bytes)], input=body,
+                                 '-c', worker_entry, str(Path(__file__).resolve()), str(available_bytes)], input=body,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                timeout=PDF_TIMEOUT_SECONDS, check=False)
+                                timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         raise _UnsupportedDocument('coverage.pdf_worker_timeout') from None
     except OSError:
@@ -607,14 +703,33 @@ def _inspect_pdf(body, available_bytes):
         raise _UnsupportedDocument('coverage.pdf_worker_resource_or_parse_failure')
     try:
         report = json.loads(worker.stdout)
-    except (ValueError, UnicodeError):
+    except (ValueError, RecursionError):
         raise _UnsupportedDocument('coverage.pdf_worker_protocol') from None
-    if 'error' in report:
-        raise _UnsupportedDocument(report['error'])
+    if type(report) is dict and set(report) == {'error'}:
+        code = report['error']
+        if type(code) is str and re.fullmatch(r'coverage\.[a-z_]{1,64}', code):
+            raise _UnsupportedDocument(code)
+    if (type(report) is not dict or set(report) != {'decoded_bytes', 'objects_inspected', 'complete', 'findings'}
+            or type(report['complete']) is not bool or type(report['findings']) is not list
+            or len(report['findings']) > MAX_FINDINGS
+            or type(report['decoded_bytes']) is not int or not 0 <= report['decoded_bytes'] <= available_bytes
+            or type(report['objects_inspected']) is not int
+            or not 0 < report['objects_inspected'] <= MAX_PDF_OBJECTS + MAX_PDF_PAGES):
+        raise _UnsupportedDocument('coverage.pdf_worker_protocol')
+    for row in report['findings']:
+        if (type(row) is not dict or set(row) != {'rule_id', 'category', 'location'}
+                or type(row['rule_id']) is not str or not re.fullmatch(r'[a-z_]+\.[a-z_0-9]+', row['rule_id'])
+                or row['category'] not in ('CREDENTIAL', 'PII', 'PCI', 'PHI', 'COVERAGE')
+                or type(row['location']) is not dict
+                or set(row['location']) - {'member_indices', 'line'}
+                or type(row['location'].get('line', 1)) is not int
+                or type(row['location'].get('member_indices')) is not list
+                or not all(type(index) is int and index >= 0 for index in row['location']['member_indices'])):
+            raise _UnsupportedDocument('coverage.pdf_worker_protocol')
     return report
 
 
-def _pdf_worker_main():
+def _pdf_worker_main(*, jpeg):
     try:
         import resource
         # Keep native array libraries within this child's existing resource limits.
@@ -643,7 +758,7 @@ def _pdf_worker_main():
         body = sys.stdin.buffer.read(MAX_BYTES + 1)
         if len(body) > MAX_BYTES:
             raise _UnsupportedDocument('coverage.byte_or_depth_limit')
-        report = _pdf_worker(body, available)
+        report = _pdf_worker(body, available, jpeg=jpeg)
     except _UnsupportedDocument as error:
         report = {'error': str(error)}
     except (ImportError, OSError):
@@ -826,7 +941,7 @@ def scan_bytes(data, filename):
             for comment in re.findall(rb'(?m)^[ \t]*%[^\r\n]*', body):
                 signals(comment.decode('latin-1'), location)
             try:
-                report = _inspect_pdf(body, MAX_TOTAL_BYTES - budget['bytes'])
+                report = _inspect_pdf(body, MAX_TOTAL_BYTES - budget['bytes'], result['artifact_sha256'])
                 budget['bytes'] += report['decoded_bytes']
                 result['coverage']['objects_inspected'] += report['objects_inspected']
                 if not report['complete']:
@@ -839,7 +954,7 @@ def scan_bytes(data, filename):
             return
         if office_media and suffix in ('.png', '.jpg', '.jpeg'):
             try:
-                for text in _image_text(body, suffix):
+                for text in _image_text(body, suffix, artifact_sha256=result['artifact_sha256']):
                     budget['bytes'] += len(text.encode('utf-8'))
                     if budget['bytes'] > MAX_TOTAL_BYTES:
                         raise _UnsupportedDocument('coverage.byte_or_depth_limit')
@@ -855,6 +970,7 @@ def scan_bytes(data, filename):
                                    '.pptx': 'ppt/presentation.xml'}.get(suffix)
                     if office_root and not {'[Content_Types].xml', '_rels/.rels', office_root}.issubset(archive.namelist()):
                         finding('coverage.invalid_office_package', 'COVERAGE', location, unsupported=True)
+                        office_root = None
                     if len({info.filename for info in members}) != len(members):
                         finding('coverage.duplicate_archive_member', 'COVERAGE', location, unsupported=True)
                     # ZipFile accepts self-extracting prefixes and trailing data.
@@ -1004,4 +1120,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    raise SystemExit(_pdf_worker_main() if len(sys.argv) == 3 and sys.argv[1] == '--bounded-pdf-worker' else main())
+    raise SystemExit(main())

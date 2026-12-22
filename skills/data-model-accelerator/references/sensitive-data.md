@@ -64,3 +64,17 @@ fingerprint from the assessment only after reviewing that exact expression. Run
 `personal_data.py assess --register register.json --outputs outputs.json --output new-report.json`
 to obtain the value-free impact report. A `clear` report is limited to the supplied
 outputs and declared policies; it is not a warehouse-wide privacy certification.
+
+## Optional document readers
+
+Keep the interview, onboarding and ordinary delivery steps free of reader prompts. Use the existing bounded scan. When a required scan reports a reader hold, tell the user which check needs help, offer an existing approved runtime or a scoped installation, and let them defer. For example, “This workbook includes a PNG. I need PyPNG to check the embedded image before sharing it. I can use an approved private environment or leave this file on hold.” Follow [dependency vetting](dependency-vetting.md) before any acquisition, installation or use. No commands, credentials or technical setup for the user.
+
+| Finding | Reader for this scan |
+| --- | --- |
+| `coverage.pdf_review_required` | pypdf for PDF text and metadata |
+| `coverage.png_review_required` | PyPNG for an embedded PNG |
+| `coverage.jpeg_review_required` | simplejpeg and NumPy for an embedded JPEG, including a PDF image |
+
+Use the protected DMA host. The standalone scanner has no approval switch. Wrap the selected operation with `sensitive_data.document_review(host, context_sha256=...)` in the same process. The context binds the project, runtime, operating system, privileges and task. On actual format detection, `host.reader_packages(need)` receives just the context, whole-artifact digest, purpose, action and pinned versions. It returns the matching reviewed package records from the protected provider. This lookup must never install or import anything. The provider verifies that this exact artifact and reader are needed for the authorized operation before attesting via `dependency_need(scope)`.
+
+If a reader is unavailable, the host may use `sensitive_data.reader_preflight(kind, host=..., context_sha256=..., artifact_sha256=..., action=...)` with the detected kind (`pdf`, `png` or `jpeg`). Bind each separate `acquire` or `install` review to the same artifact. Neither a preflight nor a finding authorizes execution. Use only the independently approved host operation on the reviewed bytes. Then rescan the original artifact with fresh import checks. Use an isolated interpreter with no unreviewed startup hooks or package paths, including for the resource-limited PDF child. Keep the disclosure held if evidence, approval, the required runtime or complete coverage is missing.

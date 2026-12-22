@@ -258,12 +258,11 @@ also need the private path-bearing report of explicitly supplied installations.
 
 ### Optional full validation environment
 
-For the complete local regression suite, create a separate Python 3.12 environment and install the pinned development requirements. Hex schema validation also needs an explicit publisher download; it is not bundled or downloaded by the parser:
+Routine modeling work does not require a maintainer test environment. For development and metadata checks, use the smaller `requirements-dev.txt` profile. Only select `requirements-qualification.txt` for an approved full regression run that needs native local dbt, BI simulations and rich-document fixtures. Follow the [maintainer setup](../CONTRIBUTING.md#run-checks) for dependency review, exact artifacts and separate isolated Python 3.12 environments.
+
+Once the full profile and Hex schema download are approved, run the following checks in that environment.
 
 ```sh
-python3.12 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements-dev.txt
 python skills/data-model-accelerator/scripts/bootstrap_hex_schema.py
 python -m pip check
 python -m unittest discover -s tests -q

@@ -88,6 +88,16 @@ def _query(callback, binding):
         raise Hold('dependency_review_unavailable') from None
 
 
+def check_approval(scope_sha256, review_sha256, grant):
+    """Validate a protected provider's authorization for one exact reviewed scope."""
+    _need(_pin(scope_sha256) and _pin(review_sha256), 'dependency_approval_required')
+    binding = dict(scope_sha256=scope_sha256, review_sha256=review_sha256)
+    _need(type(grant) is dict and grant.get('decision') == 'approved'
+          and all(grant.get(k) == v for k, v in binding.items())
+          and type(grant.get('reference')) is str and grant['reference'].strip()
+          and _date(grant.get('expires_at')) > datetime.now(timezone.utc), 'dependency_approval_required')
+
+
 def _authorize(scope, host, pins):
     frozen = json.dumps(scope, allow_nan=False)
     key = digest(scope)
@@ -98,10 +108,7 @@ def _authorize(scope, host, pins):
         observed = _query(host.measured_dependencies, json.loads(frozen))
         _need(type(observed) is list and observed == pins, 'dependency_bytes_changed')
     grant = _query(host.authorize_dependency, dict(binding))
-    _need(type(grant) is dict and grant.get('decision') == 'approved'
-          and all(grant.get(k) == v for k, v in binding.items())
-          and type(grant.get('reference')) is str and grant['reference'].strip()
-          and _date(grant.get('expires_at')) > datetime.now(timezone.utc), 'dependency_approval_required')
+    check_approval(key, review_id, grant)
     _need(digest(scope) == key and check_review(key, review) == review_id, 'dependency_review_changed')
     return dict(binding, approval_sha256=digest(grant))
 
@@ -119,7 +126,41 @@ def reviewed_runtime(profile, operator, *, purpose):
     return _authorize(scope, operator, pins)
 
 
-def preflight(scope, host=None):
+# These are optional capabilities, never setup prerequisites. NumPy also
+# supports approved analytical workloads independently of document scanning.
+_READER_USES = {
+    'disclosure-pdf': {'pypdf'},
+    'disclosure-png': {'pypng'},
+    'disclosure-jpeg': {'simplejpeg', 'numpy'},
+    'training-guide': {'pypdf'},
+}
+_READERS = set().union(*_READER_USES.values())
+
+
+def _check_need(scope, host, required_purpose):
+    names = [item['name'].casefold() for item in scope['packages']]
+    affected = _READERS.intersection(names)
+    if not affected:
+        _need(required_purpose is None, 'optional_dependency_not_requested')
+        return
+    # Only the protected provider can attest to the selected work. The
+    # engagement, available packages and a valid review alone cannot do it.
+    callback = getattr(host, 'dependency_need', None)
+    reason = 'optional_dependency_not_requested'
+    _need(callable(callback), reason)
+    key = digest(scope)
+    need = _query(callback, json.loads(json.dumps(scope)))
+    _need(type(need) is dict and need.get('scope_sha256') == key and digest(scope) == key, reason)
+    purpose = need.get('purpose')
+    _need(required_purpose is None or purpose == required_purpose, reason)
+    if purpose == 'numeric-analysis':
+        _need(affected == {'numpy'} and names.count('numpy') == 1, reason)
+    else:
+        _need(type(purpose) is str and _READER_USES.get(purpose) == set(names)
+              and len(names) == len(set(names)), reason)
+
+
+def preflight(scope, host=None, *, required_purpose=None):
     """Call only from trusted host code. The returned receipt never runs a tool."""
     result = dict(status='held', execution_authorized=False, installs_dependencies=False)
     try:
@@ -127,6 +168,7 @@ def preflight(scope, host=None):
         result['scope_sha256'] = digest(scope)
         if host is None:
             raise Hold('dependency_review_required')
+        _check_need(scope, host, required_purpose)
         # Declarations and requests to acquire precede local bytes.
         if scope['action'] in ('add', 'update', 'acquire'):
             pins = None

@@ -15,11 +15,6 @@ from pathlib import Path
 import re
 from urllib.parse import quote, urlparse
 
-import pypdf
-from pypdf import PdfWriter
-from pypdf.annotations import Link
-from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, StreamObject
-
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent.parent
@@ -149,6 +144,7 @@ def asset(path, expected):
 
 
 def dictionary(**fields):
+    from pypdf.generic import DictionaryObject, NameObject, NumberObject
     result = DictionaryObject()
     for key, value in fields.items():
         if isinstance(value, str):
@@ -160,6 +156,7 @@ def dictionary(**fields):
 
 
 def stream(writer, data, **fields):
+    from pypdf.generic import StreamObject
     obj = StreamObject()
     obj.set_data(data)
     obj.update(dictionary(**fields))
@@ -168,6 +165,7 @@ def stream(writer, data, **fields):
 
 def embed_font(writer, name):
     """Read only the reviewed Latin fonts' format-4 cmap and 1000-unit advances."""
+    from pypdf.generic import ArrayObject, NumberObject
     filename, digest = FONTS[name]
     data = asset("assets/fonts/" + filename, digest)
 
@@ -245,6 +243,7 @@ class Guide:
     """Letter pages with a fixed 504-point text column. All source text is encoded as PDF hex."""
 
     def __init__(self, lessons):
+        from pypdf import PdfWriter
         self.writer = PdfWriter()
         self.writer.add_metadata({"/Title": "Data Model Accelerator — Learning Guide", "/Author": "Omni"})
         self.lessons = lessons
@@ -272,6 +271,7 @@ class Guide:
         if x+width > 558.01:
             raise ValueError(f"Wrap text for print on page {self.index+1}")
         if url:
+            from pypdf.annotations import Link
             color = DEEP
             self.fill(x, y-1.6, width, .6, color)
             target = {"target_page_index": self.targets[url]} if url.startswith("#") else {"url": url}
@@ -288,6 +288,7 @@ class Guide:
         if self.index >= 0:
             if self.y < 46:
                 raise ValueError(f"Review layout on page {self.index+1} ({self.y:.1f}pt remaining)")
+            from pypdf.generic import NameObject
             page = self.pages[self.index]
             page[NameObject("/Contents")] = stream(self.writer, "\n".join(self.ops).encode("ascii"))
             page[NameObject("/Resources")] = self.resources
@@ -429,6 +430,7 @@ class Guide:
 
 
 def build_pdf():
+    import pypdf
     if pypdf.__version__ != "7.1.0":
         raise ValueError("Use the reviewed PDF writer in requirements-build.txt.")
     if [f.name[:2] for f in FILES] != [f"0{i}" for i in range(1, 7)]:

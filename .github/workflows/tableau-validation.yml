@@ -8,10 +8,27 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  approval-source:
+    name: Verify tableau-validation approval source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Reject approval records outside the admin-managed environment
+        env:
+          SHADOWED: ${{ vars.DMA_OPTIONAL_CI_REVIEWS != '' }}
+        run: test "${SHADOWED,,}" = false
   tableau:
+    needs: approval-source
+    if: ${{ !cancelled() }}
+    environment:
+      name: dma-optional-ci
+      deployment: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Require an unambiguous approval source
+        if: needs.approval-source.result != 'success'
+        run: exit 1
       - name: Check out source without persisted credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -20,6 +37,7 @@ jobs:
         uses: ./.github/actions/setup-ci
         with:
           requirements: .github/requirements/tableau.txt
+          optional-reviews: ${{ vars.DMA_OPTIONAL_CI_REVIEWS }}
       - run: python skills/data-model-accelerator/scripts/bootstrap_hex_schema.py
       - run: python -m unittest discover -s tests -v
       - run: python skills/data-model-accelerator/scripts/run_tableau_omni_e2e.py --output "$RUNNER_TEMP/tableau-e2e"

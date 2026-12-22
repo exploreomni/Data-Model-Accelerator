@@ -5,6 +5,10 @@ inputs:
     description: Hash-locked requirement file, relative to the checkout; empty for core-only tests.
     required: false
     default: ''
+  optional-reviews:
+    description: Scoped review records from the CI approval environment.
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -21,6 +25,13 @@ runs:
     - name: Verify dependency locks match their inputs
       shell: bash
       run: python .github/scripts/update_locks.py --check
+    - name: Require scoped approval for optional hosted dependencies
+      if: inputs.requirements != ''
+      shell: bash
+      env:
+        CI_REQUIREMENTS: ${{ inputs.requirements }}
+        OPTIONAL_CI_REVIEWS: ${{ inputs.optional-reviews }}
+      run: python -I -S -B .github/scripts/optional_ci.py --check
     - name: Install the reviewed package installer
       shell: bash
       run: |

@@ -173,9 +173,22 @@ def _native_omni_artifact(path):
     return path.suffix.lower() in {'.view', '.topic'} or path.name in {'model', 'relationships'}
 
 
+def _check_reader_holds(report):
+    """Explain a held disclosure without exposing filenames or document content."""
+    labels = {'coverage.pdf_review_required': 'PDF',
+              'coverage.png_review_required': 'PNG',
+              'coverage.jpeg_review_required': 'JPEG'}
+    needed = sorted({labels[row['rule_id']] for row in report['findings'] if row['rule_id'] in labels})
+    if needed:
+        raise ValueError('Sharing is on hold. The ' + ' and '.join(needed)
+                         + ' check needs an approved reader. Use an approved private environment '
+                         'or leave this file on hold. Installing a reader requires separate approval.')
+
+
 def _check_disclosure_bytes(content, filename):
     from sensitive_data import scan_bytes
     report = scan_bytes(content, filename)
+    _check_reader_holds(report)
     require(report['status'] == 'clear',
             'Disclosure scan blocked ' + filename + ': ' + report['status'] +
             '. Inspect value-free scan findings in the approved environment; do not rewrite source logic to hide a finding.')
@@ -200,6 +213,7 @@ def _check_share_policy(state, review, selected, data, audience):
     require(isinstance(classifications, dict), 'Artifact classifications required')
     for artifact in selected:
         report = scan_bytes(artifact['content'], artifact['path'])
+        _check_reader_holds(report)
         decision = evaluate_disclosure(classifications.get(artifact['id']), contract.get('policy'), 'share', report)
         require(decision['allowed'], 'Artifact disclosure policy is unresolved or denied')
     projected = _json_bytes(data)

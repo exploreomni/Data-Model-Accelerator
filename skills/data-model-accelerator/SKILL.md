@@ -489,8 +489,10 @@ filesystem copy does not establish cloud synchronization.
 Large simple-layout packages automatically use linked offline review pages under
 the design folder instead of repeating all code and diagrams inside Start Here.
 The finalizer retains the same selected-file, classification and integrity checks.
-Register supported Excel, Word and PDF files as dictionary/documentation; use the
-qualified rich-document scanner dependencies in `scripts/requirements-documents.txt`.
+Register supported Excel, Word and PDF files as dictionary/documentation.
+Only if the [disclosure scan](references/sensitive-data.md#optional-document-readers)
+identifies an embedded image or PDF, request the exact reader and scoped approval.
+Never install the whole qualification list in `scripts/requirements-documents.txt`.
 Do not invent a separate exporter or rewrite business SQL merely to silence a
 disclosure finding. Unsupported document content requires a supported export or
 an explicit unresolved finding, not a clean-scan claim.
