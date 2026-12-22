@@ -77,7 +77,7 @@ class _UnsupportedDocument(ValueError):
 # artifact. There is no persistent switch, environment variable or CLI grant.
 _REVIEW = ContextVar('document_review', default=None)
 _READERS = {
-    'pdf': {'pypdf': '7.1.0'},
+    'pdf': {'pypdf': '7.2.0'},
     'png': {'pypng': '0.20220715.0'},
     'jpeg': {'simplejpeg': '1.10.1', 'numpy': '2.5.5'},
 }

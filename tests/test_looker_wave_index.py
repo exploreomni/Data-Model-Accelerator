@@ -186,6 +186,24 @@ class Index(unittest.TestCase):
         op.edit = drift
         self.assertEqual(H.run(p,data,op)['finding'],'wave.looker_inventory_changed')
 
+    def test_failed_refresh_revokes_previous_generation_until_verified(self):
+        plan, data = portfolio(3)
+        op = Manifest(plan)
+        impact = dict(global_impact=False, additions_only=False, fields=[], topics=[],
+                      views=['base'], relationships=[], routes=[])
+        self.assertEqual(H.run(plan, data, op)['status'], 'regression_verified')
+        generation = op.wave_index._generation
+        self.assertEqual(op.wave_index.lookup(generation, impact), {'one'})
+        op.reads.clear()
+        op.edit = lambda page: page.update(complete=False)
+        self.assertEqual(H.run(plan, data, op)['status'], 'blocked')
+        with self.assertRaisesRegex(ValueError, 'manifest_generation_changed'):
+            op.wave_index.lookup(generation, impact)
+        op.edit = lambda page: None
+        self.assertEqual(H.run(plan, data, op)['status'], 'regression_verified')
+        self.assertEqual(op.wave_index.lookup(op.wave_index._generation, impact), {'one'})
+        self.assertEqual(op.reads, [])
+
     def test_cache_cannot_authorize_a_false_exclusion_or_expand_a_label(self):
         p,data = portfolio(3)
         op = Manifest(p)

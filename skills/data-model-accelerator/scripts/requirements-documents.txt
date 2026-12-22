@@ -1,6 +1,6 @@
 # Aggregate pins for approved full qualification only. Never install this entire
 # list during setup or to inspect one file. Use the required reader profile.
-pypdf==7.1.0
+pypdf==7.2.0
 pypng==0.20220715.0
 simplejpeg==1.10.1
 numpy==2.5.5

@@ -361,6 +361,78 @@ class InterviewTests(unittest.TestCase):
             self.assertFalse(result['agents_dispatched'] or result['created_project'])
         self.assertFalse(list(self.folder.rglob('*.xlsx')))
 
+    def test_handled_tracker_resumes_required_question_only_for_the_same_choice(self):
+        data = self.accounts()
+        self.confirm(data)
+        preferences = self.report(data)['interview']['configuration']['preferences']
+        for action in ('create', 'use_existing'):
+            data['configuration'] = dict(preferences, template=action, browser_qa='skip')
+            initial = self.report(data)
+            self.assertEqual(initial['message'], initial['interview']['configuration']['template_next'])
+            data['configuration']['template_handled'] = action
+            resumed = self.report(data, role='oaa')
+            opt = resumed['interview']['configuration']
+            self.assertEqual(resumed['message'], resumed['interview']['message'])
+            self.assertNotIn('template_next', opt)
+            self.assertFalse(opt['authorizes_read'] or opt['authorizes_write'] or opt['starts_work'])
+            data['configuration']['template'] = 'create' if action == 'use_existing' else 'use_existing'
+            changed = self.report(data)['interview']['configuration']
+            self.assertIn('template_next', changed)
+            self.assertNotIn('template_handled', changed['preferences'])
+
+    def test_selected_scope_changes_refresh_reads_without_repeating_preferences(self):
+        for platform in S.BI_SOURCES:
+            with self.subTest(platform=platform):
+                data = dict(self.accounts(), selection='selected', scope_sha256='a'*64)
+                if platform == 'sigma':
+                    data['workflow'] = 'redesign'
+                data['source']['accounts'][0]['platform'] = platform
+                def ask():
+                    return S.migration_interview(platform, data, (), (), 'auto', {}, guided=True)[0]
+                def approve():
+                    q = ask()
+                    for side in ('source', 'omni'):
+                        key = side + '-read'
+                        data[side]['consent'] = {key:q['operations'][key]['consent_key']}
+                        data[side]['accounts'][0]['identity'] = 'verified'
+                approve()
+                initial = ask()
+                self.assertEqual(initial['step'], 'scope')
+                data['configuration'] = dict(initial['configuration']['preferences'], browser_qa='skip',
+                                             template_handled='note')
+                self.assertNotIn('template_note', ask()['configuration'])
+                data['scope_sha256'] = 'b'*64
+                changed = ask()
+                self.assertEqual(set(changed['confirm']), {'source-read', 'omni-read'})
+                self.assertFalse(changed['authorizes_read'] or changed['authorizes_write'])
+                approve()
+                self.assertEqual(ask()['configuration']['preferences'], data['configuration'])
+                data['scope_sha256'] = 'invalid'
+                with self.assertRaises(ValueError):
+                    ask()
+
+    def test_explicit_regular_workflow_preserves_selection_without_starting_a_pilot(self):
+        for workflow in ('redesign', 'importer'):
+            for role in self.entries:
+                data = dict(self.accounts(), selection='selected', scope_sha256='f'*64, workflow=workflow)
+                self.confirm(data)
+                result = self.report(data, role=role)
+                interview = result['interview']
+                self.assertNotIn('guide', interview)
+                self.assertIn('selected report', interview['message'])
+                self.assertFalse(interview['authorizes_read'] or result['agents_dispatched'])
+                data['workflow'] = 'importer' if workflow == 'redesign' else 'redesign'
+                self.assertIn('confirm', self.report(data, role=role)['interview'])
+                data.pop('scope_sha256')
+                self.report(data, role=role, expected=2)
+        for platform in ('lightdash', 'Example Suite'):
+            result = S.migration_interview(platform, dict(selection='selected', scope_sha256='f'*64,
+                                          workflow='redesign'), (), (), 'auto', {}, guided=True)[0]
+            self.assertEqual(result['step'], 'inspect_tools')
+            self.assertNotIn('pilot', result)
+        self.report(dict(selection='selected', scope_sha256='f'*64), expected=2)
+        self.report(dict(workflow='unsupported'), expected=2)
+
     def test_configuration_is_scoped_and_redacted(self):
         data = self.accounts()
         self.confirm(data)

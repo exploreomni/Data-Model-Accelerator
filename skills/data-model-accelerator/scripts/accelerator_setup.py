@@ -108,12 +108,20 @@ def _root(value):
     return path
 
 
-def _read(path, info, limit=MAX_FILE):
+def _read(path, info, limit=MAX_FILE, *, parent=None):
     if not info or not stat.S_ISREG(info.st_mode) or info.st_size > limit or info.st_nlink > 1:
         raise ValueError('unsafe or oversized file')
     win = _windows()
     if win:
-        raw = win.read_path(path, limit)
+        if parent is None:
+            raw = win.read_path(path, limit)
+        else:
+            # The scan holds this directory open through the read. Revalidate
+            # the leaf and use the same bounded child reader as read_path.
+            checked = win.canonical_path(path)
+            if checked.parent != parent.path:
+                raise ValueError('unexpected directory')
+            raw = win.read(parent, checked.name, limit)
         current = _stat(path)
         if (not current or len(raw) != info.st_size or not os.path.samestat(info, current)
                 or info.st_mtime_ns != current.st_mtime_ns):
@@ -160,7 +168,7 @@ def _files(root, names):
                 raise ValueError('depth limit')
             win = _windows()
             pin = win.pinned_directory(folder) if win else nullcontext()
-            with pin, os.scandir(folder) as entries:
+            with pin as parent, os.scandir(folder) as entries:
                 for entry in entries:
                     budget -= 1
                     if budget < 0:
@@ -178,7 +186,7 @@ def _files(root, names):
                     if stat.S_ISDIR(info.st_mode):
                         pending.append((path, depth + 1))
                     else:
-                        yield path, info
+                        yield path, info, parent
 
 
 def _protocol(raw):
@@ -196,12 +204,12 @@ def _snapshot(root, main):
     required = {main + '/' + key for key in REQUIRED[main]} | {name + '/SKILL.md' for name in names}
     hashes, invalid, protocol = {}, [], None
     remaining = MAX_BYTES
-    for path, info in _files(root, names):
+    for path, info, parent in _files(root, names):
         key = path.relative_to(root).as_posix()
         remaining -= info.st_size
         if remaining < 0:
             raise ValueError('byte limit')
-        raw = _read(path, info)
+        raw = _read(path, info, parent=parent)
         hashes[key] = hashlib.sha256(raw).hexdigest()
         if key in required and raw.strip():
             required.remove(key)
@@ -252,7 +260,38 @@ def _revision(root):
         return None
 
 
-def _inspect(main, supplied, references):
+def _stage_comparison(roots, references):
+    """Compare only known DMA stages, as data, during installation review."""
+    def snapshot(root):
+        stages = {name: {} for name in DMA_OPTIONAL}
+        remaining = MAX_BYTES
+        for path, info, parent in _files(root, DMA_OPTIONAL):
+            remaining -= info.st_size
+            if remaining < 0:
+                raise ValueError('byte limit')
+            name = path.relative_to(root).parts[0]
+            raw = _read(path, info, parent=parent)
+            key = path.relative_to(root / name).as_posix()
+            if key == 'SKILL.md' and not raw.strip():
+                continue
+            stages[name][key] = hashlib.sha256(raw).digest()
+        return stages
+
+    installed = [snapshot(root) for root in roots]
+    reviewed = [snapshot(path) for path in references]
+    result = {}
+    for name in DMA_OPTIONAL:
+        reference = reviewed[0][name]
+        if 'SKILL.md' not in reference or any(row[name] != reference for row in reviewed[1:]):
+            result[name] = 'unverified'
+        elif not any(row[name] for row in installed):
+            result[name] = 'missing'
+        else:
+            result[name] = 'match' if all(row[name] == reference for row in installed) else 'different'
+    return result
+
+
+def _inspect(main, supplied, references, *, compare_stages=False):
     result = dict(skill=main, root=None, revision=None, version=None, start_protocol=None, identity_sha256=None,
                   missing=[], changed=[], extra=[], invalid=[], optional_skills={}, duplicates=[],
                   comparison='unknown', status='missing')
@@ -265,9 +304,12 @@ def _inspect(main, supplied, references):
         info, files = _snapshot(roots[0], main)
         result.update(info)
         result['revision'] = _revision(roots[0])
-        # Both releases must carry the exact same first-party startup code.
-        result['entry_hashes'] = [files.get(main + '/scripts/' + f)
-                                  for f in ('accelerator_start.py', 'accelerator_setup.py', 'dependency_review.py')]
+        # A joint interview must interpret corrections and handoffs identically.
+        # Compare only the shared contract, using hashes from this inspection.
+        result['entry_hashes'] = [files.get(main + '/' + f) for f in (
+            'scripts/accelerator_start.py', 'scripts/accelerator_setup.py', 'scripts/dependency_review.py',
+            'scripts/interview_decisions.py', 'scripts/interview_draft.py',
+            'references/interview-decisions.md', 'references/dependency-vetting.md')]
         # Compare the migration setup pair separately. Other workflows and
         # pinned projects don't acquire a new credential prerequisite.
         result['profile_hashes'] = [files.get(main + '/' + name)
@@ -298,6 +340,8 @@ def _inspect(main, supplied, references):
                 other, alternate = _snapshot(path, main)
                 if verified != alternate or _version_differs(reference, other):
                     raise ValueError('conflicting references')
+            if compare_stages and main == DMA:
+                result['stage_comparison'] = _stage_comparison(roots, expected)
             missing = sorted(set(info['missing']) | (verified.keys() - files.keys()))
             extra = sorted(files.keys() - verified.keys())
             changed = sorted(key for key in files.keys() & verified.keys() if files[key] != verified[key])
@@ -350,7 +394,8 @@ def _version_differs(left, right):
     return None not in (left['version'], right['version']) and left['version'] != right['version']
 
 
-def inspect_setup(skills_root, *, companion_root=None, reference_root=None, companion_reference_root=None, host='unknown'):
+def inspect_setup(skills_root, *, companion_root=None, reference_root=None, companion_reference_root=None,
+                  host='unknown', compare_stages=False):
     """Report local availability only. A supplied reference is a comparison, never an update."""
     roots = [skills_root] + ([companion_root] if companion_root is not None else [])
     references = [path for path in (reference_root, companion_reference_root) if path is not None]
@@ -359,7 +404,7 @@ def inspect_setup(skills_root, *, companion_root=None, reference_root=None, comp
                   dependency_policy=dict(rule=DEPENDENCY_RULE, review='required_before_use',
                                          execution_authorized=False, install_authorized=False))
     for key, main in (('oaa', OAA), ('dma', DMA)):
-        row = _inspect(main, roots, references)
+        row = _inspect(main, roots, references, compare_stages=compare_stages)
         row['recovery'] = RECOVERY[row['status']]
         result[key] = row
     result['pair'] = 'unavailable'
@@ -732,7 +777,8 @@ def _sigma_next(report, result, question):
 
 def _migration_preferences(value):
     """Only short choices can cross hosts. Browser handles, scope data and grants stay with the host."""
-    if (not isinstance(value, dict) or value.keys() - {'key', 'browser_qa', 'template'}
+    if (not isinstance(value, dict) or value.keys() - {'key', 'browser_qa', 'template', 'template_handled'}
+            or ('template_handled' in value and value['template_handled'] not in ('create', 'use_existing', 'note'))
             or ('browser_qa' in value and value['browser_qa'] not in ('setup', 'existing', 'skip', 'unavailable'))
             or ('template' in value and value['template'] not in ('create', 'use_existing', 'continue'))
             or (value and (not isinstance(value.get('key'), str)
@@ -770,12 +816,17 @@ def _migration_configuration(result, saved, route, overrides, single, account_pi
         qa['next_action'] = 'Continue with authorized evidence. Keep unobserved browser checks unverified.'
     plan = dict(preferences=choices, qa_handoff=qa, authorizes_read=False, authorizes_write=False,
                 starts_work=False, template=tracker)
-    if tracker == 'create':
+    # Suppress only the follow-up already answered for this account pair.
+    # A reminder is never a grant or evidence of a completed inventory.
+    handled = choices.get('template_handled')
+    if handled != (tracker or 'note'):
+        choices.pop('template_handled', None)
+    if tracker == 'create' and handled != tracker:
         plan['template_next'] = ('May I use the selected report’s metadata to prefill the Excel template?'
                                  if single else
                                  f'Which {platform} folder or reports should I include? I’ll confirm the scope '
                                  'with you before reading the inventory.')
-    elif tracker == 'use_existing':
+    elif tracker == 'use_existing' and handled != tracker:
         plan['template_next'] = ('Which tracker should I use? I’ll review the column mapping with you '
                                  'before matching it to the approved inventory.')
     if browser is None:
@@ -790,7 +841,7 @@ def _migration_configuration(result, saved, route, overrides, single, account_pi
             message=f'Would you like me to prefill an Excel migration template with your {platform} reports? '
                     'You can set priorities, name owners and add business context in the yellow cells.',
             choices={'create': 'Prefill the template', 'use_existing': 'Use my tracker', 'continue': 'Continue without one'})
-    if single and tracker is None and browser is not None:
+    if single and tracker is None and browser is not None and handled != 'note':
         plan['template_note'] = ('I can also prefill an optional Excel template for priorities and business '
                                  'context. We can keep this to one report.')
     return plan
@@ -846,15 +897,36 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
     guided = guided and intent == 'migration'
     if connections is None:
         connections = {}
-    sigma = guided and platform == 'sigma'
     configuration = guided and platform in BI_SOURCES
+    selectable = configuration or (guided and platform == 'other')
+    # Only an explicit choice can opt out of the source's preservation
+    # interview. This changes the question, never the execution route.
+    workflow = None
+    scope = None
+    if selectable and isinstance(connections, dict):
+        connections = dict(connections)
+        if 'workflow' in connections:
+            workflow = connections.pop('workflow')
+            if workflow not in ('redesign', 'importer'):
+                raise ValueError('invalid migration workflow')
+        if 'scope_sha256' in connections:
+            scope = connections.pop('scope_sha256')
+            if (connections.get('selection') not in ('selected', 'batch')
+                    or not isinstance(scope, str) or not re.fullmatch('[0-9a-f]{64}', scope)):
+                raise ValueError('invalid migration scope')
+        if workflow and connections.get('selection') in ('selected', 'batch') and scope is None:
+            raise ValueError('bind the selected scope')
+        if workflow or scope:
+            scope = hashlib.sha256(json.dumps([workflow, scope, connections.get('selection'),
+                                               source if platform == 'other' else platform]).encode()).hexdigest()
+    sigma = guided and platform == 'sigma' and not workflow
     preferences = {}
     if configuration and isinstance(connections, dict) and 'configuration' in connections:
         connections = dict(connections)
         preferences = _migration_preferences(connections.pop('configuration'))
     report = None
     selection = None
-    if configuration and isinstance(connections, dict) and 'selection' in connections:
+    if selectable and isinstance(connections, dict) and 'selection' in connections:
         connections = dict(connections)
         selection = connections.pop('selection')
         if selection not in ('single', 'batch', 'later') and not (selection == 'selected' and not sigma):
@@ -875,13 +947,15 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
     # precedence. Preserve in-progress interviews from earlier clients.
     new_sigma = (sigma and selection is None and not preferences
                  and not any(side.get('consent') for side in connections.values()))
-    if guided and platform == 'lightdash':
+    if guided and platform == 'lightdash' and not workflow:
         result['pilot'] = dict(source='lightdash', read_only=True, guide='references/lightdash-migration.md',
                                stages=['inventory', 'confirmed_scope', 'model_review', 'content_proposal', 'private_review',
                                        'read_only_validation'],
                                target_write_authority=False)
         if not connections and selection is None:
             selection = 'single'
+    if report is not None and scope is not None:
+        raise ValueError('ambiguous migration scope')
     if report is None and (selection == 'single' or new_sigma):
         return dict(result, source=platform, step='choose_report',
                     message=f'Which {SOURCES[platform]} report would you like to move? Share its name or link, '
@@ -906,7 +980,7 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
         if report is not None and inventory is not None:
             inventory = dict(inventory, declined_api=summary['declined_api'])
         choice = _read_choice(key, method, platform, side, inventory, available,
-                              summary['scope_sha256'] if report is not None else None,
+                              summary['scope_sha256'] if report is not None else scope,
                               observed=observed, environment=environment)
         pin = choice.pop('account_pin', None)
         if key in ('source-read', 'omni-read') and pin:
@@ -939,7 +1013,7 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
                                'When you’re ready, share the name or link of the Sigma report you want to move.')
     elif selection == 'selected' and question['step'] == 'scope':
         question['message'] = 'Keep the review to the selected report and its dependencies.'
-    if platform == 'lightdash' and guided and question['step'] == 'scope' and selection != 'selected':
+    if 'pilot' in result and question['step'] == 'scope' and selection != 'selected':
         question['message'] = 'Which Lightdash project, space or reports should I include in the read-only inventory?'
     if question['step'] == 'prepare_api':
         question['message'] += ' ' + result['execution']['message']

@@ -115,6 +115,9 @@ class LookerWaveIndex:
         return dict(reverse)
 
     def refresh(self, source, plan, inputs_sha256, *, metadata_only, mode):
+        # A failed refresh must invalidate the old lookup immediately. Reuse
+        # unchanged bindings only after the new manifest has been verified.
+        self._generation = None
         start = monotonic()
         target = plan['target']
         wave_id = plan['wave_id']
@@ -149,19 +152,19 @@ class LookerWaveIndex:
                     entry = dict(key=key, bindings=deepcopy(cases[dashboard]),
                                  names=sorted(value['workbook_names']), evidence_sha256=value['evidence_sha256'])
                 entries[doc_id] = entry
-            if reads or entries.keys() != self._entries.keys():
-                self._reverse = self._reverse_map(entries)
-            self._entries, self._scope, self._generation = entries, scope, generation
-        else:
-            self._generation = None
         counters = dict(list_pages=pages, document_reads=reads, index_hits=hits,
-                        refreshed_entries=reads, elapsed_ms=int((monotonic()-start)*1000))
+                        refreshed_entries=reads)
         evidence = digest([fixed, generation, {doc:entry['evidence_sha256'] for doc,entry in entries.items()}])
         witness = dict(target={**target, 'branch_id':None}, revision=fixed['revision'],
                        inputs_sha256=inputs_sha256, generation_sha256=generation,
                        evidence_sha256=evidence, document_reads=reads, index=counters)
         if not metadata_only:
             witness['workbooks'] = {docs[d]['dashboard_id']:list(e['names']) for d,e in entries.items()}
+            if reads or entries.keys() != self._entries.keys():
+                self._reverse = self._reverse_map(entries)
+        counters['elapsed_ms'] = int((monotonic()-start)*1000)
+        if not metadata_only:
+            self._entries, self._scope, self._generation = entries, scope, generation
         return witness
 
     def lookup(self, generation, impact):
