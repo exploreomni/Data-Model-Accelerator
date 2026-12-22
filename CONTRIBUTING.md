@@ -52,10 +52,29 @@ publisher URLs and hashes instead of executing downloader source distributions.
 Keep the `dbt-v2` and `dbt-oss` locks in separate virtual environments from Core.
 The locks target Linux x86_64, not macOS or customer deployment platforms.
 
-To update dependencies, change the owning source requirements, then regenerate
-with Python 3.12 and the exact uv version recorded in
-[the generator](.github/scripts/update_locks.py). Review the package, URL and hash
-changes. Run the advisory audit and existing qualification checks before merging.
+To update dependencies, change the owning source requirements. Resolve on an
+isolated Ubuntu 24.04 x86_64 worker with CPython 3.12 so environment markers
+match CI. Only the universal bootstrap lane is portable. Offline verification
+works without the resolver. The tool is separate from the CI installer.
+
+Follow the [dependency review](skills/data-model-accelerator/references/dependency-vetting.md)
+before acquiring or loading the exact [PyPA pip wheel](https://pypi.org/project/pip/26.3.1/#files)
+pinned in [lock metadata](.github/requirements/lock-metadata.json). Check the
+publisher attestation, bundled components, trust roots and current advisories.
+Use a credential-free worker with network access limited to reviewed publishers.
+After scoped approval, provide the local wheel explicitly.
+
+~~~sh
+python3.12 -I -S -B .github/scripts/update_locks.py --pip-wheel /approved/pip-26.3.1-py3-none-any.whl
+~~~
+
+The generator verifies a private copy before use. The dry run can fetch metadata
+and wheels. It installs nothing. Use one or more `--lane NAME` options for a
+scoped change. Existing transitive pins constrain resolution. If they conflict,
+review and explicitly pin the required changes in the owning inputs. Unchanged
+locks retain their original generator comments and exact approved bytes. New
+selections carry the selected target wheel's SHA-256. Review every package, URL
+and hash change. Run the advisory audit and qualification checks before merging.
 Rebuild both development and qualification when their shared inputs change.
 Keep the development lock free of document readers and simulation-only packages.
 Check the affected deployment and simulation locks when their inputs also change.

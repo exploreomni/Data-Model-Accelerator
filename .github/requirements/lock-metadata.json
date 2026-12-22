@@ -1,14 +1,18 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "python": "3.12",
   "platform": "x86_64-manylinux_2_39",
-  "uv": "0.12.5",
+  "resolver": {
+    "name": "pip",
+    "version": "26.3.1",
+    "wheel_sha256": "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
+  },
   "inputs": {
     ".github/requirements/bootstrap.in": "0b897bd2e718a14e8883d8c162f3f2d97b62dba92d5dbd99d6f71abaa6c7901a",
     ".github/requirements/browser.in": "d3c2cc70762866d4eb1c9b05f3c035943f419f59bd1e0765b8110f20a209f7cd",
     ".github/requirements/native-wheels.json": "ba85395029d58447d062445f0c0ae2eaf82c8b22f671bb458c08594f6b7ccc1b",
     ".github/requirements/security.in": "290f1f3e8f7cd07a09e82bd85a5887d7bae021b81d46619e5b9c37f533f60f07",
-    ".github/scripts/update_locks.py": "772ecf89871c742a41abfafbc715a2ea45b6a7af826835ec8ab6f8bded4c5211",
+    ".github/scripts/update_locks.py": "d6c04e16a8e93987d5f3d9b11c3e2b68ee7cc6f37f1576e737e06e0050c7c018",
     "docs/training/requirements-build.txt": "102962bee8103e29261b3e6307a1ec35de0893c705f13a5ee245021400bba5d6",
     "requirements-dev.txt": "a60aa7df8d64487ca082d12116f9fb15a49f7c077dd94efc43b8f27e67207ee5",
     "requirements-qualification.txt": "1ba31918694bff227df9df0c35b5049aab7a1e577f42d08cdb5ed1217d5fc00d",

@@ -1,6 +1,6 @@
 """Resolve wheel-only CPython 3.12 / Ubuntu 24.04 x86_64 CI requirements.
 
-Run with Python 3.12 and uv 0.12.5. Review changed package versions and hashes
+Use the reviewed pip wheel on the target with Python 3.12. Review changed package versions and hashes
 before committing. --check is offline and detects changed inputs or lockfiles;
 it does not replace pip's dependency, wheel-compatibility or hash verification.
 
@@ -17,21 +17,26 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
-import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import urllib.request
+from urllib.parse import urlsplit
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCKS = ROOT / '.github/requirements'
 SCRIPTS = 'skills/data-model-accelerator/scripts/'
-UV_VERSION = '0.12.5'
+# Maintainer-only resolver. Never import from PATH or the checkout.
+PIP_VERSION = '26.3.1'
+PIP_SHA256 = '5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb'
+RESOLVER = {'name': 'pip', 'version': PIP_VERSION, 'wheel_sha256': PIP_SHA256}
 PYTHON_VERSION = '3.12'
 PLATFORM = 'x86_64-manylinux_2_39'
+NATIVE = {'dbt-v2': 'dbt', 'dbt-oss': 'dbt-oss', 'qualification': 'dbt-core-experimental-parser'}
 LANES = {
     'bootstrap': ['.github/requirements/bootstrap.in'],
     'development': ['requirements-dev.txt'],
@@ -64,14 +69,14 @@ def input_hashes(lanes=None):
         if path in paths:
             return
         paths.add(path)
-        for line in path.read_text().splitlines():
+        for line in path.read_text(encoding='utf-8').splitlines():
             if line.strip().startswith('-r '):
                 visit(path.parent / line.strip()[3:].strip())
 
     for sources in (LANES if lanes is None else lanes).values():
         for source in sources:
             visit(ROOT / source)
-    return {str(path.relative_to(ROOT)): digest(path) for path in sorted(paths)}
+    return {path.relative_to(ROOT).as_posix(): digest(path) for path in sorted(paths)}
 
 
 def check_development_scope(path):
@@ -84,7 +89,10 @@ def check_development_scope(path):
 
 
 def check():
-    metadata = json.loads((LOCKS / 'lock-metadata.json').read_text())
+    metadata = json.loads((LOCKS / 'lock-metadata.json').read_text(encoding='utf-8'))
+    if (metadata.get('schema_version') != 2 or metadata.get('resolver') != RESOLVER
+            or metadata.get('python') != PYTHON_VERSION or metadata.get('platform') != PLATFORM):
+        raise ValueError('Unexpected CI lock generator or target')
     if metadata['inputs'] != input_hashes():
         raise ValueError('CI dependency inputs changed; regenerate and review lockfiles')
     if set(metadata['locks']) != {name + '.txt' for name in LANES}:
@@ -96,10 +104,9 @@ def check():
     print('Verified all CI lock inputs and generated file digests (offline)')
 
 
-def native_constraints():
-    manifest = json.loads((LOCKS / 'native-wheels.json').read_text())
+def native_constraints(packages):
     lines = []
-    for package in manifest['packages']:
+    for package in packages:
         url, checksum = package['wheel_url'], package['wheel_sha256']
         if not re.fullmatch('[0-9a-f]{64}', checksum):
             raise ValueError('Invalid native wheel SHA-256')
@@ -112,11 +119,12 @@ def native_constraints():
     return '\n'.join(lines) + '\n'
 
 
-def verify_native_wheels(directory):
+def verify_native_wheels(directory, packages, target):
     """Verify publisher provenance and wheel identity without executing packages."""
-    manifest = json.loads((LOCKS / 'native-wheels.json').read_text())
 
     def fetch(url, checksum, limit):
+        if not re.fullmatch('[0-9a-f]{64}', checksum):
+            raise ValueError('Invalid publisher SHA-256')
         path = directory / checksum
         if not path.exists() or digest(path) != checksum:
             request = urllib.request.Request(url, headers={'User-Agent': 'dma-ci-locks'})
@@ -134,7 +142,7 @@ def verify_native_wheels(directory):
             raise ValueError('Publisher package SHA-256 mismatch')
         return path
 
-    for package in manifest['packages']:
+    for package in packages:
         if not package['source_url'].startswith('https://files.pythonhosted.org/packages/'):
             raise ValueError('Native source archive must be published by PyPI')
         source = fetch(package['source_url'], package['source_sha256'], 2 * 1024 * 1024)
@@ -143,7 +151,7 @@ def verify_native_wheels(directory):
             if not member.isfile() or member.size > 100_000:
                 raise ValueError('Invalid publisher wheel manifest')
             embedded = json.load(archive.extractfile(member))
-        wheel = embedded['wheels'][manifest['platform']]
+        wheel = embedded['wheels'][target]
         if (embedded['name'] != package['name'] or embedded['version'] != package['version']
                 or embedded['base_url'].rstrip('/') + '/' + wheel['filename'] != package['wheel_url']
                 or wheel['sha256'] != package['wheel_sha256']):
@@ -154,7 +162,6 @@ def verify_native_wheels(directory):
             if len(members) != 1 or members[0].file_size > 1024 * 1024:
                 raise ValueError('Invalid native wheel metadata')
             metadata = Parser().parsestr(archive.read(members[0]).decode('utf-8'))
-        canonical = lambda value: re.sub(r'[-_.]+', '-', value).lower()
         if (metadata.get_all('Name') is None or len(metadata.get_all('Name')) != 1
                 or canonical(metadata['Name']) != canonical(package['name'])
                 or metadata.get_all('Version') != [package['version']]):
@@ -162,19 +169,149 @@ def verify_native_wheels(directory):
         print('Verified publisher archive, wheel SHA-256 and metadata: ' + package['name'])
 
 
-def generate(uv, cache_dir, lanes=None):
-    if sys.version_info[:2] != (3, 12):
-        raise ValueError('Generate locks with Python 3.12')
-    executable = shutil.which(uv)
-    if not executable:
-        raise ValueError('Install uv ' + UV_VERSION + ' before generating locks')
-    version = subprocess.check_output([executable, '--version'], text=True).split()[1]
-    if version != UV_VERSION:
-        raise ValueError('Expected uv ' + UV_VERSION + ', found ' + version)
+def stage_resolver(wheel, temporary):
+    """Check the very bytes we run, before any import, even a version check."""
+    if not wheel or not wheel.is_file() or wheel.stat().st_size > 8 * 1024 * 1024:
+        raise ValueError('Provide the approved local pip wheel with --pip-wheel')
+    data = wheel.read_bytes()
+    if hashlib.sha256(data).hexdigest() != PIP_SHA256:
+        raise ValueError('Unexpected pip wheel SHA-256')
+    staged = temporary / 'resolver.whl'
+    with staged.open('xb') as stream:
+        stream.write(data)
+    return staged
+
+
+def canonical(name):
+    return re.sub(r'[-_.]+', '-', name).lower()
+
+
+def previous_blocks(path):
+    if not path.exists():
+        return {}
+    body = path.read_text(encoding='utf-8').split('\n\n', 1)[-1]
+    entries = {}
+    for block in re.split(r'(?m)(?=^[a-z0-9][a-z0-9.-]*(?:==| @ ))', body):
+        if not block:
+            continue
+        name = re.split('==| @ ', block, 1)[0]
+        if name in entries or not re.fullmatch(r'[a-z0-9][a-z0-9.-]*', name):
+            raise ValueError('Unexpected existing lock entry')
+        entries[name] = block
+    return entries
+
+
+def render(report, previous, native):
+    """Keep reviewed hash sets only when they include the selected wheel."""
+    if report['version'] != '1' or report['pip_version'] != PIP_VERSION or not report['install']:
+        raise ValueError('Missing or unexpected resolver report')
+    blocks = {}
+    for item in report['install']:
+        metadata = item['metadata']
+        name, version = canonical(metadata['name']), metadata['version']
+        info = item['download_info']
+        url = urlsplit(info['url'])
+        sha = info['archive_info']['hashes']['sha256']
+        if (not re.fullmatch(r'[a-z0-9][a-z0-9.-]*', name) or name in blocks
+                or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9.+!-]*', version)
+                or not re.fullmatch('[0-9a-f]{64}', sha) or item.get('is_yanked')
+                or url.scheme != 'https' or not url.path.endswith('.whl')):
+            raise ValueError('Invalid, duplicate or yanked wheel in resolver report')
+        if name in native:
+            spec = native[name]
+            if (version != spec['version'] or sha != spec['wheel_sha256']
+                    or info['url'].split('#')[0] != spec['wheel_url']):
+                raise ValueError('Native wheel differs from the reviewed publisher artifact')
+            pin = name + ' @ ' + spec['wheel_url'] + '#sha256=' + sha
+        else:
+            if url.netloc != 'files.pythonhosted.org' or item['is_direct']:
+                raise ValueError('Unexpected wheel origin')
+            pin = name + '==' + version
+        block = previous.get(name, '')
+        if block.startswith(pin + ' '):
+            if '--hash=sha256:' + sha not in block.split():
+                raise ValueError('Selected wheel absent from the reviewed hashes: ' + name)
+        else:
+            block = pin + ' \\\n    --hash=sha256:' + sha + '\n'
+        blocks[name] = block
+    return ''.join(blocks[name] for name in sorted(blocks))
+
+
+def resolve(wheel, directory, sources, previous, constraints):
+    # Reject pip options, extra indexes, editable installs and direct references
+    # in inputs. Flatten reviewed relative includes before invoking the resolver.
+    requirements = []
+    direct = {}
+    requested = set()
+
+    def visit(path):
+        path = path.resolve()
+        path.relative_to(ROOT)
+        for line in path.read_text(encoding='utf-8').replace('\\\n', ' ').splitlines():
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            if line.startswith('-r '):
+                visit(path.parent / line[3:].strip())
+                continue
+            match = re.fullmatch(r'([a-zA-Z0-9][\w.-]*)(?:\[[\w,.-]+\])?(==|>=)([\w.+!-]+)'
+                                 r'(?:\s+--hash=sha256:[0-9a-f]{64})*', line, re.ASCII)
+            if not match:
+                raise ValueError('Unsupported CI requirement in ' + path.name)
+            name = canonical(match[1])
+            requested.add(name)
+            if match[2] == '==' and direct.setdefault(name, match[3]) != match[3]:
+                raise ValueError('Conflicting dependency pins: ' + name)
+            requirements.append(line)
+
+    for source in sources:
+        visit(ROOT / source)
+    pins = [block.split()[0] for name, block in previous.items()
+            if name not in direct and block.startswith(name + '==')]
+    inputs, limits, output = (directory / name for name in ('inputs.txt', 'limits.txt', 'report.json'))
+    inputs.write_text('\n'.join(requirements) + '\n', encoding='utf-8', newline='\n')
+    limits.write_text(constraints + '\n'.join(pins) + '\n', encoding='utf-8', newline='\n')
+    # Load only the private, verified wheel and the isolated standard library.
+    command = [sys.executable, '-I', '-S', '-B', str(wheel / 'pip'),
+               '--isolated', '--disable-pip-version-check', '--no-input', '--no-cache-dir',
+               'install', '--dry-run', '--ignore-installed', '--only-binary=:all:', '--keyring-provider=disabled',
+               '--index-url=https://pypi.org/simple', '--quiet', '--report', str(output),
+               '--constraint', str(limits), '--requirement', str(inputs)]
+    subprocess.run(command, cwd=directory, check=True, timeout=600,
+                   env={'HOME': str(directory), 'NETRC': os.devnull, 'PIP_CONFIG_FILE': os.devnull,
+                        'PATH': os.defpath, 'TMPDIR': str(directory)})
+    report = json.loads(output.read_text(encoding='utf-8'))
+    resolved = {canonical(row['metadata']['name']): row['metadata']['version'] for row in report['install']}
+    if not requested.issubset(resolved) or any(resolved[name] != version for name, version in direct.items()):
+        raise ValueError('Resolver omitted or changed a requested package')
+    return report
+
+
+def write_metadata(inputs, locks):
+    if input_hashes() != inputs or any(digest(LOCKS / name) != value for name, value in locks.items()):
+        raise ValueError('CI inputs or locks changed during generation')
+    metadata = {'schema_version': 2, 'python': PYTHON_VERSION, 'platform': PLATFORM,
+                'resolver': RESOLVER, 'inputs': inputs, 'locks': dict(sorted(locks.items()))}
+    (LOCKS / 'lock-metadata.json').write_text(json.dumps(metadata, indent=2) + '\n',
+                                            encoding='utf-8', newline='\n')
+
+
+def generate(pip_wheel, cache_dir, lanes=None):
+    if sys.version_info[:2] != (3, 12) or sys.implementation.name != 'cpython':
+        raise ValueError('Generate locks with CPython 3.12')
     selected = {name: LANES[name] for name in lanes} if lanes else LANES
-    retained = {}
+    # pip evaluates environment markers on its host, even with --platform.
+    # The standalone bootstrap is a universal pip wheel without dependencies.
+    if set(selected) != {'bootstrap'} and (sys.platform != 'linux' or platform.machine() != 'x86_64'
+                                          or platform.libc_ver() != ('glibc', '2.39')):
+        raise ValueError('Resolve target-specific locks on Ubuntu 24.04 x86_64')
+    inputs = input_hashes()
+    previous = json.loads((LOCKS / 'lock-metadata.json').read_text(encoding='utf-8'))
+    for name in LANES:
+        path = LOCKS / (name + '.txt')
+        if path.name in previous['locks'] and digest(path) != previous['locks'][path.name]:
+            raise ValueError('Unreviewed existing lock: ' + name)
     if lanes:
-        previous = json.loads((LOCKS / 'lock-metadata.json').read_text())
         unselected = {name: sources for name, sources in LANES.items() if name not in selected}
         # Reusing a lane is safe only when its requirement inputs and bytes have
         # not changed. The generator itself is reviewed code and may gain lanes.
@@ -184,72 +321,71 @@ def generate(uv, cache_dir, lanes=None):
         expected = {name + '.txt' for name in unselected}
         if set(previous['locks']) - {name + '.txt' for name in selected} != expected:
             raise ValueError('Unselected CI lock inventory changed; regenerate all lanes')
-        for name in expected:
-            checksum = digest(LOCKS / name)
-            if previous['locks'][name] != checksum:
-                raise ValueError('Unselected CI lock changed: ' + name)
-            retained[name] = checksum
-    environment = {key: value for key, value in os.environ.items()
-                   if not key.startswith(('UV_', 'PIP_'))}
     with tempfile.TemporaryDirectory(prefix='dma-ci-locks-') as directory:
-        temporary = Path(directory)
-        constraints = temporary / 'native-wheels.txt'
-        constraints.write_text(native_constraints())
-        native_cache = cache_dir / 'verified-native' if cache_dir else temporary / 'verified-native'
-        native_cache.mkdir(parents=True, exist_ok=True)
-        verify_native_wheels(native_cache)
+        temporary = Path(directory).resolve()
+        wheel = stage_resolver(pip_wheel, temporary)
+        manifest = json.loads((LOCKS / 'native-wheels.json').read_text(encoding='utf-8'))
+        native = {pkg['name']: pkg for pkg in manifest['packages']}
+        needed = {lane: native[NATIVE[lane]] for lane in selected if lane in NATIVE}
+        constraints = {lane: native_constraints([pkg]) for lane, pkg in needed.items()}
+        if needed:
+            native_cache = cache_dir / 'verified-native' if cache_dir else temporary / 'verified-native'
+            native_cache.mkdir(parents=True, exist_ok=True)
+            verify_native_wheels(native_cache, needed.values(), manifest['platform'])
 
         def compile_lane(item):
             name, sources = item
-            output = temporary / (name + '.txt')
-            # uv prefers pins in an existing output, except where changed inputs
-            # require an update. Keep a patch update from refreshing unrelated
-            # transitive dependencies; the resolver still verifies compatibility.
+            lane = temporary / name
+            lane.mkdir()
             existing = LOCKS / (name + '.txt')
-            if existing.is_file():
-                output.write_bytes(existing.read_bytes())
-            command = [executable, 'pip', 'compile', *sources,
-                       '--constraint', str(constraints), '--generate-hashes',
-                       '--only-binary', ':all:', '--python-platform', PLATFORM,
-                       '--python-version', PYTHON_VERSION, '--python', sys.executable,
-                       '--default-index', 'https://pypi.org/simple', '--no-config',
-                       '--no-sources', '--no-python-downloads', '--no-annotate',
-                       '--no-header', '--quiet', '--output-file', str(output)]
-            if cache_dir:
-                command.extend(['--cache-dir', str(cache_dir)])
-            subprocess.run(command, cwd=ROOT, env=environment, check=True, timeout=600)
-            body = output.read_text()
-            if name == 'development':
-                check_development_scope(output)
+            entries = previous_blocks(existing) if existing.name in previous['locks'] else {}
+            report = resolve(wheel, lane, sources, entries, constraints.get(name, ''))
+            body = render(report, entries, native)
+            if name == 'bootstrap' and (len(report['install']) != 1 or
+                    not report['install'][0]['download_info']['url'].endswith('-py3-none-any.whl')
+                    or not body.startswith('pip==')):
+                raise ValueError('Bootstrap must be the universal standalone pip wheel')
+            # Identical selections retain the previous generator attribution
+            # and every byte covered by the existing installation approvals.
+            if entries and body == ''.join(entries.values()):
+                return name, existing
+            output = lane / existing.name
             header = ('# Generated by python .github/scripts/update_locks.py; do not edit.\n'
-                      '# Target: CPython 3.12, Ubuntu 24.04 x86_64; uv ' + UV_VERSION + '.\n'
+                      '# Target: CPython 3.12, Ubuntu 24.04 x86_64; pip ' + PIP_VERSION + '.\n'
                       '# Install with --require-hashes --only-binary=:all:.\n'
                       '# Native wheel provenance: native-wheels.json.\n\n')
-            output.write_text(header + body)
+            output.write_text(header + body, encoding='utf-8', newline='\n')
+            if name == 'development':
+                check_development_scope(output)
             return name, output
 
         with ThreadPoolExecutor(max_workers=4) as executor:
             outputs = dict(executor.map(compile_lane, selected.items()))
-        metadata = {'schema_version': 1, 'python': PYTHON_VERSION, 'platform': PLATFORM,
-                    'uv': UV_VERSION, 'inputs': input_hashes(),
-                    'locks': dict(sorted({**retained, **{name + '.txt': digest(outputs[name])
-                                                       for name in outputs}}.items()))}
+        if input_hashes() != inputs:
+            raise ValueError('CI inputs changed during generation')
+        for name in LANES:
+            path = LOCKS / (name + '.txt')
+            if path.name in previous['locks'] and digest(path) != previous['locks'][path.name]:
+                raise ValueError('Concurrent lock edit: ' + name)
+        locks = {name + '.txt': previous['locks'][name + '.txt'] for name in LANES if name not in selected}
+        locks.update({name + '.txt': digest(path) for name, path in outputs.items()})
         for name, path in outputs.items():
-            (LOCKS / (name + '.txt')).write_bytes(path.read_bytes())
-        (LOCKS / 'lock-metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
+            if path != LOCKS / (name + '.txt'):
+                (LOCKS / (name + '.txt')).write_bytes(path.read_bytes())
+        write_metadata(inputs, locks)
     check()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='Check input/output digests offline')
-    parser.add_argument('--uv', default='uv', help='Path to uv ' + UV_VERSION)
+    parser.add_argument('--pip-wheel', type=Path, help='Approved pip ' + PIP_VERSION + ' wheel')
     parser.add_argument('--cache-dir', type=Path)
     parser.add_argument('--lane', action='append', choices=sorted(LANES),
                         help='Regenerate only this lane; unchanged lanes must pass input/hash checks')
     args = parser.parse_args()
     try:
-        check() if args.check else generate(args.uv, args.cache_dir, args.lane)
+        check() if args.check else generate(args.pip_wheel, args.cache_dir, args.lane)
     except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, str(error) + '\n')
 

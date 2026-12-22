@@ -7,6 +7,7 @@ update_locks.py verifies the wheel metadata and records the reviewed provenance.
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -74,10 +75,18 @@ def main() -> int:
     subprocess.run([sys.executable, str(ROOT / '.github/scripts/update_locks.py'), '--check'], check=True)
     failed = False
     with tempfile.TemporaryDirectory(prefix='dma-advisory-input-') as directory:
+        # The generator is maintainer tooling, never an installation lane.
+        # Audit separately from the potentially different CI bootstrap pip.
+        if LOCKS / 'bootstrap.txt' in paths:
+            tool = json.loads((LOCKS / 'lock-metadata.json').read_text(encoding='utf-8'))['resolver']
+            resolver = Path(directory) / 'resolver.in'
+            resolver.write_text(f"{tool['name']}=={tool['version']} --hash=sha256:{tool['wheel_sha256']}\n",
+                                encoding='utf-8', newline='\n')
+            paths.append(resolver)
         for path in paths:
-            inventory = audit_inventory(path.read_text())
-            target = Path(directory) / path.name
-            target.write_text('\n'.join(inventory) + '\n')
+            inventory = audit_inventory(path.read_text(encoding='utf-8'))
+            target = Path(directory) / (path.name + '.audit')
+            target.write_text('\n'.join(inventory) + '\n', encoding='utf-8', newline='\n')
             print(f'Auditing {path.name}: {len(inventory)} exact package versions (direct wheels included)', flush=True)
             result = subprocess.run([
                 sys.executable, '-m', 'pip_audit', '--disable-pip', '--no-deps',
