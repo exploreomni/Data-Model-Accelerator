@@ -431,7 +431,7 @@ class Guide:
 
 def build_pdf():
     import pypdf
-    if pypdf.__version__ != "7.1.0":
+    if pypdf.__version__ != "7.2.0":
         raise ValueError("Use the reviewed PDF writer in requirements-build.txt.")
     if [f.name[:2] for f in FILES] != [f"0{i}" for i in range(1, 7)]:
         raise ValueError("Expected six numbered lessons")

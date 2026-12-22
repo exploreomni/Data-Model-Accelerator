@@ -1,5 +1,7 @@
 # Native local dbt execution. This does not qualify the Snowflake adapter.
 dbt-core==1.12.7
+# Keep dbt-core's SQL formatter on the fix for GHSA-xmww-55xg-h3vc.
+sqlparse==0.6.1
 # dbt-core's OpenTelemetry dependency needs the fix for GHSA-mf5v-w3w3-f6cg.
 opentelemetry-api>=1.45.2
 dbt-duckdb==1.11.1
