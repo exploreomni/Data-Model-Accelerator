@@ -12,7 +12,7 @@ without requesting it again.
 
 The offline rehearsal cannot verify a desktop session. Use the [paired release
 guide](https://github.com/exploreomni/Omni-Artifact-Accelerator/blob/main/docs/windows-parity-tests.md)
-for the complete Windows preview qualification and the separate release checks.
+for the full Windows qualification process and separate release checks.
 
 ## Offline smoke for maintainers
 
