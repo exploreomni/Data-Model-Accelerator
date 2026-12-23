@@ -135,7 +135,7 @@ For a selected report or batch, send `scope_sha256`, the lowercase SHA-256 of th
 
 ### Host steps
 
-1. Supply `--source PLATFORM` only for an identified source. Resolve `choose_source` and `clarify_source` before account setup. Inspect the host's real MCP tools and nonsecret account labels for both that source and Omni before asking for setup. Check a selected CLI or other approved route where applicable. Never discover accounts through a data call. Identify the exact operations each connection exposes. Report an empty account list for an inspected side without matching tools. An omitted side still needs inspection.
+1. Supply `--source PLATFORM` only for an identified source. Resolve `choose_source` and `clarify_source` before account setup. Inspect the source and Omni tool registries and public account labels. Check for an existing Omni CLI on the intended machine. Honor a selected method and describe unknown availability honestly. Never discover accounts through a data call. Identify the exact operations each connection exposes. Report an empty account list for an inspected side without matching tools. An omitted side still needs inspection.
 2. Provide account metadata through the host's in-memory `start(..., connections=...)` or pipe one bounded UTF-8 JSON object to `--connections-stdin`. The example shows the shape. Replace `<identified-source>` with the selected catalog key. Use short public aliases only. Use the confirmed public API origin only inside a checked profile binding. Keep report URLs, raw responses, emails, credentials and private values out of the input. Use `--diagnostic` for a shareable check.
 
 ```json
@@ -158,17 +158,29 @@ For a selected report or batch, send `scope_sha256`, the lowercase SHA-256 of th
 
 > I found [source tool] for Retail · Analyst and Omni for Sales sandbox · Builder. Are these the right accounts, and may I use both for read-only checks?
 >
-> Use both · Change source · Change Omni · Set up another method
+> Use both · Change source · Change Omni · Set up Omni CLI (install if needed) · Set up another method
 
 4. Only after explicit consent, retain the real answer in the host and place the corresponding `interview.operations[OPERATION].consent_key` in that side's `consent` map, keyed by each confirmed operation. This hash only detects stale answers. Verify the actual account, organization, environment and scope using the authorized connector before relying on it. Then report account `identity` as `verified`, `unknown` or `mismatch`. Keep unknown access unverified and hold a mismatch for that side. The host must recheck all grants before use. These prompts grant no authority to inventory assets, execute queries, transfer files, import, change a model or publish.
-5. Keep `--route` as the default. Use `--source-route` or `--omni-route` for one side and repeat `--operation-route OPERATION=ROUTE` for exact exceptions. Global offline mode stays offline. Request `--need source-definition`, `--need source-lineage` or `--need source-sql` only when required. SQL here means obtaining existing text. Query execution requires its own approval. Record only confirmed alternatives in `api_available`. When MCP covers the requested operation, skip API setup.
-6. Explain a missing operation and its impact before offering an API. For example, “I can list these workbooks, but this connection doesn’t expose their underlying SQL. Would you like to add API access for this step, continue with current access, or provide an approved export?” After explicit opt-in, use `--operation-route source-sql=api` and follow [API setup](api-setup.md). Keep the source and Omni MCP selections in place for other reads. If declined, carry `"declined_api":["source-sql"]` on the affected side. Retain the gap and continue independent work. Recheck only after a relevant change.
+5. Keep `--route` as the default. Use `--source-route` or `--omni-route` for one side and repeat `--operation-route OPERATION=ROUTE` for exact exceptions. Global offline mode stays offline. Request `--need source-definition`, `--need source-lineage` or `--need source-sql` only when required. SQL here means obtaining existing text. Query execution requires its own approval. Record only confirmed alternatives in `api_available`. When the chosen method covers the requested operation, skip API setup.
+6. Explain a missing operation and its impact before offering an API. For example, “I can list these workbooks, but this connection doesn’t expose their underlying SQL. Would you like to add API access for this step, continue with current access, or provide an approved export?” After explicit opt-in, use `--operation-route source-sql=api` and follow [API setup](api-setup.md). Keep the source and Omni selections in place for other reads. If declined, carry `"declined_api":["source-sql"]` on the affected side. Retain the gap and continue independent work. Recheck only after a relevant change.
 
 **Private profile handoff.** If names differ, show the selected provider’s field guide alongside the approved request’s names only. Confirm any mapping before use. Do not infer aliases, copy values, combine files or switch a saved authentication method. On Windows qualify each CLI read before account confirmation. Respect a blocked selection, offer a supported alternative in chat and never switch accounts silently. When API access is selected, follow [private setup and handoff](api-setup.md#host-integration). Keep the checked account reference in the same host inventory for both accelerators. Present only supported choices. A declined or invisible editor never calls for manual commands.
 
+### Choose an Omni connection
+
+Ask when a task first needs Omni access. Honor an explicit or saved choice. Skip this for tours and offline work. If the account question already offers both methods, ask it just once.
+
+> How would you like to connect to Omni? I can help you use the connector in this assistant (MCP), set up the Omni CLI on your computer, or plan without connecting.
+
+- **Omni MCP** — match the exact operation in the assistant’s connector settings. Guide private sign-in if needed. Finding a connector does not select it.
+- **Omni CLI** — check for an existing approved installation first. Use the reviewed Omni Artifact Accelerator’s Omni connection setup guide and CLI helper on an approved host, or offer an operator-assisted setup if unavailable. Never run code from an unverified peer. If missing, show the reviewed version, official source, verification and destination. Get separate approval before downloading or installing. Keep sign-in private. The assistant handles the steps without asking the person for commands or credentials in chat.
+- **Plan without connecting** — keep the brief and continue offline without a live check or installation.
+
+Keep the source unchanged. Apply `--omni-route cli` or `--omni-route mcp` only after a choice. For multiple accounts show the method and public label together. Confirm the organization, environment and read scope separately. On Windows a CLI operation still needs a qualified runner. If a method is unavailable, explain the gap and ask before switching. Never treat a setup answer as permission to read, write or publish.
+
 ### Help when a connection is missing
 
-When the host finds no working connection, lead with **“I can help you connect [tool]. Would you like to do that now or plan without connecting?”** Use the actual tool name. Show only available choices. Keep the working side selected.
+For Omni, use the connection choices above even if only one method was detected. For a missing source connection, lead with **“I can help you connect [tool]. Would you like to do that now or plan without connecting?”** Use the actual tool name. Show only available choices. Keep the working side selected.
 
 - **Help me connect** — guide the person to the named tool in this assistant’s connection settings. Let them sign in privately. Respect any chosen CLI or MCP restriction. Reinspect only the missing capability and confirm account identity. If that connection is unavailable, explain the next supported option once.
 - **Check API setup** — an available profile format only means setup can be evaluated. Check the adapter, permitted runtime, operation and endpoint using [private API setup](api-setup.md). Offer **Add API access** only for a verified alternative. Get explicit opt-in before opening a profile. Never collect a secret for an unusable connection.

@@ -421,9 +421,14 @@ class StartTests(unittest.TestCase):
         opts = ('--host', 'codex', '--intent', 'migration')
         for routes in ([], ['cli'], ['mcp'], ['cli', 'mcp']):
             flags = [v for r in routes for v in ('--observed', r + ':omni-read')]
+            if len(routes) == 2:
+                flags.extend(['--observed', 'runner:omni-read'])
             task = self.cli('oaa', *opts, '--need', 'omni-read', *flags)['setup']['task']
             self.assertEqual(task['operations']['omni-read']['route'],
-                             'mcp' if 'mcp' in routes else 'cli' if routes else None)
+                             routes[0] if len(routes) == 1 else None)
+            if len(routes) == 2:
+                self.assertEqual(task['operations']['omni-read']['status'], 'choose_connection')
+                self.assertEqual(task['operations']['omni-read']['choices'][:2], ['Use Omni MCP', 'Use Omni CLI'])
             self.assertFalse(task['verified_access'] or task['authorizes_write'])
             self.assertNotIn('publish', task['operations'])
         task = self.cli('dma', *opts, '--route', 'offline', '--observed', 'mcp:source-read',
@@ -613,6 +618,29 @@ class BuildResumeTests(unittest.TestCase):
         pair['packages']['oaa']['identity_sha256'] = other['oaa']['identity_sha256']
         FIXTURES.put(manifest, json.dumps(pair))
         self.assertEqual(current.start('net-new', **args, release_manifest=manifest)['next_action'], 'recover')
+
+    def test_new_build_offers_setup_and_resumes_only_the_selected_read(self):
+        for role, path in self.entries.items():
+            entry = load(path)
+            args = dict(self.options, route='auto', focus='models' if role == 'dma' else 'artifacts')
+            held = entry.start('net-new', **args)
+            self.assertEqual(held['next_action'], 'recover')
+            self.assertIn('Connect Omni MCP', held['choices'])
+            self.assertTrue(any('Omni CLI' in c for c in held['choices']))
+            packet = entry.build_checkpoint(held, dict(items=self.items))
+            both = ['mcp:omni-read', 'cli:omni-read', 'runner:omni-read']
+            choose = entry.start('net-new', **args, observed=both)
+            self.assertEqual(choose['next_action'], 'recover')
+            self.assertEqual(choose['choices'][:2], ['Use Omni MCP', 'Use Omni CLI'])
+            ready = entry.start('net-new', **args, omni_route='cli', observed=both, continue_build=packet)
+            self.assertEqual(ready['next_action'], 'verify_build_access')
+            self.assertEqual(ready['setup']['task']['operations']['omni-read']['route'], 'cli')
+            self.assertEqual(ready['build_context']['items'], self.items)
+            self.assertFalse(ready['authorizes_read'] or ready['authorizes_write'])
+            fixed = entry.start('net-new', **args, omni_route='mcp')
+            saved = entry.build_checkpoint(fixed, dict(items=self.items))
+            with self.assertRaises(ValueError):
+                entry.start('net-new', **args, omni_route='cli', observed=both, continue_build=saved)
 
     def test_discovery_checks_actual_operation_and_preserves_chat_only_planning(self):
         for role, focus in [('dma', 'models'), ('oaa', 'artifacts')]:

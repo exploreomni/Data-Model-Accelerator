@@ -297,7 +297,8 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
             accounts = [key for key, step in guidance.get('operations', {}).items() if 'account' in step]
             need = tuple(dict.fromkeys([*need, *accounts]))
         result['task'] = module.check_task(result, parent, need, observed, route,
-                                           overrides=overrides, new_artifact=new_artifact)
+                                           overrides=overrides, new_artifact=new_artifact,
+                                           offer_methods=not (guidance and guidance.get('operations')))
     return result, guidance
 
 
@@ -489,14 +490,26 @@ def start(intent='welcome', *, continue_build=None, **options):
                 or len(required) > 1 and setup['pair'] != 'compatible_entry'):
             result.update(next_action='recover', message='Check the reviewed copies for this build first.')
         elif task['first_hold']:
-            result.update(next_action='recover', message=task['first_hold']['recovery'])
+            hold = task['first_hold']
+            result.update(next_action='recover', message=hold['recovery'])
+            # Never replace a workspace, release or runner hold with setup.
+            step = task['operations'].get(hold['step'], {})
+            if 'choices' in step and all(key in BUILD_READS for key in needs):
+                result['choices'] = step['choices']
+        elif all(key in BUILD_READS for key in needs):
+            for step in task['operations'].values():
+                if 'choices' in step:
+                    result['choices'] = step['choices']
+                    break
 
     if any(key not in BUILD_READS for key in needs):
         # Existing build and publication workflows own their own recovery.
         return result
     if result['next_action'] != 'recover' and continue_build is None:
         return dict(result, next_action='verify_build_access',
-                    message='Verify the selected account and access for the requested read first.')
+                    message=('Which Omni connection should I verify for this read?'
+                             if 'choices' in result else
+                             'Verify the selected account and access for the requested read first.'))
     scope = dict(host=setup['host'], focus=focus, needs=needs, routes=routes, managed='release' in setup)
     retry = _build_retry(result, scope, required, continue_build)
     if result['next_action'] == 'recover':
@@ -510,8 +523,8 @@ def start(intent='welcome', *, continue_build=None, **options):
 
 
 def _build_retry(result, scope, required, continue_build):
-    # Repeat the same operation and route policy. A folder choice cannot
-    # authorize a different connection, project initialization or a write.
+    # A new choice can narrow an undecided Omni read to one method.
+    # It cannot change a selected route, grant access or authorize a write.
     setup = result['setup']
     release = setup.get('release', {})
     pins = {}
@@ -523,7 +536,15 @@ def _build_retry(result, scope, required, continue_build):
                          verify=row.get('status') != 'ready' or row.get('comparison') == 'match')
     if continue_build is not None:
         previous = continue_build['retry']
-        if (set(previous) != {'scope', 'pins'} or previous['scope'] != scope
+        saved = previous.get('scope')
+        if type(saved) is dict and type(saved.get('routes')) is dict:
+            routes = dict(saved['routes'])
+            for key in ('omni-read', 'query'):
+                selection = scope['routes'].get(key)
+                if routes.get(key) == 'auto' and selection in ('mcp', 'cli'):
+                    routes[key] = selection
+            saved = dict(saved, routes=routes)
+        if (set(previous) != {'scope', 'pins'} or saved != scope
                 or type(previous['pins']) is not dict or set(previous['pins']) != required):
             raise SetupSelectionError('Recheck the original build scope, host and connection choice.')
         for key, pin in previous['pins'].items():

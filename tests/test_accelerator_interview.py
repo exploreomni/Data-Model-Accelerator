@@ -193,7 +193,13 @@ class InterviewTests(unittest.TestCase):
         for side, name in (('source','Sigma'), ('omni','Omni')):
             q = self.report(data)['interview']
             self.assertEqual(q['step'], 'missing_capability')
-            self.assertIn('Help me connect ' + name, q['choices'])
+            if side == 'source':
+                self.assertIn('Help me connect ' + name, q['choices'])
+                self.assertFalse(any('Omni CLI' in s for s in q['choices']))
+            else:
+                self.assertIn('Connect Omni MCP', q['choices'])
+                self.assertIn('Set up Omni CLI (install if needed)', q['choices'])
+                self.assertIn('Omni CLI', q['message'])
             self.assertIn('Check API setup', q['choices'])
             self.assertIn('Plan without connecting', q['choices'])
             self.assertNotIn('Continue with current access', q['choices'])
@@ -262,7 +268,8 @@ class InterviewTests(unittest.TestCase):
         start = self.report(data)
         self.assertEqual(start, self.report(data, role='oaa'))
         prompt = start['interview']
-        self.assertEqual(prompt['choices'], ['Use both','Change source','Change Omni','Set up another method'])
+        self.assertEqual(prompt['choices'], ['Use both', 'Change source', 'Change Omni',
+                                             'Set up Omni CLI (install if needed)', 'Set up another method'])
         self.assertIn('Retail · Analyst and Omni for Sales sandbox · Builder', start['message'])
         self.confirm(data)
         account = data['source']['accounts'][0]
