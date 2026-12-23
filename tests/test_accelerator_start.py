@@ -48,13 +48,30 @@ class StartTests(unittest.TestCase):
         self.assertFalse(result.get('created_project'))
         return result
 
+    def assert_branch_recovery(self, role, option, step, expected_action):
+        for host in ('codex', 'claude_code', 'cursor'):
+            with self.subTest(host=host, entry=role, operation=option):
+                entry = self.cli(role, '--intent', 'resume', '--host', host, option,
+                                 '--work-parent', self.folder)
+                self.assertEqual(entry['next_action'], expected_action)
+                self.assertFalse(entry['authorizes_read'])
+                pending = step(entry, None)
+                self.assertEqual(pending['next_action'], 'review_pending')
+                self.assertEqual(pending['reason'], 'service_unavailable')
+                self.assertFalse(pending['authorizes_read'] or pending['authorizes_write'] or pending['release_approved'])
+                self.assertEqual(pending['choices'], ['Use an approved connection', 'Prepare a lead handoff',
+                                                     'Save and pause'])
+                self.assertEqual(list(pending['recovery']), pending['choices'])
+                self.assertNotIn(str(self.folder), json.dumps(pending))
+                self.assertEqual(step(entry, None, 'stop')['next_action'], 'paused')
+                for choice in pending['choices']:
+                    with self.assertRaises(ValueError):
+                        step(entry, None, choice)
+        return entry
+
     def test_explicit_branch_check_requires_resume_and_a_matching_host_pair(self):
         for role in self.entries:
-            entry = self.cli(role, '--intent', 'resume', '--host', 'codex', '--check-branch',
-                             '--work-parent', self.folder)
-            self.assertEqual(entry['next_action'], 'check_saved_branch')
-            self.assertFalse(entry['authorizes_read'])
-            self.assertEqual(START.branch_check_step(entry, None)['next_action'], 'review_pending')
+            entry = self.assert_branch_recovery(role, '--check-branch', START.branch_check_step, 'check_saved_branch')
             for intent in ('tour', 'welcome', 'migration', 'refactor', 'pre-migration-refactor', 'net-new'):
                 with self.assertRaises(ValueError):
                     START.start(intent, check_branch=True)
@@ -66,11 +83,8 @@ class StartTests(unittest.TestCase):
 
     def test_branch_review_is_separate_and_never_deletes_from_chat(self):
         for role in self.entries:
-            entry = self.cli(role, '--intent', 'resume', '--host', 'codex', '--review-branches',
-                             '--work-parent', self.folder)
-            self.assertEqual(entry['next_action'], 'review_migration_branches')
-            self.assertFalse(entry['authorizes_read'])
-            self.assertEqual(START.branch_review_step(entry, None)['next_action'], 'review_pending')
+            entry = self.assert_branch_recovery(role, '--review-branches', START.branch_review_step,
+                                                'review_migration_branches')
             for action in ('delete', 'cleanup', 'merge', 'request_cleanup', 'hold'):
                 with self.assertRaises(ValueError):
                     START.branch_review_step(entry, None, action)
@@ -250,6 +264,36 @@ class StartTests(unittest.TestCase):
         self.assertEqual(set(partial['joint_assessment']['instructions']), {'oaa'})
         self.assertEqual(partial['pending_setup'], ['dma'])
         self.assertEqual(partial['setup']['dma']['status'], 'incomplete')
+
+    def test_recover_matching_crlf_copies_and_leave_user_work_untouched(self):
+        for script in self.entries.values():
+            script.write_bytes(script.read_bytes().replace(b'\n', b'\r\n'))
+        saved = FIXTURES.put(self.folder / 'saved/decisions.md', 'keep\r\n')
+        for role in self.entries:
+            result = self.cli(role, '--intent', 'migration')
+            self.assertEqual(result['next_action'], 'recover')
+            self.assertEqual(set(result['pending_setup']), set(self.entries))
+            self.assertFalse(result['authorizes_read'])
+            self.assertIn('clean copy', result['message'])
+            self.assertNotIn('interview', result)
+            self.assertEqual(saved.read_bytes(), b'keep\r\n')
+            FIXTURES.put(self.entries[role].with_name('migration_preflight.py'),
+                         'raise RuntimeError("drifted copy must not load")')
+            held = self.cli(role, '--intent', 'migration', '--model-parsers')
+            self.assertEqual(held['next_action'], 'recover')
+            self.assertNotIn('parser_check', held['setup'])
+
+    def test_parser_check_is_explicit_and_before_credentials(self):
+        for role, entry in self.entries.items():
+            shutil.copyfile(SCRIPTS / 'migration_preflight.py', entry.with_name('migration_preflight.py'))
+            result = self.cli(role, '--intent', 'migration', '--model-parsers')
+            self.assertEqual(result['next_action'], 'recover')
+            self.assertEqual(result['pending_setup'], ['model-parsers'])
+            self.assertIn('3.12', result['message'])
+            self.assertFalse(result['authorizes_read'] or result['setup']['parser_check']['install_authorized'])
+            self.assertNotIn('interview', result)
+            self.assertEqual(START.diagnostic(result)['first_hold'], 'model-parsers')
+            self.assertNotIn('parser_check', self.cli(role, '--intent', 'migration')['setup'])
 
     def test_branch_label_pair_identity_and_unchanged_net_new(self):
         git = self.entries['dma'].parents[3] / '.git'

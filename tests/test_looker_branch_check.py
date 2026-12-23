@@ -223,7 +223,12 @@ class Guided(unittest.TestCase):
         self.assertEqual(self.step('review')['next_action'], 'review_pending')
         self.assertFalse(self.v.reviews)
         self.v.project['expires_at'] = 1
-        self.assertEqual(self.step()['next_action'], 'review_pending')
+        expired = self.step()
+        self.assertEqual(expired['next_action'], 'review_pending')
+        self.assertEqual(expired['reason'], 'session_expired')
+        self.assertIn('Use an approved connection', expired['choices'])
+        self.assertFalse(expired['authorizes_read'] or self.v.reviews)
+        self.assertIsNone(self.session_host._pending)
         self.assertFalse(self.op.queries)
 
     def test_missing_policy_binding_stale_document_and_missing_prior_hold(self):

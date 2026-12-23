@@ -40,6 +40,13 @@ Looker user, and responses inherit that user's visibility. The official SDK
 handles client ID/secret authentication and access tokens; credentials must not
 be included in source snapshots. [Authentication documentation](https://docs.cloud.google.com/looker/docs/api-auth).
 
+For an approved Artifact Accelerator capture, keep a working MCP connection or use
+one [private Looker profile](../api-setup.md). A supplied access token and an
+API key pair are separate choices. Only the reviewed capture host can exchange
+the pair with explicit approval and recheck identity after renewal. The model
+preflight checks field presence locally. It cannot authorize login or satisfy
+the separate Omni profile and signed-in host requirements for branch review.
+
 Dashboard search recommends `limit`/`offset`; `page`/`per_page` are **DEPRECATED**.
 Record page exhaustion, filters, inaccessible content, capture time and instance,
 then reconcile a separate inventory denominator. A successful page or empty

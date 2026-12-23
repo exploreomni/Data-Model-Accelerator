@@ -39,6 +39,16 @@ def _current(record):
             and record['issued_at'] <= now < record['expires_at'])
 
 
+class _SessionExpired(ValueError):
+    """A saved project needs a fresh host session, independently of its grants."""
+
+
+def _require_session(project):
+    if type(project.get('expires_at')) is int and project['expires_at'] <= time.time():
+        raise _SessionExpired()
+    need(_current(project), 'invalid_session')
+
+
 def capture_roster(vault, registration, baseline, folder_id, documents, populations):
     """Index independent, authenticated workbook observations for lead review.
 
@@ -397,7 +407,7 @@ class GuidedBranchCheck:
                                'Keep the existing choice or review it in chat.')
             if not project.get('target', {}).get('branch_id'):
                 return _answer('select_branch', 'Which existing branch should I check?')
-            need(_current(project), 'session_expired')
+            _require_session(project)
             mode = 'simulation' if self.transport is not None else 'qualified_host'
             registered = _registration(project, self.registration, mode)
             op = _Operator(self.vault, project, registered, self.index)
@@ -435,6 +445,9 @@ class GuidedBranchCheck:
             level = op.pending['permission']
             return _answer('review_' + level, _ASK[level], choices=['Review scope', 'Pause'],
                            limits=deepcopy(op.limits), dashboards=len(op.mapping), cases=len(op.bindings))
+        except _SessionExpired:
+            self.index = LookerWaveIndex()
+            return _answer('review_pending', 'The signed-in comparison session expired.', reason='session_expired')
         except Exception:
             # No host exceptions, paths, bindings, identifiers or secret values in chat.
             return _answer('review_pending', _BLOCK)

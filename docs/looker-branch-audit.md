@@ -6,6 +6,14 @@ from either accelerator. Confirm the selection and let the authenticated lead
 review the read scope. The report is private. Chat shows counts and short
 references. An inventory approval grants no cleanup rights.
 
+If the signed-in host is unavailable or its session expires, keep the request
+pending. Offer the approved connection for the same account and saved project,
+a short handoff for the migration lead, or the option to pause with existing
+decisions intact. Draft the handoff in chat only. Leave private identifiers,
+branch names, credentials and evidence in the host. A fresh host session must
+recheck scope and access before a new comparison or inventory review. Keep
+uncertain cleanup on hold for reconciliation. Never repeat the deletion.
+
 ### Guided host contract
 
 Use `looker_branch_review.GuidedBranchReview(vault)` in the reviewed host.

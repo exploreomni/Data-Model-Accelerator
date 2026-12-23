@@ -30,9 +30,9 @@ class NamedResume(unittest.TestCase):
         self.view = draft.save(self.folder, answers('Stock checks'))
         self.request = dict(name='Monday Counts')
 
-    def cli(self, payload, *extra, expected=0):
+    def cli(self, payload, *extra, expected=0, host='codex'):
         p = subprocess.run([sys.executable, '-I', '-S', '-B', str(SCRIPTS / 'accelerator_start.py'),
-                            '--intent', 'resume', '--resume-stdin', '--host', 'codex',
+                            '--intent', 'resume', '--resume-stdin', '--host', host,
                             '--work-parent', str(self.root), *extra], cwd=self.root,
                            input=json.dumps(payload).encode(), capture_output=True, timeout=60)
         self.assertEqual(p.returncode, expected, (p.stdout, p.stderr))
@@ -70,6 +70,37 @@ class NamedResume(unittest.TestCase):
         selected = draft.find(self.root, dict(self.request, folder=other.name))
         self.assertEqual(selected['folder'], str(other))
         self.assertNotIn('Stock checks', json.dumps(selected))
+
+        # Even one accent variant needs confirmation. A folder hint never grants access to a different name.
+        request = dict(name='Cafe Budget')
+        first = self.root / 'Café-Budget'
+        payload = answers('Budget check')
+        payload['items'][1]['value'] = 'Private forecast'
+        draft.save(first, payload)
+        before = {p: p.read_bytes() for p in first.iterdir()}
+        for host in ('codex', 'claude_code', 'cursor'):
+            with self.subTest(host=host):
+                hint = self.cli(request, host=host)
+                self.assertEqual(hint['next_action'], 'choose_interview')
+                self.assertEqual(hint['choices'], [first.name])
+                self.assertIsNone(hint['setup']['task']['work_parent'])
+                self.assertNotIn(self.root.name, json.dumps(hint))
+                self.assertNotIn('Private forecast', json.dumps(hint))
+                self.assertNotIn('recap', hint)
+                choice = dict(request, folder=hint['choices'][0])
+                self.assertIn('Private forecast', json.dumps(self.cli(choice, host=host)['recap']))
+        self.assertEqual(before, {p: p.read_bytes() for p in first.iterdir()})
+        self.assertEqual(draft.find(self.root, dict(name='CAFE\u0301_budget'))['next_action'], 'resume_interview')
+        with patch.object(draft, '_marker', side_effect=AssertionError('inspected a folder')):
+            self.assertEqual(draft.find(self.root, request)['choices'], [first.name])
+            self.assertEqual(draft.find(self.root, dict(request, folder=self.folder.name))['next_action'], 'recover')
+            second = self.root / 'Cáfe Budget'
+            draft.save(second, answers('Other forecast'))
+            self.assertEqual(draft.find(self.root, request)['choices'], sorted([first.name, second.name]))
+        exact = self.root / 'Cafe_Budget'
+        draft.save(exact, answers('Exact choice'))
+        self.assertEqual(draft.find(self.root, request)['folder'], str(exact))
+        self.assertEqual(draft.find(self.root, dict(request, folder=first.name))['next_action'], 'recover')
 
     def test_no_scan_outside_parent_no_partial_or_unsafe_name(self):
         with patch.object(draft.os, 'scandir', side_effect=AssertionError('directory access')):

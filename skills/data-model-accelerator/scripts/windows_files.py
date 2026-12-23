@@ -81,6 +81,7 @@ class WindowsAPI:
             function.argtypes, function.restype = list(args), result
             setattr(self, name, function)
 
+        bind(k, 'GetCurrentPackageFullName', L32, C.POINTER(U32), WP)
         bind(k, 'GetDriveTypeW', U32, WP)
         bind(k, 'GetVolumeInformationW', L32, WP, WP, U32, PTR, PTR, C.POINTER(U32), WP, U32)
         bind(k, 'CreateFileW', PTR, WP, U32, U32, PTR, U32, U32, PTR)
@@ -328,7 +329,39 @@ def pinned_directory(path, *, private_root=False):
         yield Directory(path, current)
 
 
+def check_durable_location(path, expanded, short):
+    """Reject known package storage and ambiguous packaged AppData writes.
+
+    A package identity is a risk signal, not proof of virtualization. Never
+    enumerate package folders, follow environment paths or move existing data.
+    """
+    import ntpath
+    variants = (path, expanded, short)
+    for spelling in variants:
+        parts = tuple(part.casefold() for part in spelling.parts)
+        if any(parts[i:i + 3] == ('appdata', 'local', 'packages')
+               for i in range(len(parts) - 2)):
+            raise ValueError('app_storage_unverified')
+    under_app_data = 'appdata' in {part.casefold() for part in expanded.parts}
+    for key in ('LOCALAPPDATA', 'APPDATA'):
+        if value := os.environ.get(key):
+            base = PureWindowsPath(ntpath.normpath(value).removeprefix('\\\\?\\'))
+            if base.is_absolute() and any(p.is_relative_to(base) for p in variants):
+                under_app_data = True
+                suffix = next((p.relative_to(base).parts for p in variants if p.is_relative_to(base)), ())
+                if suffix and suffix[0].casefold() == 'packages':
+                    raise ValueError('app_storage_unverified')
+    if under_app_data:
+        # Query the current process, without collecting the package name.
+        # 15700 = APPMODEL_ERROR_NO_PACKAGE. A package or an inconclusive
+        # response requires independent storage verification before use.
+        if _api().GetCurrentPackageFullName(C.byref(U32()), None) != 15700:
+            raise ValueError('app_storage_unverified')
+
+
 def check_workspace(parent):
+    parent = canonical_path(parent)
+    check_durable_location(parent, *directory_spellings(parent))
     with pinned_directory(parent):
         return {'filesystem': 'NTFS', 'scope': 'fixed_local_drive', 'status': 'supported'}
 

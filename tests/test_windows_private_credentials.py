@@ -21,6 +21,36 @@ spec.loader.exec_module(setup)
 
 
 class WindowsSyncPaths(unittest.TestCase):
+    def test_package_directory_alias_and_packaged_process_hold_without_relocating(self):
+        app = PureWindowsPath(r'C:\Users\local\AppData\Local')
+        expanded = app / 'Packages/Example_abc/LocalCache/private'
+        short = app / 'PACKAG~1/EXAMPL~1/LOCALC~1/private'
+        ordinary = app / '.omni-accelerator-credentials'
+        with patch.object(W, '_api') as api, patch.dict(os.environ, {'LOCALAPPDATA': str(app)}):
+            with self.assertRaisesRegex(ValueError, 'app_storage_unverified'):
+                W.check_durable_location(short, expanded, short)
+            api.assert_not_called()
+            api.return_value.GetCurrentPackageFullName.return_value = 15700
+            W.check_durable_location(ordinary, ordinary, ordinary)
+            for code in (122, 5):
+                api.return_value.GetCurrentPackageFullName.return_value = code
+                with self.assertRaisesRegex(ValueError, 'app_storage_unverified'):
+                    W.check_durable_location(ordinary, ordinary, ordinary)
+                safe = PureWindowsPath(r'C:\Approved Work')
+                W.check_durable_location(safe, safe, safe)
+
+    def test_ambiguous_profile_offers_alternatives_before_any_editor_or_write(self):
+        with patch.object(setup, '_safe_location', side_effect=setup.SetupError('app_storage_unverified')), \
+                patch.object(setup, '_create') as create, patch.object(setup, '_open_editor') as editor, \
+                patch.object(setup, '_local'), patch.object(setup, 'migration_environment', return_value={'environment':'local'}):
+            result = setup.setup_action('prepare', 'looker', 'example', 'https://example.invalid',
+                                        environment='local', open_local=True)
+            self.assertEqual(result['status'], 'app_storage_unverified')
+            self.assertIn('Use approved secret store', result['choices'])
+            self.assertFalse(result['credentials_checked'] or result['write_authorized'])
+            create.assert_not_called()
+            editor.assert_not_called()
+
     def test_expand_verified_ancestor_and_keep_missing_profile_leaf(self):
         root = PureWindowsPath(r'C:\WORKIN~1\ONEDRI~1\private')
         expanded = PureWindowsPath(r'C:\Working folder\OneDrive - Test\private')

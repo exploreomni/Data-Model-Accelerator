@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 KEYS = {
     'sigma': ('SIGMA_CLIENT_ID', 'SIGMA_CLIENT_SECRET'),
     'omni': ('OMNI_API_TOKEN',),
-    'looker': ('LOOKER_ACCESS_TOKEN',),
+    'looker': ('LOOKER_ACCESS_TOKEN', 'LOOKER_CLIENT_ID', 'LOOKER_CLIENT_SECRET'),
     'lightdash': ('LIGHTDASH_API_KEY',),
     'tableau': ('TABLEAU_SESSION_TOKEN',),
     'hex': ('HEX_ACCESS_TOKEN',),
@@ -39,7 +39,7 @@ class SetupError(ValueError):
 
     CODES = frozenset({
         'invalid_profile', 'invalid_origin', 'invalid_environment', 'invalid_action',
-        'invalid_entry_method', 'prepare_required', 'private_storage_required',
+        'invalid_entry_method', 'prepare_required', 'private_storage_required', 'app_storage_unverified',
         'local_unsynced_storage_required', 'outside_project_required', 'local_session_required',
         'unexpected_or_duplicate_setting', 'profile_origin_mismatch', 'profile_encoding', 'invalid_credential',
         'credentials_incomplete', 'profile_missing_or_unsafe', 'editor_unavailable', 'editor_denied',
@@ -87,7 +87,8 @@ def _directory():
 def _windows_profile_location(root, sync_roots):
     import ntpath
     require(re.fullmatch('[a-zA-Z]:', root.drive))
-    expanded, short = _win().directory_spellings(root)
+    win = _win()
+    expanded, short = win.directory_spellings(root)
     # The declared sync path may use either spelling at each level. Do not
     # traverse environment-supplied paths, which can include network shares.
     levels = [set(part.casefold() for part in variants)
@@ -97,6 +98,10 @@ def _windows_profile_location(root, sync_roots):
         inside = len(parts) <= len(levels) and all(part.casefold() in choices
                                                    for part, choices in zip(parts, levels))
         require(not inside, 'local_unsynced_storage_required')
+    try:
+        win.check_durable_location(root, expanded, short)
+    except ValueError:
+        raise SetupError('app_storage_unverified') from None
     return expanded
 
 
@@ -179,6 +184,8 @@ def _create(root, name, data):
 
 def _valid(provider, values):
     populated = set(values)
+    if provider == 'looker':
+        return populated in ({'LOOKER_ACCESS_TOKEN'}, {'LOOKER_CLIENT_ID', 'LOOKER_CLIENT_SECRET'})
     if provider == 'powerbi':
         return bool(populated)
     if provider == 'domo':
@@ -351,6 +358,25 @@ def _local(reported='auto'):
     require(migration_environment(reported)['environment'] == 'local', 'local_session_required')
 
 
+def profile_field_guide(provider):
+    """Public field names only. No file access, credential matching or authority."""
+    require(isinstance(provider, str) and provider in KEYS, 'invalid_profile')
+    fields = list(KEYS[provider])
+    guide = dict(origin_field='API_ORIGIN', fields=fields)
+    if provider == 'looker':
+        guide['options'] = [fields[:1], fields[1:]]
+        entry = ('Use LOOKER_ACCESS_TOKEN alone, or LOOKER_CLIENT_ID and LOOKER_CLIENT_SECRET '
+                 'together if the approved connection supports Looker login. Leave the other option blank.')
+    elif provider == 'omni':
+        entry = 'Use OMNI_API_TOKEN for the selected Omni account.'
+    else:
+        entry = 'Use the fields for the selected operation from this private template.'
+    guide['message'] = ('Keep API_ORIGIN unchanged. ' + entry +
+                        ' An existing engagement file follows its own requested names. '
+                        'Keep the files separate. Never share values in chat.')
+    return guide
+
+
 def _template(provider, origin):
     lines = ['# Private credentials. Enter raw values locally. Never share, commit or source this file.',
              '# Leave unused optional fields empty. Keep the approved HTTPS origin unchanged.',
@@ -359,6 +385,8 @@ def _template(provider, origin):
         lines.append('# Supply the Power BI or Fabric token needed by the selected operation, or both.')
     if provider == 'domo':
         lines.append('# Use an ID and secret pair or a bearer token. Fill other tokens only when required.')
+    if provider == 'looker':
+        lines.append('# Use a current token OR both client fields for an approved Looker login. Never mix them.')
     lines.extend(key + '=' for key in KEYS[provider])
     return ('\n'.join(lines) + '\n').encode()
 
@@ -424,6 +452,7 @@ def setup_action(action, provider, profile, origin, *, environment='auto', open_
         result.update(provider=provider, **migration_environment(environment))
         if action == 'plan':
             result.update(status='check_connector_first', fields=list(KEYS[provider]),
+                          field_guide=profile_field_guide(provider),
                           next_action='check_connector_first', choices=list(_ALTERNATIVES))
             if result['environment'] == 'local':
                 result['choices'].insert(1, 'Open private file')
@@ -437,8 +466,8 @@ def setup_action(action, provider, profile, origin, *, environment='auto', open_
                               choices=['Saved', 'It didn’t open', 'Continue without connecting'])
             elif open_local:
                 result.update(next_action='confirm_editor_visible_save_then_check',
-                              message='Did the private file open? Fill in the required values there, leave API_ORIGIN '
-                                      'unchanged and save in place. Tell me when you’ve saved it. Keep keys out of chat.',
+                              message='Did the private file open? Fill in the required values there. '
+                                      + profile_field_guide(provider)['message'] + ' Save in place and tell me when saved.',
                               choices=['Saved', 'It didn’t open', 'Continue without connecting'])
             elif status == 'existing_preserved':
                 result.update(next_action='check_existing_profile',
@@ -462,10 +491,16 @@ def setup_action(action, provider, profile, origin, *, environment='auto', open_
                           next_action='verify_selected_identity_and_scope_read_only',
                           message='The required values are present. Account and read access still need verification.',
                           choices=[])
+            if provider == 'looker':
+                result['credential_mode'] = 'access_token' if 'LOOKER_ACCESS_TOKEN' in values else 'client_login'
     except (ValueError, OSError, RuntimeError) as error:
         status = str(error) if isinstance(error, SetupError) else 'local_setup_unavailable'
         result.update(status=status, next_action='offer_managed_or_offline', choices=list(_ALTERNATIVES))
-        if status == 'editor_unavailable':
+        if status == 'app_storage_unverified':
+            result.update(message='I can’t verify that this app and your editor share a lasting private folder. '
+                          'I left your files in place. Use an approved connection or secret store, '
+                          'or continue offline.', choices=['Use approved connection', *_ALTERNATIVES])
+        elif status == 'editor_unavailable':
             result.update(next_action='retry_editor_or_use_alternative',
                           message='I couldn’t open the editor. I kept your file. Would you like me to try again?',
                           choices=['Reopen private file', *_ALTERNATIVES])
@@ -478,13 +513,16 @@ def setup_action(action, provider, profile, origin, *, environment='auto', open_
                           choices=['Reopen private file', *_ALTERNATIVES])
         elif status in ('credentials_incomplete', 'invalid_credential'):
             result.update(next_action='review_existing_profile_locally',
-                          message='Some required values are missing or invalid. Would you like me to reopen '
-                                  'the private file? Keep credentials out of chat.',
+                          message='Some required values are missing or invalid. '
+                                  + profile_field_guide(provider)['message'] + ' Would you like me to reopen the private file?',
                           choices=['Reopen private file', *_ALTERNATIVES])
         elif status == 'profile_origin_mismatch':
             result.update(next_action='confirm_profile_and_origin',
                           message='This file belongs to a different API address. I left it unchanged.',
                           choices=['Confirm account and profile', *_ALTERNATIVES])
+        elif status == 'unexpected_or_duplicate_setting':
+            result.update(message='A field is duplicated or belongs to another format. I left the file unchanged. '
+                          + profile_field_guide(provider)['message'])
         elif status == 'local_session_required':
             # Refresh guidance if the host became remote between steps.
             result.update(migration_environment(environment))
