@@ -44,7 +44,7 @@ class PowerBIExecutionTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix='dma-powerbi-independent-qa-')
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name) / 'case'
-        for directory in ('input', 'target'):
+        for directory in ('input', 'p', 'target'):
             shutil.copytree(CASE / directory, root / directory)
         return root
 

@@ -38,6 +38,7 @@ class PowerBICatalogueTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.case = Path(self.tmp.name) / "case"
         shutil.copytree(CASE / "input", self.case / "input")
+        shutil.copytree(CASE / "p", self.case / "p")
         shutil.copytree(CASE / "target/snowflake", self.case / "target/snowflake")
         self.out = Path(self.tmp.name) / "output"
 
