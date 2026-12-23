@@ -1,6 +1,7 @@
 """Versioned, synthetic DMA check groups. Run with python -I -S -B."""
 import argparse
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+import errno
 from hashlib import sha256
 import importlib.util
 from io import StringIO
@@ -36,6 +37,7 @@ GROUPS = {
     'PHASE2': ('test_looker_wave_client', 'test_looker_wave_host', 'test_looker_wave_index',
                'test_looker_predicates', 'test_looker_branch_audit', 'test_looker_branch_check', 'test_looker_branch_review',
                'test_windows_smoke', 'test_windows_smoke_profile'),
+    'PATHS': ('test_windows_paths',),
 }
 REQUIREMENTS = {
     **{f'IR-{i}': ('test_looker_model_impact',) for i in (1, 2, 3)},
@@ -91,6 +93,35 @@ LINK_CASES = {
     'test_engagement_stages.StageTests.test_source_symlink_rejected',
     'test_looker_compiled_evidence.LookerCompiledEvidenceTests.test_sidecar_symlink_rejected',
 }
+PATH_DIAGNOSTIC = dict(
+    diagnostic='windows_path_too_long',
+    recovery='Windows rejected a long path. Retry with the reviewed test copy and temporary files '
+             'in shorter, private local folders. Leave saved work and system settings unchanged.')
+
+
+def _long_path(error):
+    # A launcher can wrap the OS error. Never infer a cause from exception text.
+    if sys.platform != 'win32':
+        return False
+    for _ in range(8):
+        if isinstance(error, OSError):
+            code = getattr(error, 'winerror', None)
+            return code == 206 or (code is None and error.errno == errno.ENAMETOOLONG)
+        if error is None:
+            break
+        error = error.__cause__ or error.__context__
+    return False
+
+
+class SmokeResult(unittest.TestResult):
+    path_error = False
+
+    def _exc_info_to_string(self, err, test):
+        # Includes setup, teardown and subtest errors before unittest flattens them.
+        if _long_path(err[1]):
+            self.path_error = True
+            return PATH_DIAGNOSTIC['recovery']
+        return super()._exc_info_to_string(err, test)
 
 
 def selection(groups):
@@ -112,7 +143,7 @@ def run_module(name):
     with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
         suite = unittest.TestLoader().discover(str(TESTS), pattern=name + '.py')
         count = suite.countTestCases()
-        result = unittest.TestResult()
+        result = SmokeResult()
         suite.run(result)
     skipped = []
     for case, reason in result.skipped:
@@ -129,7 +160,8 @@ def run_module(name):
     status = ('ERROR' if errors else 'FAILED' if failures else 'INCOMPLETE' if incomplete
               else 'PENDING' if any(s['status'] == 'runtime_pending' for s in skipped) else 'PASSED')
     return dict(module=name, status=status, discovered=count, executed=executed,
-                passed=max(0, passed), failed=failed, errors=errored, skipped=skipped)
+                passed=max(0, passed), failed=failed, errors=errored, skipped=skipped,
+                **(PATH_DIAGNOSTIC if result.path_error else {}))
 
 
 def _windows(args, env, root, timeout, activation=None):
@@ -165,8 +197,17 @@ def _profile_child(name):
     scope = packet['scope']
     profile.need(name in profile.MODULES and name in scope['modules'] and
                  set(scope['modules']) <= set(KNOWN), 'profile_scope')
-    with profile.verified(packet['directory'], scope, packet['grant']):
-        report = run_module(name)
+    return _module_exit(name, profile.verified(packet['directory'], scope, packet['grant']))
+
+
+def _module_exit(name, context):
+    try:
+        with context:
+            report = run_module(name)
+    except OSError as error:
+        if not _long_path(error):
+            raise
+        report = dict(module=name, status='ERROR', **PATH_DIAGNOSTIC)
     print(json.dumps(report))
     return exit_code(report['status'])
 
@@ -188,7 +229,7 @@ def isolated(name, timeout):
 
 def _isolated(name, timeout, activation):
     args = _arguments(name, activation is not None)
-    with tempfile.TemporaryDirectory(prefix='dma-') as td:
+    with tempfile.TemporaryDirectory(prefix='d-' if sys.platform == 'win32' else 'dma-') as td:
         root = Path(td).resolve()
         env = dict(HOME=str(root), TMPDIR=str(root), PATH=os.defpath, GIT_CONFIG_NOSYSTEM='1',
                    GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT='0')
@@ -264,7 +305,14 @@ def _checked_report(name, report):
     status = report.get('status')
     if status not in ('PASSED', 'PENDING', 'INCOMPLETE', 'FAILED', 'ERROR'):
         return invalid
+    if 'diagnostic' in report or 'recovery' in report:
+        if (sys.platform != 'win32' or status in ('PASSED', 'PENDING')
+                or report.get('diagnostic') != PATH_DIAGNOSTIC['diagnostic']):
+            return invalid
+        report = dict(report, **PATH_DIAGNOSTIC)
     if status == 'ERROR' and 'discovered' not in report:
+        if 'diagnostic' in report:
+            return dict(module=name, status='ERROR', exit_code=1, **PATH_DIAGNOSTIC)
         return dict(module=name, status='ERROR', reason='invalid_module_result', exit_code=report.get('exit_code'))
     if (any(type(report.get(k)) is not int or report[k] < 0 for k in ('discovered', 'executed', 'passed'))
             or any(type(report.get(k, [])) is not list for k in ('failed', 'errors', 'skipped'))):
@@ -310,8 +358,10 @@ def run(groups, *, launch=isolated, emit=print):
             report = dict(module=name, status='INTERRUPTED')
         except subprocess.TimeoutExpired:
             report = dict(module=name, status='TIMEOUT')
-        except (OSError, ValueError, KeyError, RuntimeError):
+        except (OSError, ValueError, KeyError, RuntimeError) as error:
             report = dict(module=name, status='ERROR', reason='launcher_or_cleanup_error')
+            if _long_path(error):
+                report.update(PATH_DIAGNOSTIC)
         report['seconds'] = round(monotonic() - before, 3)
         results.append(report)
         emit(json.dumps(report, sort_keys=True), flush=True)
@@ -333,6 +383,8 @@ def run(groups, *, launch=isolated, emit=print):
                    platform_skipped=sum(item['status'] == 'platform_skipped' for r in results for item in r.get('skipped', [])),
                    skipped=sum(len(r.get('skipped', [])) for r in results))
     summary.update(_coverage(results))
+    if any(r.get('diagnostic') == PATH_DIAGNOSTIC['diagnostic'] for r in results):
+        summary.update(PATH_DIAGNOSTIC)
     if unrun or elapsed >= BUDGET or statuses & {'INCOMPLETE', 'INTERRUPTED', 'TIMEOUT'}:
         summary['status'] = 'INCOMPLETE'
     elif statuses & {'FAILED', 'ERROR'}:
@@ -394,7 +446,7 @@ def profile_step(groups, *, wheelhouse=None, approve=None):
                             platform_holds=summary['platform_holds'], passed=summary['passed'],
                             executed=summary['executed'], skipped=summary['skipped'],
                             next_action='review_results' if passed else 'review_remaining_checks',
-                            message='Review the smoke results. Skipped capabilities remain unverified.')
+                            message=summary.get('recovery', 'Review the smoke results. Skipped capabilities remain unverified.'))
             scope = profile.review(wheelhouse, modules)[0]
             return dict(base, status='REVIEW', next_action='request_exact_profile_approval',
                         dependency_holds=_holds(pending, 'approval_required', 'review_profile', scope),
@@ -403,7 +455,11 @@ def profile_step(groups, *, wheelhouse=None, approve=None):
                         message='The local signing and YAML packages match the reviewed pins. Review them before use.')
     except profile.Hold as exc:
         reason = str(exc)
-    except (OSError, ValueError, KeyError, TypeError, profile.BadZipFile):
+    except (OSError, ValueError, KeyError, TypeError, profile.BadZipFile) as error:
+        if _long_path(error):
+            return dict(base, status='PENDING', next_action='review_remaining_checks',
+                        dependency_holds=_holds(pending, 'profile_unverified', 'review_remaining_checks'),
+                        message=PATH_DIAGNOSTIC['recovery'], **PATH_DIAGNOSTIC)
         reason = 'profile_unverified'
     if reason in ('python312_required', 'private_venv_required', 'isolated_runner_required'):
         action, message = 'prepare_isolated_python312', 'These checks need an isolated Python 3.12 virtual environment.'
@@ -436,7 +492,7 @@ def checked_run(groups):
 
 def main():
     parser = argparse.ArgumentParser(description='DMA Windows offline smoke, ' + VERSION)
-    parser.add_argument('groups', nargs='*', help='IR SM WB DMA (default), PHASE2, or selected requirement IDs')
+    parser.add_argument('groups', nargs='*', help='IR SM WB DMA (default), PHASE2, PATHS, or selected requirement IDs')
     parser.add_argument('--list', action='store_true', help='print the versioned test map')
     parser.add_argument('--dependency-status', action='store_true', help='review optional runtime requirements only')
     parser.add_argument('--profile-wheels', type=Path, help='inspect local wheels only, requires --dependency-status')
@@ -451,15 +507,19 @@ def main():
     if args.module and (args.dependency_status or args.profile_wheels) or args.profile_wheels and not args.dependency_status:
         parser.error('profile inspection requires --dependency-status only')
     if args.module:
-        result = run_module(args.module)
-        print(json.dumps(result))
-        return exit_code(result['status'])
+        return _module_exit(args.module, nullcontext())
     if any(group not in SUITES for group in args.groups):
         parser.error('unknown selector, use --list')
     if args.dependency_status:
         print(json.dumps(profile_step(args.groups or DEFAULT, wheelhouse=args.profile_wheels), sort_keys=True))
         return 0
-    return checked_run(args.groups or DEFAULT)
+    try:
+        return checked_run(args.groups or DEFAULT)
+    except OSError as error:
+        if not _long_path(error):
+            raise
+        print(json.dumps(dict(status='ERROR', **PATH_DIAGNOSTIC)))
+        return 1
 
 
 if __name__ == '__main__':

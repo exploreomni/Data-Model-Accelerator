@@ -14,6 +14,14 @@ The offline rehearsal cannot verify a desktop session. Use the [paired release
 guide](https://github.com/exploreomni/Omni-Artifact-Accelerator/blob/main/docs/windows-parity-tests.md)
 for the full Windows qualification process and separate release checks.
 
+## Check short and nested folders
+
+Use the same reviewed pair and Python 3.12 in the offline test workspace. Start with a short private local parent such as `C:\Work` if approved. Repeat with the same bytes under a deeper parent, then change only the temporary location. Use ordinary folders on local NTFS. Keep links, synced storage and existing projects out of the test. Never change system settings or Git defaults.
+
+Run `python -I -S -B tests/run_windows_smoke.py PATHS` from the Data Model Accelerator checkout. Include `IR SM WB DMA PHASE2 EN-2 EN-5` for regression coverage. Keep optional runtime holds visible. Repeat the managed dashboard check from the paired Artifact Accelerator checkout.
+
+Both entries should make the same routing decision. Long paths that work may have an advisory. An actual Windows path refusal must identify the affected step and offer a shorter location, with no write approval. Verify that the same revision succeeds there. A changed pin or line ending must still stop the check at either depth. Keep the final native Windows result separate from portable or simulated checks.
+
 ## Offline smoke for maintainers
 
 Run from the DMA checkout with the approved Python interpreter and local Git.

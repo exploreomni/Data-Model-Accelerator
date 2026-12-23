@@ -1,5 +1,6 @@
 """Exercise the DMA smoke selector, interruption policy and capability checks."""
 import io
+import json
 import tempfile
 from pathlib import Path
 import subprocess
@@ -41,6 +42,7 @@ class SmokeTests(unittest.TestCase):
         self.assertEqual(smoke.VERSION, 'dma_windows_smoke.v1')
         modules = smoke.selection(smoke.DEFAULT)
         self.assertEqual(len(modules), 12)
+        self.assertEqual(smoke.selection(['PATHS']), ['test_windows_paths'])
         self.assertEqual(smoke.selection(['EN-3', 'EN-5']), ['test_text_encoding'])
         self.assertIn('test_looker_branch_review', smoke.selection(['RT-6']))
         self.assertIn('test_windows_smoke_profile', smoke.selection(['RT-3']))
@@ -239,6 +241,79 @@ class SmokeTests(unittest.TestCase):
                 self.assertEqual(result['incomplete'], ['test_windows_smoke'])
                 self.assertEqual((result['completed'], result['errors']), (0, 1))
                 self.assertEqual(smoke.exit_code(result['status']), 1)
+
+    def test_windows_long_path_fails_without_disclosing_paths_or_losing_other_failures(self):
+        problem = OSError('private fixture path')
+        problem.winerror = 206
+
+        class LongPath(unittest.TestCase):
+            def runTest(self):
+                with self.subTest(step='create'):
+                    raise problem
+
+        class Failure(unittest.TestCase):
+            def runTest(self):
+                self.fail('fixture assertion')
+
+        module = 'test_windows_smoke'
+        suite = unittest.TestSuite([LongPath(), Failure()])
+        with patch.object(sys, 'platform', 'win32'), patch.object(unittest.TestLoader, 'discover', return_value=suite):
+            child = smoke.run_module(module)
+            self.assertEqual(child['status'], 'ERROR')
+            self.assertEqual(child['diagnostic'], 'windows_path_too_long')
+            self.assertNotIn('private fixture path', str(child))
+            child['recovery'] = 'private fixture path'
+            output = Mock()
+            summary = smoke.run(['WT-8'], launch=Mock(return_value=child), emit=output)
+            self.assertNotIn('private fixture path', str(output.call_args_list))
+            self.assertEqual((summary['status'], summary['errors'], summary['failures']), ('FAILED', 1, 1))
+            self.assertIn('shorter', summary['recovery'])
+            self.assertEqual(smoke.exit_code(summary['status']), 1)
+
+    def test_long_path_diagnostic_requires_windows_os_code_and_preserves_launch_failure(self):
+        for platform, code, expected in (('win32', 206, True), ('win32', 5, False),
+                                         ('win32', None, False), ('darwin', 206, False)):
+            error = OSError('private fixture path [WinError 206]')
+            if code is not None:
+                error.winerror = code
+            with self.subTest(platform=platform, code=code), patch.object(sys, 'platform', platform):
+                result = smoke.run(['WT-8'], launch=Mock(side_effect=error), emit=Mock())
+                self.assertEqual((result['status'], result['errors'], result['completed']), ('FAILED', 1, 0))
+                self.assertEqual('diagnostic' in result, expected)
+                self.assertNotIn('private fixture path', str(result))
+
+    def test_discovery_long_path_reaches_parent_as_an_incomplete_failed_module(self):
+        error = OSError('private fixture path')
+        error.winerror = 206
+        name = 'test_windows_smoke'
+        with patch.object(sys, 'platform', 'win32'), \
+                patch.object(unittest.TestLoader, 'discover', side_effect=error), \
+                patch.object(sys, 'stdout', io.StringIO()) as out:
+            self.assertEqual(smoke._module_exit(name, smoke.nullcontext()), 1)
+            self.assertNotIn('private fixture path', out.getvalue())
+            result = smoke.run(['WT-8'], launch=Mock(return_value=json.loads(out.getvalue())), emit=Mock())
+            self.assertEqual((result['status'], result['incomplete']), ('FAILED', [name]))
+            self.assertEqual(result['diagnostic'], 'windows_path_too_long')
+
+    def test_native_child_uses_a_unique_short_temporary_folder_and_keeps_error(self):
+        name = 'test_windows_smoke'
+        error = OSError('private fixture path')
+        error.winerror = 206
+        folders = []
+
+        def launch(args, env, root, timeout, activation):
+            folders.append(root)
+            self.assertTrue(root.is_dir() and root.name.startswith('d-'))
+            self.assertGreater(len(root.name), 2)
+            raise ValueError('fixture wrapper') from error
+
+        with patch.object(sys, 'platform', 'win32'), patch.object(smoke, '_windows', side_effect=launch):
+            for _ in range(2):
+                summary = smoke.run(['WT-8'], emit=Mock())
+                self.assertEqual((summary['status'], summary['incomplete']), ('FAILED', [name]))
+                self.assertEqual(summary['diagnostic'], 'windows_path_too_long')
+        self.assertEqual(len(set(folders)), 2)
+        self.assertFalse(any(folder.exists() for folder in folders))
 
 
 if __name__ == '__main__':
