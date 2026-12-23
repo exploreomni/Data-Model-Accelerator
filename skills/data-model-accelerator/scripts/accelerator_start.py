@@ -4,6 +4,7 @@ Resolve intent from the user's request in the host. Never infer authorization
 from text, available tools, installed files or a previous sample.
 """
 import argparse
+import errno
 import importlib.util
 import json
 import os
@@ -115,8 +116,55 @@ def _checkout_workspace(here):
         return None
 
 
+def _verifier():
+    spec = importlib.util.spec_from_file_location('_start_setup', Path(__file__).absolute().with_name('accelerator_setup.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def review_windows_folder(entry, parent, *, purpose='checkouts'):
+    """Review an existing parent. This cannot move a project or authorize writes."""
+    setup = entry.get('setup', {})
+    if (purpose not in ('checkouts', 'workspace', 'temporary') or sys.platform != 'win32'
+            or not (entry.get('reason') == 'windows_path_too_long' or setup.get('windows_path_advice'))
+            or any(k not in setup for k in NAMES)):
+        raise SetupSelectionError('Use the original setup check for this task.')
+    result = dict(authorizes_write=False, authorizes_read=False, created_project=False)
+    try:
+        module = _verifier()
+        folder = Path(parent)
+        if not folder.is_absolute() or folder == folder.parent:
+            raise ValueError('select a local parent')
+        module._work_parent(folder, setup)
+        # Reuse the local storage guard for mixed NTFS aliases, declared sync
+        # roots and project folders. No profile is selected or read.
+        expanded = module._api_helper()._safe_location(folder)
+        if expanded != folder:
+            module._work_parent(expanded, setup)
+        for path in {folder, expanded}:
+            if purpose == 'checkouts':
+                plan = {k: path / name / 'skills' for k, name in CHECKOUTS.items()}
+            else:
+                plan = {'temporary' if purpose == 'temporary' else 'work_parent': path}
+            if module.windows_path_advice(**plan):
+                return dict(result, next_action='recover', message='Please choose a shorter private local folder.')
+        if purpose != 'checkouts':
+            return dict(result, next_action='recheck_location',
+                        message='This folder has space for the expected path lengths. I can recheck '
+                                'the affected step here. Your saved work will stay in place.')
+        if any(module._stat(folder / name) is not None for name in CHECKOUTS.values()):
+            raise ValueError('existing copies')
+    except (OSError, ValueError, ImportError, SyntaxError):
+        return dict(result, next_action='recover',
+                    message='Choose another private local folder outside synced storage and existing checkouts.')
+    return dict(result, next_action='confirm_clean_copy',
+                message='Both reviewed copies fit within the expected path lengths. May I prepare them here and recheck '
+                        'your setup? Your original files and saved work will stay in place.')
+
+
 def _setup(options, workspace, inspect_root, work_parent, need, observed, route, manifest,
-           source_route, omni_route, operation_route, interview, new_artifact=False, model_parsers=False):
+           source_route, omni_route, operation_route, interview, required, new_artifact=False, model_parsers=False):
     # Load only the first-party verifier next to this entry, never a script
     # discovered in a companion, reference, customer project or current directory.
     here = Path(__file__).absolute()
@@ -145,18 +193,24 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
             raise SetupSelectionError('For a renamed checkout use --companion-root with its peer skills directory.')
         other = 'dma' if current == 'oaa' else 'oaa'
         options['companion_root'] = parent / CHECKOUTS[other] / 'skills'
-    spec = importlib.util.spec_from_file_location('_start_setup', here.with_name('accelerator_setup.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = _verifier()
     result = module.inspect_setup(inspect_root if inspect_root is not None else here.parents[2],
                                   compare_stages=inspect_root is not None, **options)
+    parent = work_parent if work_parent is not None else workspace
+    if sys.platform == 'win32':
+        advice = module.windows_path_advice(
+            **{key: result[key]['root'] for key in required},
+            work_parent=Path(parent).absolute() if parent is not None else None,
+            temporary=module._temporary_hint() if inspect_root is None else None)
+        if advice:
+            result['windows_path_advice'] = advice
     if manifest is not None:
         result['release'] = module.check_manifest(result, manifest)
     guidance = None
-    # Recovery takes priority over loading any further setup or parser code.
-    if inspect_root is None and any(result[k]['status'] == 'drift' and
-                                    (interview is not None or model_parsers or NAMES[k] == here.parents[1].name)
-                                    for k in NAMES):
+    # Only hold the requested workflows. A length forecast never overrides an
+    # integrity failure or disqualifies a readable long-path installation.
+    if inspect_root is None and any(result[k]['status'] == 'drift' or
+                                    result[k].get('reason') == 'windows_path_too_long' for k in required):
         return result, None
     if model_parsers:
         # Inspect the selected runtime before the connection interview. Never
@@ -168,7 +222,9 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
             preflight = importlib.util.module_from_spec(check)
             check.loader.exec_module(preflight)
             result['parser_check'] = preflight.parser_readiness()
-        except (OSError, ImportError, AttributeError, SyntaxError):
+        except (OSError, ImportError, AttributeError, SyntaxError) as exc:
+            if module.windows_path_error(exc):
+                raise
             result['parser_check'] = dict(status='runtime_not_ready', install_authorized=False,
                 message='I need the complete reviewed migration tools to check Python 3.12. Keep your current copy.')
         if result['parser_check']['status'] != 'ready':
@@ -188,8 +244,8 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
             # prompt where the host has yet to request an explicit operation.
             accounts = [key for key, step in guidance.get('operations', {}).items() if 'account' in step]
             need = tuple(dict.fromkeys([*need, *accounts]))
-        result['task'] = module.check_task(result, work_parent if work_parent is not None else workspace,
-                                           need, observed, route, overrides=overrides, new_artifact=new_artifact)
+        result['task'] = module.check_task(result, parent, need, observed, route,
+                                           overrides=overrides, new_artifact=new_artifact)
     return result, guidance
 
 
@@ -382,21 +438,42 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     interview = (source, connections, guided, environment, intent) if intent in MIGRATIONS and not save_only else None
     new_artifact = not save_only and (intent in ('net-new', 'migration') and focus != 'models'
                                       or intent in ('refactor', 'pre-migration-refactor') and focus == 'artifacts')
-    setup, guidance = _setup(options, workspace, inspect_root, work_parent, need, observed, route,
-                             manifest=manifest, source_route=source_route, omni_route=omni_route,
-                             operation_route=operation_route, interview=interview, new_artifact=new_artifact,
-                             model_parsers=model_parsers)
-    ready = [key for key in NAMES if setup[key]['status'] == 'ready']
     paired = not save_only and intent in (*MIGRATIONS, 'refactor')
+    selected = {'models': 'dma', 'artifacts': 'oaa'}.get(focus)
+    required = [k for k in NAMES if (paired or intent == 'resume' or inspect_root is not None
+                or k == selected or NAMES[k] == Path(__file__).parents[1].name)]
+    try:
+        setup, guidance = _setup(options, workspace, inspect_root, work_parent, need, observed, route,
+                                 manifest=manifest, source_route=source_route, omni_route=omni_route,
+                                 operation_route=operation_route, interview=interview, required=required,
+                                 new_artifact=new_artifact, model_parsers=model_parsers)
+    except OSError as exc:
+        # The path to the verifier or release manifest itself may be unavailable.
+        code = getattr(exc, 'winerror', None)
+        if sys.platform != 'win32' or not (code == 206 or code is None and exc.errno == errno.ENAMETOOLONG):
+            raise
+        return dict(protocol=START_PROTOCOL, intent=intent, next_action='recover', reason='windows_path_too_long',
+                    agents_dispatched=False, created_project=False, authorizes_read=False, authorizes_write=False,
+                    pending_setup=['verified-entry'],
+                    message='Windows could not open a setup file this far inside the folder. I need to reopen '
+                            'the same reviewed version from a shorter private local folder and recheck setup. '
+                            'Your original files and saved work stay in place.')
+    ready = [key for key in NAMES if setup[key]['status'] == 'ready']
     result = {'protocol': START_PROTOCOL, 'intent': intent, 'setup': setup,
               'ready_skills': ready if inspect_root is None else [], 'paired_assessment': paired, 'authorizes_write': False,
               'agents_dispatched': False, 'created_project': False}
-    selected = {'models': 'dma', 'artifacts': 'oaa'}.get(focus)
-    affected = [k for k in NAMES if setup[k]['status'] == 'drift' and
-                (paired or intent == 'resume' or k == selected or NAMES[k] == Path(__file__).parents[1].name)]
+    affected = [k for k in required if setup[k]['status'] == 'drift']
     if inspect_root is None and affected:
         return dict(result, next_action='recover', pending_setup=affected, authorizes_read=False,
                     message=setup[affected[0]]['recovery'])
+    blocked = [k for k in required if setup[k].get('reason') == 'windows_path_too_long']
+    path_hold = next((h for h in setup.get('task', {}).get('holds', ())
+                      if h.get('reason') == 'windows_path_too_long'), None)
+    if blocked or path_hold:
+        return dict(result, next_action='recover', reason='windows_path_too_long', authorizes_read=False,
+                    pending_setup=blocked or ['workspace'],
+                    message=setup[blocked[0]]['recovery'] if blocked else path_hold['recovery'],
+                    choices=['Check a shorter private folder', 'Pause and keep my work in place'])
     if manifest is not None and (setup['release']['status'] != 'match' or setup['pair'] != 'compatible_entry'):
         return dict(result, next_action='recover', pending_setup=setup['release']['mismatch'] or list(NAMES),
                     message='Use the original reviewed pair for this project. Preserve local edits and saved decisions.')
@@ -663,9 +740,12 @@ def diagnostic(result):
     setup = result.get('setup', {})
     task = setup.get('task', {})
     hold = task.get('first_hold') or {}
+    if result.get('reason') == 'windows_path_too_long':
+        hold = dict(step='windows_path_too_long',
+                    recovery='Check a shorter private local folder and retry with the same reviewed versions.')
     if result.get('pending_setup') == ['model-parsers']:
         hold = dict(step='model-parsers', recovery=setup['parser_check']['message'])
-    return dict(schema='omni-setup-diagnostic.v1', next_action=result['next_action'],
+    report = dict(schema='omni-setup-diagnostic.v1', next_action=result['next_action'],
                 host=setup.get('host'), python=task.get('python'), platform=task.get('platform'),
                 pair=setup.get('pair'), release=setup.get('release', {}).get('status'),
                 packages={key: {field: setup[key][field] for field in ('status', 'identity_sha256','revision')}
@@ -674,6 +754,10 @@ def diagnostic(result):
                 recovery=hold.get('recovery') or ('Restore the original reviewed copies before retrying.'
                                                  if result['next_action'] == 'recover' else None),
                 authorizes_write=False)
+    if 'windows_path_advice' in setup:
+        report['windows_path_risks'] = [area for area in (*NAMES, 'workspace', 'temporary')
+                                        if area in setup['windows_path_advice']['excess_units']]
+    return report
 
 
 def main(argv=None):

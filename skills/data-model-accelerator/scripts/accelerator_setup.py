@@ -2,15 +2,17 @@
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from functools import lru_cache
+import errno
 import hashlib
 import importlib.util
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import stat
 import sys
+import tempfile
 import tokenize
 
 OAA = 'omni-artifact-accelerator'
@@ -61,6 +63,52 @@ RECOVERY = {
     'drift': 'Review the differences against the chosen reference and preserve local edits.',
     'blocked': 'Resolve unsafe paths, conflicting copies or incompatible startup files before dispatch.',
 }
+
+
+# Compatibility forecast only. Long-path-aware readers can open larger paths.
+# Lengths are UTF-16 units below skills/ for a full release, including examples.
+SKILL_TAIL = {'dma': 145, 'oaa': 71}
+WINDOWS_PATH_HELP = (
+    'Windows could not open a path this long. I can check a shorter private local folder '
+    'and retry with the same reviewed versions. Your original files, saved work and '
+    'credentials stay in place. Would you like me to check a shorter folder?')
+# Include the full candidate digest and the Windows atomic writer's temporary
+# leaf. Counting just intent.json misses the longest part of a managed preview.
+_NATIVE_WRITE = '.omni-native/executions/' + '0' * 64 + '/.oaa-' + '0' * 32
+WORK_TAIL = 'engagement/' + _NATIVE_WRITE
+TEMP_TAIL = 'o-00000000/p/tmp00000000/p/' + _NATIVE_WRITE
+
+
+def windows_path_error(error):
+    if sys.platform != 'win32' or not isinstance(error, OSError):
+        return False
+    code = getattr(error, 'winerror', None)
+    return code == 206 or (code is None and error.errno == errno.ENAMETOOLONG)
+
+
+def windows_path_advice(*, dma=None, oaa=None, work_parent=None, temporary=None):
+    """Estimate a proposed layout without probing, creating or disclosing any paths."""
+    # Leave space for the terminating NUL. Use representative staging and
+    # validation paths, not a hard limit on existing projects or user names.
+    risks = {}
+    for area, base, tail in (('dma', dma, SKILL_TAIL['dma']), ('oaa', oaa, SKILL_TAIL['oaa']),
+                             ('workspace', work_parent, len(WORK_TAIL)), ('temporary', temporary, len(TEMP_TAIL))):
+        if not base:
+            continue
+        path = PureWindowsPath(os.fsdecode(base)) / ('x' * tail)
+        units = len(str(path).encode('utf-16-le', errors='surrogatepass')) // 2
+        if units >= 260:
+            risks[area] = units - 259
+    if risks:
+        return dict(reason='windows_path_risk', excess_units=risks, blocking=False,
+                    recovery='Some tools may need shorter paths. I can check a shorter private local '
+                             'folder before the next step. Your existing files stay in place.')
+
+
+def _temporary_hint():
+    # gettempdir() can write a probe. Use only cached or configured locations.
+    hint = tempfile.tempdir or next((os.environ[k] for k in ('TMPDIR', 'TEMP', 'TMP') if os.environ.get(k)), None)
+    return os.path.abspath(os.fsdecode(hint)) if hint else None
 
 
 @lru_cache(maxsize=1)
@@ -311,7 +359,9 @@ def _revision(root):
                 value = next((line.split(' ', 1)[0] for line in text(git / 'packed-refs', 1048576).splitlines()
                               if line.partition(' ')[2] == ref), '')
         return value if re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', value) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
+        if windows_path_error(error):
+            raise
         return None
 
 
@@ -412,8 +462,10 @@ def _inspect(main, supplied, references, *, compare_stages=False):
                           comparison='different' if missing or changed or extra or result['status'] == 'drift' else 'match')
             if result['status'] == 'ready' and result['comparison'] == 'different':
                 result['status'] = 'drift'
-    except (OSError, ValueError, TypeError, RecursionError, tokenize.TokenError, SyntaxError):
+    except (OSError, ValueError, TypeError, RecursionError, tokenize.TokenError, SyntaxError) as exc:
         result.update(status='blocked', comparison='unavailable')
+        if windows_path_error(exc):
+            result['reason'] = 'windows_path_too_long'
     return result
 
 
@@ -468,6 +520,8 @@ def inspect_setup(skills_root, *, companion_root=None, reference_root=None, comp
         row['integrity'] = ('changed' if row['status'] == 'drift' else
                             'reference_match' if row['comparison'] == 'match' else 'unverified')
         row['recovery'] = CHECKOUT_HELP if row['status'] == 'drift' else RECOVERY[row['status']]
+        if row.get('reason') == 'windows_path_too_long':
+            row['recovery'] = WINDOWS_PATH_HELP
         result[key] = row
     result['pair'] = 'unavailable'
     if all(result[k]['status'] == 'ready' for k in ('oaa', 'dma')):
@@ -1224,16 +1278,22 @@ def check_task(setup, parent, needs, observed, route, *, overrides=None, new_art
         hold('python', 'Select an approved Python 3.9 or later interpreter.')
     if setup['host'] == 'unknown':
         hold('host', 'Identify the active assistant and verify the loaded copy before dispatch.')
+    path_error = False
     recovery = 'Select an existing local project parent outside the checkouts. Keep saved projects in place.'
     try:
         selected = _work_parent(parent, setup)
     except (ValueError, OSError) as exc:
-        if str(exc) == 'app_storage_unverified':
+        path_error = windows_path_error(exc)
+        if path_error:
+            recovery = WINDOWS_PATH_HELP
+        elif str(exc) == 'app_storage_unverified':
             recovery = ('I can’t verify that this app keeps work in a lasting folder. Choose an approved, '
                         'unsynced local folder outside app storage. Keep saved projects in place.')
         selected = None
     if not selected:
         hold('workspace', recovery)
+        if path_error:
+            holds[-1]['reason'] = 'windows_path_too_long'
     elif new_artifact and setup['oaa']['root']:
         # Repository entry requires the new project next to the OAA checkout.
         # A verified package manifest also identifies a renamed checkout.

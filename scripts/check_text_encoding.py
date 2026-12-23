@@ -13,7 +13,7 @@ import tokenize
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = ('test_accelerator_interview.py', 'test_accelerator_start.py', 'test_migration_batch_intake.py',
-          'test_text_encoding.py', 'test_text_recovery.py', 'text_fixtures.py', 'windows_encoding_probe.py')
+          'test_windows_paths.py', 'test_text_encoding.py', 'test_text_recovery.py', 'text_fixtures.py', 'windows_encoding_probe.py')
 CONVERTED = {
     'omni-artifact-accelerator': (
         'private_project.py', 'stage_gate_fixture.py', 'test_custom_chart_inventory.py',
