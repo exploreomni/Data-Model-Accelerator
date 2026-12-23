@@ -213,8 +213,34 @@ class ProfileLifecycle(unittest.TestCase):
             self.launch.return_value.wait.side_effect = setup.subprocess.TimeoutExpired('notepad', 0.5)
             result = self.cli('prepare', '--open-local')
             self.assertIn('confirm_editor_visible', result['next_action'])
+            self.assertIn('Notepad', result['message'])
+            self.assertIn('API_ORIGIN', result['message'])
+            self.assertIn('The file looks different', result['choices'])
+            self.assertFalse(result['credentials_checked'])
             self.launch.return_value.wait.assert_called_with(timeout=0.5)
             self.cli('check', ok=False)
+
+    def test_disposable_editor_save_proof_requires_matching_location_and_content(self):
+        spec = importlib.util.spec_from_file_location(
+            'marker_probe', Path(__file__).with_name('native_windows_storage_probe.py'))
+        probe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(probe)
+        marker = 'a' * 32
+        sample = ('Synthetic storage test ' + marker).encode('ascii')
+        location = '1' * 64
+        for end in (b'\nOK', b'\r\nOK\r\n'):
+            probe._verify_save(sample + end, sample, location, location)
+            probe._verify_save(b'\xef\xbb\xbf' + sample + end, sample, location, location)
+        for raw, actual in ((sample, location), (sample + b'\nOK', '2' * 64), (b'other\nOK', location),
+                            (sample + b'\nOK\nextra', location), (sample + b'\xff', location)):
+            with self.assertRaises(ValueError):
+                probe._verify_save(raw, sample, location, actual)
+        for invalid in ('../sample', marker + 'a', ''):
+            with self.assertRaises(ValueError):
+                probe.observe(None, self.parent, invalid)
+        with self.assertRaises(ValueError):
+            probe.observe(None, self.parent, marker, create=True, expected_location=location)
+        self.launch.assert_not_called()
 
     def test_windows_chat_launch_uses_system_notepad_without_shell_or_credentials(self):
         import ctypes

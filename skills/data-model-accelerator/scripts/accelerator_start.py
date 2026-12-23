@@ -123,13 +123,25 @@ def _verifier():
     return module
 
 
+def preflight_windows_checkout(parent):
+    """A trusted entry may check a proposed pair before either copy is downloaded."""
+    if sys.platform != 'win32':
+        raise SetupSelectionError('Use the original setup check for this task.')
+    return _review_folder(parent, 'checkouts', {key: {'root': None} for key in NAMES})
+
+
 def review_windows_folder(entry, parent, *, purpose='checkouts'):
     """Review an existing parent. This cannot move a project or authorize writes."""
     setup = entry.get('setup', {})
     if (purpose not in ('checkouts', 'workspace', 'temporary') or sys.platform != 'win32'
-            or not (entry.get('reason') == 'windows_path_too_long' or setup.get('windows_path_advice'))
+            or not (entry.get('reason') in ('windows_path_too_long', 'app_storage_unverified')
+                    or setup.get('windows_path_advice'))
             or any(k not in setup for k in NAMES)):
         raise SetupSelectionError('Use the original setup check for this task.')
+    return _review_folder(parent, purpose, setup)
+
+
+def _review_folder(parent, purpose, setup):
     result = dict(authorizes_write=False, authorizes_read=False, created_project=False)
     try:
         module = _verifier()
@@ -149,13 +161,18 @@ def review_windows_folder(entry, parent, *, purpose='checkouts'):
                 plan = {'temporary' if purpose == 'temporary' else 'work_parent': path}
             if module.windows_path_advice(**plan):
                 return dict(result, next_action='recover', message='Please choose a shorter private local folder.')
+        if purpose == 'workspace' and setup.get('new_artifact') and not module.artifact_parent_matches(folder, setup):
+            return dict(result, next_action='recover', reason='artifact_parent_required',
+                        message=module.ARTIFACT_PARENT_HELP)
         if purpose != 'checkouts':
             return dict(result, next_action='recheck_location',
                         message='This folder has space for the expected path lengths. I can recheck '
                                 'the affected step here. Your saved work will stay in place.')
         if any(module._stat(folder / name) is not None for name in CHECKOUTS.values()):
             raise ValueError('existing copies')
-    except (OSError, ValueError, ImportError, SyntaxError):
+    except (OSError, ValueError, ImportError, SyntaxError) as exc:
+        if str(exc) == 'app_storage_unverified':
+            return dict(result, next_action='recover', reason='app_storage_unverified', message=module.APP_STORAGE_HELP)
         return dict(result, next_action='recover',
                     message='Choose another private local folder outside synced storage and existing checkouts.')
     return dict(result, next_action='confirm_clean_copy',
@@ -198,12 +215,34 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
                                   compare_stages=inspect_root is not None, **options)
     parent = work_parent if work_parent is not None else workspace
     if sys.platform == 'win32':
+        roots = {key: result[key]['root'] for key in required}
+        incomplete = []
+        if inspect_root is None:
+            if new_artifact:
+                result['new_artifact'] = True
+            # A failed checkout can be missing its entire skills directory.
+            # Estimate only its name. Do not inspect an undiscovered sibling.
+            for key in required:
+                if result[key]['status'] not in ('missing', 'incomplete'):
+                    continue
+                incomplete.append(key)
+                if not roots[key] and NAMES[key] != here.parents[1].name:
+                    if options.get('companion_root') is not None:
+                        roots[key] = Path(options['companion_root']).absolute()
+                    elif here.parents[3].name in CHECKOUTS.values():
+                        roots[key] = here.parents[4] / CHECKOUTS[key] / 'skills'
         advice = module.windows_path_advice(
-            **{key: result[key]['root'] for key in required},
+            **roots, unverified=incomplete,
             work_parent=Path(parent).absolute() if parent is not None else None,
             temporary=module._temporary_hint() if inspect_root is None else None)
         if advice:
             result['windows_path_advice'] = advice
+            affected = [key for key in incomplete if key in advice['excess_units']]
+            if affected:
+                advice.update(blocking=True, incomplete=affected,
+                              recovery='I couldn’t find a complete copy of ' + CHECKOUTS[affected[0]] +
+                              '. This folder may be too deep for that version. Can I check a shorter private '
+                              'folder first? Your existing files and saved work will stay in place.')
     if manifest is not None:
         result['release'] = module.check_manifest(result, manifest)
     guidance = None
@@ -211,6 +250,8 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
     # integrity failure or disqualifies a readable long-path installation.
     if inspect_root is None and any(result[k]['status'] == 'drift' or
                                     result[k].get('reason') == 'windows_path_too_long' for k in required):
+        return result, None
+    if result.get('windows_path_advice', {}).get('blocking'):
         return result, None
     if model_parsers:
         # Inspect the selected runtime before the connection interview. Never
@@ -388,9 +429,6 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         raise SetupSelectionError('Use the saved scope on resume. Select a focus only for a work request.')
     if inspect_root is not None and (intent != 'welcome' or focus):
         raise SetupSelectionError('Use --inspect-root by itself to check an installation before starting work.')
-    if model_parsers and (intent not in (*MIGRATIONS, 'resume') or save_only or resume_request is not None
-                          or check_branch or review_branches):
-        raise SetupSelectionError('Check parsers separately for a migration that needs the model parser profile.')
     if review_branches and check_branch:
         raise SetupSelectionError('Review migration branches separately from comparing one branch.')
     if check_branch or review_branches:
@@ -424,6 +462,10 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                             'refactor': 'Improve existing data or reports',
                             'net-new': 'Answer a new question with our data',
                             'tour': 'Just exploring. Show me an example.'}}
+    # An inherited parser option must never turn a sample or a question into setup.
+    if model_parsers and (intent not in (*MIGRATIONS, 'resume') or save_only or resume_request is not None
+                          or check_branch or review_branches):
+        raise SetupSelectionError('Check parsers separately for a migration that needs the model parser profile.')
     if project_manifest is not None and intent != 'resume':
         raise SetupSelectionError('Use the saved pair only to resume its project.')
     # Rollback affects new starts only. Never redirect an old journal to the new default.
@@ -477,6 +519,17 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
     if manifest is not None and (setup['release']['status'] != 'match' or setup['pair'] != 'compatible_entry'):
         return dict(result, next_action='recover', pending_setup=setup['release']['mismatch'] or list(NAMES),
                     message='Use the original reviewed pair for this project. Preserve local edits and saved decisions.')
+    advice = setup.get('windows_path_advice', {})
+    if advice.get('blocking'):
+        return dict(result, next_action='recover', reason='incomplete_windows_checkout', authorizes_read=False,
+                    pending_setup=advice['incomplete'], message=advice['recovery'],
+                    choices=['Check a shorter private folder', 'Pause and keep my work in place'])
+    storage = next((h for h in setup.get('task', {}).get('holds', ())
+                    if h.get('reason') == 'app_storage_unverified'), None)
+    if storage and intent != 'welcome':
+        return dict(result, next_action='recover', reason=storage['reason'], authorizes_read=False,
+                    pending_setup=['workspace'], message=storage['recovery'],
+                    choices=['Check a private local folder', 'Pause and keep my work in place'])
     if model_parsers and setup['parser_check']['status'] != 'ready':
         return dict(result, next_action='recover', authorizes_read=False,
                     message=setup['parser_check']['message'], pending_setup=['model-parsers'])
@@ -605,38 +658,88 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                 pending_setup=unavailable, message=message)
 
 
+_BRANCH_OPERATIONS = {'check_saved_branch': 'branch comparison', 'review_migration_branches': 'branch review'}
+_BRANCH_ISSUES = {
+    'service_unavailable': 'The branch review service is unavailable.',
+    'session_expired': 'Your sign-in expired.',
+    'connection_unverified': 'I could not confirm a new connection for the saved project.',
+    'review_unverified': 'I could not confirm the outcome. Keep cleanup on hold for private review.',
+}
+_CONNECT = 'Use an approved connection'
+_HANDOFF = 'Prepare a lead handoff'
+_PAUSE = 'Save and pause'
+
+
+def _branch_reply(action, message, **fields):
+    return dict(next_action=action, message=message, authorizes_write=False, authorizes_read=False,
+                release_approved=False, **fields)
+
+
+def _branch_pending(operation, reason):
+    recovery = {}
+    if reason in ('service_unavailable', 'session_expired'):
+        recovery[_CONNECT] = 'Sign in through the approved service for the same saved project and account.'
+    recovery[_HANDOFF] = 'Prepare a private note for the migration lead here in chat.'
+    recovery[_PAUSE] = 'Keep your saved decisions and pause here.'
+    return _branch_reply('review_pending', f'{_BRANCH_ISSUES[reason]} The {operation} is pending. '
+                         'How would you like to continue?', operation=operation, reason=reason,
+                         choices=list(recovery), recovery=recovery)
+
+
+def branch_recovery_step(entry, pending, choice, *, reconnect=None):
+    """Use the host's private, saved-scope session factory only on an explicit connection choice."""
+    route = entry.get('next_action') if type(entry) is dict else None
+    operation = _BRANCH_OPERATIONS.get(route) if type(route) is str else None
+    reason = pending.get('reason') if type(pending) is dict else None
+    if (not operation or entry.get('intent') != 'resume' or type(reason) is not str or reason not in _BRANCH_ISSUES
+            or pending != _branch_pending(operation, reason) or type(choice) is not str
+            or choice not in pending['choices'] or (choice != _CONNECT and reconnect is not None)):
+        raise SetupSelectionError('Choose an available option for this pending branch request.')
+    if choice == _PAUSE:
+        return _branch_reply('paused', 'Paused. Your saved migration and its decisions are unchanged.')
+    if choice == _HANDOFF:
+        return _branch_reply('show_branch_handoff', 'Here is a private draft for the migration lead. Nothing was sent.',
+                             draft=f'Please check the saved project, approved connection and read access for the '
+                                   f'pending {operation} in the private review service. Keep any cleanup on hold '
+                                   'until previous attempts are reconciled.', sent=False)
+    # The trusted host must rebind and retain the fresh session privately. Never
+    # forward an old action, account, reference or grant, or call step() here.
+    try:
+        fresh = reconnect(route) if callable(reconnect) else None
+        if callable(getattr(fresh, 'step', None)):
+            return _branch_reply('confirm_branch_scope', 'Confirm the same saved project, account and scope '
+                                 'in the approved service before requesting a fresh read-only check. '
+                                 'No operation was retried. Keep uncertain cleanup on hold.')
+    except Exception:
+        pass  # Host errors and session details stay private.
+    return _branch_pending(operation, 'connection_unverified')
+
+
 def _branch_step(session, action, operation, **options):
-    """Return guidance only when the trusted host cannot supply a current session."""
-    step = getattr(session, 'step', None)
     reason = 'service_unavailable'
-    if callable(step):
-        result = step(action, **options)
-        if (result.get('next_action') != 'review_pending'
-                or result.get('reason') not in ('service_unavailable', 'session_expired')):
-            return result
-        reason = result['reason']
+    try:
+        step = getattr(session, 'step', None)
+        if callable(step):
+            result = step(action, **options)
+            reason = 'review_unverified'
+            if type(result) is dict and type(result.get('next_action')) is str:
+                if (result['next_action'] == 'review_pending'
+                        and result.get('reason') in ('service_unavailable', 'session_expired')):
+                    reason = result['reason']
+                elif all(result.get(key) is False for key in ('authorizes_read', 'authorizes_write', 'release_approved')):
+                    # A scope hold or a completed comparison is not a sign-in problem.
+                    return result
+    except Exception:
+        reason = 'review_unverified'
     if action == 'stop':
-        return dict(next_action='paused', authorizes_write=False, authorizes_read=False, release_approved=False,
-                    message='Paused. Your saved migration and its decisions are unchanged.')
-    issue = ('The signed-in session expired.' if reason == 'session_expired'
-             else 'The signed-in host service is unavailable.')
-    recovery = {
-        'Use an approved connection': 'Confirm the same saved project and account in the approved host. '
-                                      'Start a fresh read-only review after sign-in and access checks.',
-        'Prepare a lead handoff': f'Please confirm the approved connection and read access for the pending '
-                                   f'{operation} in the saved migration. Keep cleanup on hold.',
-        'Save and pause': 'Keep the existing saved decisions. Pause here and resume this request later.',
-    }
-    return dict(next_action='review_pending', reason=reason, choices=list(recovery), recovery=recovery,
-                authorizes_write=False, authorizes_read=False, release_approved=False,
-                message=f'{issue} The {operation} is pending. Your saved project is unchanged. '
-                        'How would you like to continue?')
+        return _branch_reply('paused', 'Paused. Your saved migration and its decisions are unchanged.')
+    return _branch_pending(operation, reason)
 
 
 def branch_check_step(entry, session, action='check'):
     """Chat host only. The launcher never loads a peer, profile, grant or project from CLI input."""
     if (entry.get('intent') != 'resume' or entry.get('next_action') != 'check_saved_branch'
-            or action not in ('check', 'open_profile', 'saved', 'review', 'stop')):
+            or action not in ('check', 'open_profile', 'saved', 'not_visible', 'different_file', 'review', 'stop')):
         raise SetupSelectionError('Resume the saved project and request a branch comparison first.')
     return _branch_step(session, action, 'branch comparison')
 
@@ -661,7 +764,8 @@ def smoke_profile_step(profile_step, *, action='check', approve=None):
     return profile_step(approve=approve)
 
 
-def private_profile_step(result, connections, action, *, account, profile, origin, environment='auto'):
+def private_profile_step(result, connections, action, *, account=None, profile=None, origin=None,
+                         environment='auto', credential_names=None):
     """Host-only action after an explicit chat choice. Never read values from chat.
 
     The caller keeps the same private connection inventory across coordinators.
@@ -672,7 +776,9 @@ def private_profile_step(result, connections, action, *, account, profile, origi
     side = 'omni' if op == 'omni-read' else 'source'
     inventory = connections.get(side, {})
     if (result.get('intent') not in MIGRATIONS or result.get('next_action') == 'recover'
-            or guide.get('step') != 'prepare_api' or action not in ('open', 'saved')
+            or guide.get('step') != 'prepare_api'
+            or action not in ('open', 'saved', 'fields', 'not_visible', 'different_file')
+            or (action != 'fields' and credential_names is not None)
             or op not in inventory.get('api_available', ()) or op in inventory.get('declined_api', ())
             or inventory.get('selected', {}).get(op) is not None
             or any(item['id'] == account for item in inventory['accounts'])):
@@ -684,17 +790,25 @@ def private_profile_step(result, connections, action, *, account, profile, origi
     setup = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(setup)
     api = setup._api_helper()
-    if provider not in api.KEYS:
+    if provider not in api.KEYS or op not in (*setup.SOURCE_READS, 'omni-read'):
         raise SetupSelectionError('No private profile is available for this connection.')
+    # Never upgrade an earlier restricted finding on retry.
+    previous = guide['execution']['environment']
+    mode = environment if previous == 'local' else previous
+    if action == 'fields':
+        fields = api.profile_field_guide(provider, credential_names=credential_names, compare=True)
+        return dict(status='field_names_only', next_action='prepare_api', field_guide=fields,
+                    message=fields['message'], choices=guide['choices'], credentials_checked=False,
+                    access_verified=False, query_authorized=False, write_authorized=False)
+    if action in ('not_visible', 'different_file'):
+        return api.editor_recovery(different_file=action == 'different_file', environment=mode)
+    if not all(type(value) is str and value for value in (account, profile, origin)):
+        raise SetupSelectionError('Confirm the account and private profile first.')
     entry = dict(id=account, platform=provider, label=profile, operations=[op], route='api',
                  api_profile=api.public_profile_reference(provider, profile, origin))
     setup._side(dict(inventory, accounts=[*inventory['accounts'], entry]), side, guide['source'])
-    # An earlier restricted finding cannot be upgraded by an action. Always
-    # re-evaluate current session signals too, including on a retry.
-    previous = guide['execution']['environment']
     answer = api.setup_action('prepare' if action == 'open' else 'check', provider, profile, origin,
-                              environment=environment if previous == 'local' else previous,
-                              open_local=action == 'open')
+                              environment=mode, open_local=action == 'open')
     if answer.get('credentials_checked') is True:
         inventory['accounts'].append(entry)
         inventory.setdefault('selected', {})[op] = account
@@ -743,6 +857,8 @@ def diagnostic(result):
     if result.get('reason') == 'windows_path_too_long':
         hold = dict(step='windows_path_too_long',
                     recovery='Check a shorter private local folder and retry with the same reviewed versions.')
+    if result.get('reason') in ('incomplete_windows_checkout', 'app_storage_unverified'):
+        hold = dict(step=result['reason'], recovery=result['message'])
     if result.get('pending_setup') == ['model-parsers']:
         hold = dict(step='model-parsers', recovery=setup['parser_check']['message'])
     report = dict(schema='omni-setup-diagnostic.v1', next_action=result['next_action'],

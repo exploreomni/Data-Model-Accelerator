@@ -1,6 +1,6 @@
 # Independent Power BI expectation contract
 
-Authored and executed on 2026-09-11 by the independent oracle/QA agent. Before freeze, the agent used only this case's `input/scenario.md`, `input/raw-data.json` and `input/repo/adjustments.csv`. It did not inspect the new source, target, parser/runtime, or any prior pilot's oracle/expected files. Reuse of invented billing records is intentional; the Power BI report expectations were independently derived from this scenario. The coordinating agent confirmed the local role/persona default interpretation. Expectations were not shared with the source or target authoring agents.
+Authored and executed on 2026-09-11 by the independent oracle/QA agent. Before freeze, the agent used only this case's `input/scenario.md`, `input/raw-data.json` and `p/adjustments.csv`. It did not inspect the new source, target, parser/runtime, or any prior pilot's oracle/expected files. Reuse of invented billing records is intentional; the Power BI report expectations were independently derived from this scenario. The coordinating agent confirmed the local role/persona default interpretation. Expectations were not shared with the source or target authoring agents.
 
 This oracle is standard-library Python business logic, with no SQL/DAX translation or target imports. It is synthetic validation evidence, not business approval or native Power BI execution.
 
@@ -12,7 +12,7 @@ The declared source context is account `DMA_POWERBI_SYNTHETIC`, catalogue `DMA_P
 | --- | --- |
 | `input/scenario.md` | `22bf742a262cca14cdab43e8c0b4bd87f89a24139f5834583289869a04e5b291` |
 | `input/raw-data.json` | `d28ffee6457c1d8ebcde1d5e756f10771ec42b4d76c844e582cd1c981ce94d9c` |
-| `input/repo/adjustments.csv` | `43b062327e2ff07db032b1b2ceb7c31f4aa6b1c69b2ac801bb18baf3b284ba6e` |
+| `p/adjustments.csv` | `43b062327e2ff07db032b1b2ceb7c31f4aa6b1c69b2ac801bb18baf3b284ba6e` |
 
 ## API and serialization
 

@@ -48,6 +48,18 @@ def confined(root,parent,relative):
     if not target.exists(): raise ValueError('Referenced path is missing: '+relative)
     return target
 
+def fixture_repo(case):
+    """Resolve either synthetic layout without changing any native PBIP identifiers."""
+    root = Path(case).absolute()
+    locations = [name for name in ('p', 'input/repo') if os.path.lexists(root / name)]
+    if len(locations) != 1:
+        raise ValueError('Expected one Power BI fixture repository')
+    repo = confined(root, root, locations[0])
+    if not repo.is_dir():
+        raise ValueError('Invalid Power BI fixture repository')
+    return repo
+
+
 def schema_registry():
     from referencing import Registry,Resource
     if sha((SCHEMAS/'provenance.json').read_bytes())!=SCHEMA_PROVENANCE_SHA256: raise ValueError('Pinned schema provenance changed')

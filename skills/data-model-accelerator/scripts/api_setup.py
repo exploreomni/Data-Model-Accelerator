@@ -358,7 +358,22 @@ def _local(reported='auto'):
     require(migration_environment(reported)['environment'] == 'local', 'local_session_required')
 
 
-def profile_field_guide(provider):
+# Display hints only. These names are never consulted during a credential read.
+_FIELD_HINTS = {
+    'looker': {
+        'LOOKER_CLIENT_ID': ('LOOKERSDK_CLIENT_ID', 'LOOKER_API_CLIENT_ID'),
+        'LOOKER_CLIENT_SECRET': ('LOOKERSDK_CLIENT_SECRET', 'LOOKER_API_CLIENT_SECRET'),
+        'LOOKER_ACCESS_TOKEN': ('LOOKER_API_ACCESS_TOKEN',),
+    },
+    'omni': {'OMNI_API_TOKEN': ('OMNI_API_KEY', 'OMNI_ORG_API_KEY')},
+}
+_ADDRESS_HINTS = {
+    'looker': ('LOOKERSDK_BASE_URL', 'LOOKER_BASE_URL', 'LOOKER_API_URL'),
+    'omni': ('OMNI_BASE_URL', 'OMNI_API_URL', 'OMNI_HOST'),
+}
+
+
+def profile_field_guide(provider, *, credential_names=None, compare=False):
     """Public field names only. No file access, credential matching or authority."""
     require(isinstance(provider, str) and provider in KEYS, 'invalid_profile')
     fields = list(KEYS[provider])
@@ -374,6 +389,41 @@ def profile_field_guide(provider):
     guide['message'] = ('Keep API_ORIGIN unchanged. ' + entry +
                         ' An existing engagement file follows its own requested names. '
                         'Keep the files separate. Never share values in chat.')
+    if not compare and credential_names is None:
+        return guide
+    # Only return known constants. Never echo a supplied string, even on error.
+    names = None
+    if credential_names is not None:
+        require(type(credential_names) is list and len(credential_names) <= 128
+                and all(type(name) is str and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,127}', name)
+                        for name in credential_names)
+                and len(set(credential_names)) == len(credential_names), 'invalid_profile')
+        names = set(credential_names)
+    hints = _FIELD_HINTS.get(provider, {})
+    pairs, conflicts = {}, []
+    for target in fields:
+        aliases = hints.get(target, ())
+        if names is None:
+            matches = aliases or (target,)
+        else:
+            matches = tuple(key for key in (target, *aliases) if key in names)
+            if len(matches) > 1:
+                conflicts.append(target)
+                continue
+        pairs.update((key, target) for key in matches)
+    addresses = [key for key in _ADDRESS_HINTS.get(provider, ()) if names is None or key in names]
+    guide.update(name_hints=pairs, ambiguous_fields=conflicts, address_checks=addresses)
+    details = ['Compare names locally for the same account.']
+    if pairs:
+        details.append('In the private file, ' +
+                       ', '.join(f'{key} may match {target}' for key, target in pairs.items()) + '.')
+    if conflicts:
+        details.append('Multiple names may match ' + ', '.join(conflicts) +
+                       '. Confirm the intended field with your lead before continuing.')
+    if addresses:
+        details.append('Use ' + ', '.join(addresses) + ' only to check the approved address.')
+    details.append('If a name is missing, confirm its meaning first. This guide only compares names.')
+    guide['message'] = ' '.join(details) + ' ' + guide['message']
     return guide
 
 
@@ -441,6 +491,25 @@ def prepare(provider, profile, origin, *, open_local=False, environment='auto'):
 _ALTERNATIVES = ('Use approved secret store', 'Use approved export', 'Continue without connecting')
 
 
+def editor_recovery(*, different_file, environment='auto'):
+    """Handle editor feedback without opening a file or assuming the user can see it."""
+    state = migration_environment(environment)
+    choices = ['Use approved connection', *_ALTERNATIVES]
+    if different_file:
+        message = ('Leave that tab unchanged. Confirm the account and private folder with your lead '
+                   'before trying again. You can use an approved connection or continue offline.')
+    else:
+        message = ('I couldn’t confirm the private file opened. Leave any empty tab unchanged. '
+                   'You can use an approved connection or continue offline.')
+        if 'private_env' in state['methods']:
+            choices.insert(0, 'Reopen private file')
+            message += ' I can also retry opening the private file on this device.'
+    return dict(status='editor_unconfirmed', next_action='choose_connection_or_retry',
+                message=message + ' Keep all values out of chat.', choices=choices,
+                credentials_checked=False, access_verified=False, query_authorized=False,
+                write_authorized=False)
+
+
 def setup_action(action, provider, profile, origin, *, environment='auto', open_local=False):
     """Run one host-selected setup step. Accept only public metadata and return redacted guidance."""
     result = {'credentials_checked': False, 'access_verified': False,
@@ -477,6 +546,14 @@ def setup_action(action, provider, profile, origin, *, environment='auto', open_
                 result.update(next_action='offer_open_private_file',
                               message='The private file is ready. Would you like me to open it on this computer?',
                               choices=['Open private file', 'Continue without connecting'])
+            if open_local and sys.platform == 'win32':
+                result['message'] = ('In Notepad, first check that API_ORIGIN shows the expected address. '
+                                     'If the tab is empty or different, leave it unchanged and choose '
+                                     '“The file looks different”. If it matches, ' +
+                                     ('save in place as UTF-8 and tell me when saved.' if status == 'review_encoding'
+                                      else 'fill in the required fields. ' + profile_field_guide(provider)['message']
+                                      + ' Save in place and tell me when saved.'))
+                result['choices'].insert(2, 'The file looks different')
         else:
             _local(environment)
             values = credentials(provider, profile, origin)

@@ -10,6 +10,8 @@ Try moving a report, making two reports agree or answering a new question. The t
 
 **Only have this GitHub page?** Choose **Code → Download ZIP**, unzip it and open the extracted folder in your assistant. You can take the tour without Git.
 
+**Windows folder tip** — Use a short, private local folder outside synced storage and app data. If the download or extraction leaves files missing, keep the original folder. From a complete copy, ask **Check a shorter private folder**. If neither copy opens, [follow the first step in the guide](docs/guided-tour.md#1-find-the-folder).
+
 Say **Back**, **Start over** or **Stop** at any time. Choose **Use my own report** or **Use my own question** when you’re ready. **Start Omni** opens the full menu. You can skip the setup below for the tour.
 
 ---

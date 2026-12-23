@@ -8,7 +8,7 @@ sources:
   tables:
   - name: adjustments
     identifier: ADJUSTMENTS
-    description: Proposed governed landing of input/repo/adjustments.csv with explicit
+    description: Proposed governed landing of p/adjustments.csv with explicit
       source-file receipt.
     columns:
     - name: TENANT_ID

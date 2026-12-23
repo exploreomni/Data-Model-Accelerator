@@ -16,11 +16,21 @@ for the full Windows qualification process and separate release checks.
 
 ## Check short and nested folders
 
-Use the same reviewed pair and Python 3.12 in the offline test workspace. Start with a short private local parent such as `C:\Work` if approved. Repeat with the same bytes under a deeper parent, then change only the temporary location. Use ordinary folders on local NTFS. Keep links, synced storage and existing projects out of the test. Never change system settings or Git defaults.
+Use the same reviewed pair and Python 3.12 in the offline test workspace. Start with a short private local parent such as `C:\Work` if approved. Repeat with checkout roots of 105 and 125 UTF-16 units, using the same revisions and content. Count each checkout name in its root. Confirm every tracked file is present and unchanged before running tests. Separately vary only the temporary location. Use ordinary folders on local NTFS. Keep links, synced storage and existing projects out of the test. Never change system settings or Git defaults.
+
+Check an intentionally incomplete companion under a long path in a disposable copy. A trusted entry should offer a shorter private folder before asking for another checkout. Test a synced root and the app-data root without writing to either. Confirm folder review and setup both refuse them, show the reason in chat and preserve the originals. The tour and the undecided choice should still work without a parser runtime.
 
 Run `python -I -S -B tests/run_windows_smoke.py PATHS` from the Data Model Accelerator checkout. Include `IR SM WB DMA PHASE2 EN-2 EN-5` for regression coverage. Keep optional runtime holds visible. Repeat the managed dashboard check from the paired Artifact Accelerator checkout.
 
 Both entries should make the same routing decision. Long paths that work may have an advisory. An actual Windows path refusal must identify the affected step and offer a shorter location, with no write approval. Verify that the same revision succeeds there. A changed pin or line ending must still stop the check at either depth. Keep the final native Windows result separate from portable or simulated checks.
+
+## Paired release checks
+
+Run the paired PowerShell test in the Artifact Accelerator with `-MeasureDashboards` and a short `-WorkRoot` outside the checkouts. Record both shell editions and the two DMA checkout lengths above. Measure one or both Windows runs plus the Mac baseline. The timing check runs each dashboard case separately, then alongside the full DMA smoke selection above. Review actual overlap and pending optional coverage. No dependency installation or service sign-in is part of this run.
+
+The paired test also runs `tests/branch_recovery_journey.py` in DMA with `--oaa-checkout` pointing to the selected Artifact Accelerator root. This uses synthetic read-only replies for both a saved branch check and branch review from each starting folder. Missing or expired sessions must prompt for a fresh request and scope review. A failed reconnection or changed scope must keep the operation on hold. The private handoff remains unsent.
+
+Keep the two desktop worksheets and individual event records with the paired release matrix. A Windows event needs its own synthetic storage probe before saving, after saving and after restart, inside and outside the host. Use the paired guide for the complete record format. Signed-in branch reads and optional runtime coverage require separate approved checks.
 
 ## Offline smoke for maintainers
 
@@ -111,6 +121,8 @@ for the focused synthetic regression checks.
 
 Use a standard Windows 11 x64 test account on fixed local NTFS, with a disposable installation, synthetic data and a network-isolated worker. The QA operator handles this test. Keep the analyst in chat. Never open, copy or relocate an existing profile or engagement.
 
-1. After test approval, run [the marker probe](../tests/native_windows_storage_probe.py) under the approved Python 3.12 with isolation enabled from each desktop host. Use **--create-disposable-marker** once per host. It creates an owner-only synthetic file in a new folder under local app data. Keep the returned random marker and identity digest in the private test log.
-2. In the normal editor, open the synthetic.txt file in the folder named OmniStorageTest- followed by the marker under local app data without saving. Confirm the marker text. Have the same host and a separate unpackaged process run the probe with **--inspect-marker** and that marker. Compare digests, which bind the resolved path, volume and file identity. Repeat after restart.
-3. Hold qualification on any missing marker or mismatch. Only a separately approved disposable app removal test can establish behavior on uninstall. Dispose of the temporary test account afterwards. An observed match never authorizes a profile move or relaxes the private storage checks.
+1. After test approval, run [the marker probe](../tests/native_windows_storage_probe.py) under the approved Python 3.12 with isolation enabled from each desktop host. Use **--create-disposable-marker** once per host. It creates an owner-only synthetic file in a new folder under local app data. Keep the returned random marker, location and identity digests in the private test log.
+2. Run **--inspect-marker** with that marker in the same host and in a separate unpackaged process. Both location and file identity must match the original. Stop on any difference.
+3. Open only the disposable synthetic.txt in Notepad under local app data in the folder named OmniStorageTest- followed by the marker. Check that the visible text ends with that marker. Stop if it is missing or different. Add a second line containing only **OK**, save as UTF-8 in place and close the tab.
+4. In both processes run **--verify-editor-save** with that marker and **--expected-location** with the original location digest. Require editor_save_verified and matching post-save file identities. Repeat after restart. The original folder and resolved path must stay the same even if the editor replaced the file.
+5. Hold qualification on any missing marker or mismatch. Only a separately approved disposable app removal test can establish behavior on uninstall. Dispose of the temporary test account afterwards. An observed match never authorizes a profile move or relaxes the private storage checks.

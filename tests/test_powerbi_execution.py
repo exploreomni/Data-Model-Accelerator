@@ -16,7 +16,7 @@ import tempfile
 import unittest
 
 SKILL = Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator'
-CASE = SKILL / 'examples/powerbi-omni-e2e'
+CASE = SKILL / 'examples/pbi'
 sys.path.insert(0, str(SKILL / 'scripts'))
 OPTIONAL = all(importlib.util.find_spec(name) for name in
                ('duckdb', 'pandas', 'sqlglot', 'yaml', 'jsonschema', 'referencing'))
@@ -34,7 +34,7 @@ class PowerBIExecutionTests(unittest.TestCase):
         cls.raw, cls.adjustments = execution.load_inputs(CASE)
         cls.expected = json.loads((CASE / 'expected/expected_reports.json').read_text())
         cls.facts = json.loads((CASE / 'expected/expected_rows.json').read_text())['invoices']
-        cls.graph = source.inspect_repo(CASE / 'input/repo')
+        cls.graph = source.inspect_repo(CASE / 'p')
         cls.replay = execution.SourceReplay(CASE, cls.graph, cls.raw, cls.adjustments)
         spec = importlib.util.spec_from_file_location('independent_powerbi_oracle', CASE / 'expected/oracle.py')
         cls.oracle = importlib.util.module_from_spec(spec)
@@ -71,11 +71,11 @@ class PowerBIExecutionTests(unittest.TestCase):
         return next(scenario for scenario in self.expected['scenarios'] if scenario['name'] == name)
 
     def mutate_model(self, root, callback):
-        path = root / 'input/repo/Billing.SemanticModel/model.bim'
+        path = root / 'p/Billing.SemanticModel/model.bim'
         document = json.loads(path.read_text())
         callback(document['model'])
         path.write_text(json.dumps(document, indent=2) + '\n')
-        return source.inspect_repo(root / 'input/repo')
+        return source.inspect_repo(root / 'p')
 
     def source_change(self, callback, params=None):
         root = self.temporary_case()
@@ -100,10 +100,10 @@ class PowerBIExecutionTests(unittest.TestCase):
 
     def test_frozen_oracle_hashes_unchanged(self):
         hashes = {
-            'oracle.py': '564d54439739a95de71012ef5c10d38825f92c28daf78c305a31f61a518f8cb2',
-            'expected_rows.json': 'f795bfd1535f33739cdb2a1fd621af9461f19657243f67c0cc0d9a95a7b86661',
-            'expected_reports.json': 'a33ec4cb381f2623ad6c10f9cfc0bf65beccac0940d4783a38067988eb4abfe0',
-            'oracle-notes.md': '1ae8a23f2700bd530a465d8fb972e28ec60b01168781a3bd82130c8cfe1ac9de',
+            'oracle.py': '75c20186ffb85bd89046dd926f36f15c6f3f0a2aaf87bf432ab22effa1ab3e5b',
+            'expected_rows.json': '11b316d416332713f1377362cebed07bafc761f52e3a392029173adf956a5fb0',
+            'expected_reports.json': '48c106e841d4a3fa797501b043d9ec11ac2e240b44a31542148824e9e2714bac',
+            'oracle-notes.md': '88968a2202042df8a1588e715dffecbbc1c7c8589f8b8fbdf33f859879f759ae',
         }
         for name, expected in hashes.items():
             self.assertEqual(hashlib.sha256((CASE / 'expected' / name).read_bytes()).hexdigest(), expected, name)
@@ -264,24 +264,24 @@ class PowerBIExecutionTests(unittest.TestCase):
         for surface in ('report', 'visual'):
             with self.subTest(surface=surface):
                 root = self.temporary_case()
-                report_path = root / 'input/repo/Billing.Report/definition/report.json'
+                report_path = root / 'p/Billing.Report/definition/report.json'
                 report = json.loads(report_path.read_text())
                 extra = copy.deepcopy(report['filterConfig']['filters'][2]); extra['name'] = 'AdditionalStatus'
                 if surface == 'report':
                     report['filterConfig']['filters'].append(extra)
                     report_path.write_text(json.dumps(report))
                 else:
-                    path = next((root / 'input/repo/Billing.Report').rglob('RevenueTrend/visual.json'))
+                    path = next((root / 'p/Billing.Report').rglob('RevenueTrend/visual.json'))
                     visual = json.loads(path.read_text()); visual['filterConfig'] = {'filters': [extra]}
                     path.write_text(json.dumps(visual))
-                graph = source.inspect_repo(root / 'input/repo')
+                graph = source.inspect_repo(root / 'p')
                 with self.assertRaises(execution.PowerBIExecutionError):
                     execution.SourceReplay(root, graph, self.raw, self.adjustments)
 
     def test_stale_source_graph_rejected_before_execution(self):
         root = self.temporary_case()
-        graph = source.inspect_repo(root / 'input/repo')
-        path = root / 'input/repo/adjustments.csv'; path.write_text(path.read_text() + '\n')
+        graph = source.inspect_repo(root / 'p')
+        path = root / 'p/adjustments.csv'; path.write_text(path.read_text() + '\n')
         with self.assertRaisesRegex(execution.PowerBIExecutionError, 'Stale or altered'):
             execution.SourceReplay(root, graph, self.raw, self.adjustments)
 

@@ -380,6 +380,7 @@ class GuidedBranchCheck:
         self.index = LookerWaveIndex()
         self._pending = None
         self._profile_offer = None
+        self._editor_scope = None
 
     @classmethod
     def from_host(cls, vault, parity, groups, *, authenticate, yaml_parser=None, transport=None):
@@ -390,11 +391,13 @@ class GuidedBranchCheck:
     def step(self, action='check'):
         pending, self._pending = self._pending, None
         profile_offer, self._profile_offer = self._profile_offer, None
+        editor_scope, self._editor_scope = self._editor_scope, None
         if action == 'stop':
             self.index = LookerWaveIndex()
             return _answer('paused', 'Comparison paused. Your saved decisions are unchanged.')
         try:
-            need(action in ('check','open_profile','saved','review'), 'branch_step')
+            editor_feedback = action in ('not_visible', 'different_file')
+            need(action in ('check','open_profile','saved','review') or editor_feedback, 'branch_step')
             project = deepcopy(self.vault.read('project', 'active'))
             if not project:
                 return _answer('select_project', 'Which saved project should I use?')
@@ -409,6 +412,15 @@ class GuidedBranchCheck:
                 return _answer('select_branch', 'Which existing branch should I check?')
             _require_session(project)
             mode = 'simulation' if self.transport is not None else 'qualified_host'
+            if editor_feedback:
+                # Consume one launch for the same saved project. Do not read the
+                # profile, repeat a launch, register a query or open a review.
+                need(mode == 'qualified_host' and editor_scope == digest(project), 'profile_changed')
+                help_step = api_setup.editor_recovery(different_file=action == 'different_file',
+                                                      environment=project.get('environment', 'auto'))
+                if 'Reopen private file' in help_step['choices']:
+                    self._profile_offer = editor_scope
+                return _answer('private_profile', help_step['message'], choices=help_step['choices'])
             registered = _registration(project, self.registration, mode)
             op = _Operator(self.vault, project, registered, self.index)
             if mode == 'qualified_host':
@@ -419,6 +431,8 @@ class GuidedBranchCheck:
                                                environment=project.get('environment', 'auto'),
                                                open_local=action == 'open_profile')
                 if not setup['credentials_checked']:
+                    if action == 'open_profile' and setup.get('next_action') == 'confirm_editor_visible_save_then_check':
+                        self._editor_scope = digest(project)
                     if setup['status'] in ('profile_missing_or_unsafe', 'credentials_incomplete',
                                            'invalid_credential', 'profile_encoding', 'editor_unavailable'):
                         self._profile_offer = digest(project)

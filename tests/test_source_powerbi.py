@@ -187,7 +187,7 @@ class PowerBIAdapterTests(unittest.TestCase):
 
     @unittest.skipUnless(OPTIONAL, 'Existing PBIP profile requires optional source dependencies')
     def test_existing_pbip_baseline_uses_legacy_profile(self):
-        case = SKILL / 'examples/powerbi-omni-e2e/input/repo'
+        case = SKILL / 'examples/pbi/p'
         files = {p.relative_to(case).as_posix(): p.read_text() for p in case.rglob('*') if p.is_file()}
         result = parse(files)
         kinds = [x['kind'] for x in result['objects']]
@@ -204,7 +204,7 @@ class PowerBIAdapterTests(unittest.TestCase):
 
     @unittest.skipUnless(OPTIONAL, 'Existing PBIP profile requires optional source dependencies')
     def test_remote_model_and_escaping_reference_do_not_fetch_or_hide_model(self):
-        case = SKILL / 'examples/powerbi-omni-e2e/input/repo'
+        case = SKILL / 'examples/pbi/p'
         original = {p.relative_to(case).as_posix(): p.read_text() for p in case.rglob('*') if p.is_file()}
         path = 'Billing.Report/definition.pbir'
         for reference in ({'byConnection': {'connectionString': 'Data Source=https://example.invalid'}},

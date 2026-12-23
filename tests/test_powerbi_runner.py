@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
-CASE=ROOT/'skills/data-model-accelerator/examples/powerbi-omni-e2e'
+CASE=ROOT/'skills/data-model-accelerator/examples/pbi'
 sys.path.insert(0,str(ROOT/'skills/data-model-accelerator/scripts'))
 OPTIONAL=all(importlib.util.find_spec(m) for m in ('duckdb','sqlglot','pandas','yaml','jsonschema','referencing'))
 if OPTIONAL: import run_powerbi_omni_e2e as runner

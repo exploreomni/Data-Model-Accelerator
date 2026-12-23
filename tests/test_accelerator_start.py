@@ -49,6 +49,7 @@ class StartTests(unittest.TestCase):
         return result
 
     def assert_branch_recovery(self, role, option, step, expected_action):
+        recover = load(self.entries[role]).branch_recovery_step
         for host in ('codex', 'claude_code', 'cursor'):
             with self.subTest(host=host, entry=role, operation=option):
                 entry = self.cli(role, '--intent', 'resume', '--host', host, option,
@@ -67,6 +68,28 @@ class StartTests(unittest.TestCase):
                 for choice in pending['choices']:
                     with self.assertRaises(ValueError):
                         step(entry, None, choice)
+                connect, handoff, pause = pending['choices']
+                calls = []
+
+                class FreshSession:
+                    def step(self, *args, **kwargs):
+                        calls.append('unexpected replay')
+
+                def reconnect(route):
+                    calls.append(route)
+                    return FreshSession()
+
+                fresh = recover(entry, pending, connect, reconnect=reconnect)
+                self.assertEqual(fresh['next_action'], 'confirm_branch_scope')
+                draft = recover(entry, pending, handoff)
+                self.assertEqual((draft['next_action'], draft['sent']), ('show_branch_handoff', False))
+                self.assertIn(pending['operation'], draft['draft'])
+                paused = recover(entry, pending, pause)
+                self.assertEqual(paused['next_action'], 'paused')
+                for reply in (fresh, draft, paused):
+                    self.assertFalse(reply['authorizes_read'] or reply['authorizes_write'] or reply['release_approved'])
+                    self.assertNotIn(str(self.folder), json.dumps(reply))
+                self.assertEqual(calls, [expected_action])
         return entry
 
     def test_explicit_branch_check_requires_resume_and_a_matching_host_pair(self):
@@ -96,6 +119,78 @@ class StartTests(unittest.TestCase):
         self.entries['dma'].unlink()
         self.assertEqual(self.cli('oaa', '--intent', 'resume', '--review-branches', '--host', 'codex',
                                   '--work-parent', self.folder)['next_action'], 'recover')
+
+    def test_branch_recovery_rejects_changed_choices_and_never_replays_expired_requests(self):
+        for role in self.entries:
+            module = load(self.entries[role])
+            calls = []
+
+            class Expired:
+                def step(self, action, **options):
+                    calls.append(action)
+                    return dict(next_action='review_pending', reason='session_expired', message='private fixture')
+
+            def unavailable(route):
+                calls.append(route)
+                raise RuntimeError('private fixture')
+
+            entry = dict(intent='resume', next_action='review_migration_branches')
+            pending = module.branch_review_step(entry, Expired(), 'reconcile', reference='private fixture')
+            self.assertEqual(pending['reason'], 'session_expired')
+            connect, handoff, pause = pending['choices']
+            recover = module.branch_recovery_step
+            for invalid in (dict(pending, operation='branch comparison'), dict(pending, authorizes_read=True),
+                            dict(pending, choices=[connect]), dict(pending, reason='unknown'), None):
+                with self.assertRaises(ValueError):
+                    recover(entry, invalid, connect, reconnect=unavailable)
+            for invalid in (None, dict(entry, next_action=[]), dict(entry, next_action='check_saved_branch'),
+                            dict(entry, intent='welcome')):
+                with self.assertRaises(ValueError):
+                    recover(invalid, pending, connect, reconnect=unavailable)
+            for choice in ('review', 'request_cleanup', 'reconcile', 'approve', pause, handoff):
+                with self.assertRaises(ValueError):
+                    recover(entry, pending, choice, reconnect=unavailable)
+            self.assertEqual(calls, ['reconcile'])
+            for factory in (None, True, lambda route: True, unavailable):
+                blocked = recover(entry, pending, connect, reconnect=factory)
+                self.assertEqual(blocked['next_action'], 'review_pending')
+                self.assertEqual(blocked['choices'], [handoff, pause])
+                with self.assertRaises(ValueError):
+                    recover(entry, blocked, connect, reconnect=unavailable)
+                draft = recover(entry, blocked, handoff)
+                self.assertIn('cleanup on hold', draft['draft'])
+                self.assertNotIn('private fixture', json.dumps([pending, blocked, draft]))
+                self.assertEqual(recover(entry, blocked, pause)['next_action'], 'paused')
+            self.assertEqual(calls, ['reconcile', 'review_migration_branches'])
+
+    def test_unverified_branch_response_holds_and_preserves_real_comparison_findings(self):
+        entry = dict(intent='resume', next_action='check_saved_branch')
+        for role in self.entries:
+            module = load(self.entries[role])
+
+            class Session:
+                def step(self, action):
+                    if isinstance(response, Exception):
+                        raise response
+                    return response
+
+            for response in (None, 'private fixture', RuntimeError('private fixture'),
+                             dict(next_action='review_pending', message='private fixture'),
+                             dict(next_action='comparison_complete', authorizes_write=True)):
+                blocked = module.branch_check_step(entry, Session())
+                self.assertEqual(blocked['reason'], 'review_unverified')
+                self.assertNotIn('private fixture', json.dumps(blocked))
+                self.assertEqual(blocked['choices'], ['Prepare a lead handoff', 'Save and pause'])
+                self.assertEqual(module.branch_check_step(entry, Session(), 'stop')['next_action'], 'paused')
+            response = dict(next_action='review_pending', reason='session_expired')
+            pending = module.branch_check_step(entry, Session())
+            self.assertIn('Use an approved connection', pending['choices'])
+            response = dict(next_action='review_pending', message='Review the differences.',
+                            verdicts={'DIFFERS': 1}, authorizes_read=False, authorizes_write=False,
+                            release_approved=False)
+            self.assertEqual(module.branch_check_step(entry, Session()), response)
+            with self.assertRaises(ValueError):
+                module.branch_recovery_step(entry, response, 'Use an approved connection')
 
     def test_smoke_setup_is_opt_in_and_requires_host_approval(self):
         calls = []
@@ -260,8 +355,17 @@ class StartTests(unittest.TestCase):
         self.assertEqual(missing['coordinator'], 'oaa')
         (self.entries['dma'].parent / 'guided_workflow.py').unlink()
         partial = self.cli('oaa', '--workspace', self.folder, '--intent', 'migration')
-        self.assertEqual(partial['next_action'], 'partial_assessment')
-        self.assertEqual(set(partial['joint_assessment']['instructions']), {'oaa'})
+        # A long Windows temp path can put the old 152-unit layout over budget.
+        checkout = self.entries['dma'].parents[3]
+        units = len(str(checkout).encode('utf-16-le')) // 2
+        if sys.platform == 'win32' and units + 1 + 152 > 259:
+            self.assertEqual(partial['next_action'], 'recover')
+            self.assertEqual(partial['reason'], 'incomplete_windows_checkout')
+            self.assertEqual(partial['choices'][0], 'Check a shorter private folder')
+            self.assertFalse(partial['authorizes_read'])
+        else:
+            self.assertEqual(partial['next_action'], 'partial_assessment')
+            self.assertEqual(set(partial['joint_assessment']['instructions']), {'oaa'})
         self.assertEqual(partial['pending_setup'], ['dma'])
         self.assertEqual(partial['setup']['dma']['status'], 'incomplete')
 

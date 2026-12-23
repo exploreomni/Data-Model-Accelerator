@@ -23,8 +23,8 @@ if OPTIONAL:
     from powerbi_catalogue import build_catalogue, normalize_receipts, _ddl_columns, PINNED_EXPORTS
     from verify_catalogue import verify
 
-CASE = SKILL / "examples/powerbi-omni-e2e"
-MODEL = "input/repo/Billing.SemanticModel/model.bim"
+CASE = SKILL / "examples/pbi"
+MODEL = "p/Billing.SemanticModel/model.bim"
 
 
 def sha(path):
@@ -115,7 +115,7 @@ class PowerBICatalogueTests(unittest.TestCase):
         self.assertIn("Billing.SemanticModel/model.bim", assets)
         self.assertIn("adjustments.csv", assets)
         for name, asset in assets.items():
-            self.assertEqual(asset["sha256"], sha(self.case / "input/repo" / name))
+            self.assertEqual(asset["sha256"], sha(self.case / "p" / name))
         self.assertEqual(bindings["source_snapshot_sha256"], "a" * 64)
         self.assertIn("Caller supplies canonical inventory hash", bindings["source_snapshot_binding_note"])
         self.assertTrue(all("Billing.SemanticModel/model.bim#" in ref["source_reference"]
@@ -125,7 +125,7 @@ class PowerBICatalogueTests(unittest.TestCase):
                 build_catalogue(self.case, self.out, bad_hash)
 
     def test_csv_landing_receipt_binds_changed_bytes_and_header_only_capture(self):
-        path = self.case / "input/repo/adjustments.csv"
+        path = self.case / "p/adjustments.csv"
         path.write_text(path.read_text().replace("service_credit", "reviewed_credit"))
         for header_only in (False, True):
             with self.subTest(header_only=header_only):
@@ -253,7 +253,7 @@ class PowerBICatalogueTests(unittest.TestCase):
             self.build()
 
     def test_missing_malformed_and_orphan_csv_assets_fail(self):
-        path = self.case / "input/repo/adjustments.csv"
+        path = self.case / "p/adjustments.csv"
         original = path.read_bytes()
         path.unlink()
         with self.assertRaises(FileNotFoundError):
@@ -265,7 +265,7 @@ class PowerBICatalogueTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "CSV column inventory/order mismatch"):
                     self.build()
         path.write_bytes(original)
-        (self.case / "input/repo/unreferenced-adjustments.csv").write_bytes(original)
+        (self.case / "p/unreferenced-adjustments.csv").write_bytes(original)
         with self.assertRaisesRegex(ValueError, "source graph has unresolved static errors"):
             self.build()
 

@@ -5,6 +5,7 @@ calculation evaluation and Omni rendering are independent code paths. No eval,
 exec, dynamic imports, source hooks or arbitrary warehouse connections are used.
 """
 import ast
+import csv
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal, InvalidOperation, localcontext
@@ -17,9 +18,22 @@ import duckdb
 import yaml
 import sqlglot
 from sqlglot import exp
-from hex_execution import RAW_COLUMNS, IDENTIFIER, checked_sql, sha, load_inputs, validate_inputs, normalize
+from hex_execution import RAW_COLUMNS, IDENTIFIER, checked_sql, sha, validate_inputs, normalize
+from powerbi_source import fixture_repo
 
 class PowerBIExecutionError(ValueError): pass
+
+
+def load_inputs(case):
+    raw = json.loads((Path(case) / 'input/raw-data.json').read_text(encoding='utf-8'))
+    with (fixture_repo(case) / 'adjustments.csv').open(encoding='utf-8', newline='') as stream:
+        reader = csv.DictReader(stream)
+        if reader.fieldnames != list(RAW_COLUMNS['ADJUSTMENTS']):
+            raise PowerBIExecutionError('Adjustment CSV columns changed')
+        adjustments = list(reader)
+    for row in adjustments:
+        row['ADJUSTMENT_CENTS'] = int(row['ADJUSTMENT_CENTS'])
+    return raw, adjustments
 
 from hex_execution import FUNCTION_NAMES as SHARED_FUNCTION_NAMES, NODE_NAMES as SHARED_NODE_NAMES
 from sqlglot.optimizer.scope import traverse_scope, Scope
@@ -339,7 +353,7 @@ class SourceReplay:
     def __init__(self,case,graph,raw,adjustments):
         validate_graph(graph);self.graph=graph;self.model=graph['model']['model'];self.case=Path(case)
         from powerbi_source import inspect_repo
-        current=inspect_repo(self.case/'input/repo')
+        current=inspect_repo(fixture_repo(self.case))
         if current!=graph: raise PowerBIExecutionError('Stale or altered source graph')
         self.tables={};self.measures={};self.traces=[];self.executed_columns=[]
         with connection(raw,adjustments) as con:
