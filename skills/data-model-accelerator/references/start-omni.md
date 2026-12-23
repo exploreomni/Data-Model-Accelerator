@@ -4,6 +4,8 @@ Use this same guide from either accelerator. Read the relevant section once per 
 
 ## 1. Welcome and understand the goal
 
+If someone accepts a setup fix during a new build, stay with the active conversation. Follow [Continue a new build](#continue-a-new-build) before any live lookup, including after a folder change. Skip the menu and unrelated saved work.
+
 For “Start Omni”, “help me get started” or an unclear first visit, show this once.
 
 > Welcome to Omni Accelerators! What would you like to do?
@@ -104,6 +106,16 @@ Before a long interview, check the whole requested task once. These are assistan
 - If Python, the helper or host access is unavailable, say what could not be checked. Continue the welcome, example or planning in chat. Ask only for the missing prerequisite of the next operation. Never install, activate, change permissions or request secrets as part of welcome.
 
 A missing companion does not block a standalone task or invalidate a saved run. Keep the original coordinator. Never substitute an importer, connection, target or new project to bypass a blocker.
+
+### Continue a new build
+
+Use this only for **net-new** work before project creation. Brainstorm in chat without an installation, a connection or a format decision. Keep one thread. An existing project always resumes with its own coordinator and pins.
+
+1. **Before live discovery**, keep the latest brief, decisions, proposals, unanswered questions and next task together in private chat. Use the [interview items](interview-decisions.md#save-before-a-project-exists) with real turn references. Include confirmed `brief` and `work_type=net-new`, the requested check under `goal` or `scope`, and any suggested concept as `proposed` until chosen. Keep unchosen names and examples open. Exclude account details, credentials, raw chat, results and approvals.
+2. From the trusted entry check `--intent net-new` with the actual host, workspace, selected focus and route. Request just the next read, e.g. `--need omni-read` to check available fields. A query needs its own check. A welcome or planning check is insufficient. On `recover` or any task hold, pause the lookup. Never substitute a standalone script, raw API call or different connection. Offer the one relevant fix. Continue independent planning if declined.
+3. **Before changing folders**, retain `accelerator_start.build_checkpoint(entry, {"items": items})` privately in the host. For a saved interview pass the latest verified `interview_draft.resume(folder)` instead. For the CLI keep the returned `build_retry` as `retry` alongside `items`. Keep this in the conversation only. If no trusted helper can run, keep the brief and task in chat until the first verified check. If changing sessions would lose the conversation, offer a private interview save first. Only save on request, outside both checkouts. Never run a helper in a suspect copy.
+4. **Prepare clean copies** authorizes only the agreed folder operation. Preserve the same release, original files and draft. Verify the replacement against separate trusted reference roots or the original reviewed release manifest. Repeat the same net-new check from the corresponding clean entry. Supply fresh observations and pass the checkpoint as `continue_build` or pipe its JSON privately to `--continue-build-stdin`. If still held, pair the latest `build_retry` with the same conversation. Apply any corrections first and refresh saved answers from the original draft. Never pass answers in arguments, diagnostics or logs. Never replay a query or write.
+5. On `verify_build_access`, verify the approved route, account and permission for the pending lookup. Setup alone grants no access. Use `build_context` to continue at the interrupted step. For example, “Your setup is ready. We were exploring a map with a daily summary. I’ll check which fields are available.” On `continue_build`, ask only the next unresolved question. Skip the welcome and answered questions. Keep any approved draft in place, transfer it once when ready and use the resulting project's own folder on later resumes.
 
 ## 3. Identify the source and confirm read access
 

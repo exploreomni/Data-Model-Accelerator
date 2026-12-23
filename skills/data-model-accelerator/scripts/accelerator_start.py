@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 
@@ -156,6 +157,9 @@ def _review_folder(parent, purpose, setup):
             module._work_parent(expanded, setup)
         for path in {folder, expanded}:
             if purpose == 'checkouts':
+                if any(module._stat(p / marker) is not None for p in (path, *path.parents)
+                       for marker in ('interview.json', 'project.json', 'state.json')):
+                    raise ValueError('Keep clean copies outside saved work.')
                 plan = {k: path / name / 'skills' for k, name in CHECKOUTS.items()}
             else:
                 plan = {'temporary' if purpose == 'temporary' else 'work_parent': path}
@@ -181,7 +185,8 @@ def _review_folder(parent, purpose, setup):
 
 
 def _setup(options, workspace, inspect_root, work_parent, need, observed, route, manifest,
-           source_route, omni_route, operation_route, interview, required, new_artifact=False, model_parsers=False):
+           source_route, omni_route, operation_route, interview, required, new_artifact=False, model_parsers=False,
+           build=False):
     # Load only the first-party verifier next to this entry, never a script
     # discovered in a companion, reference, customer project or current directory.
     here = Path(__file__).absolute()
@@ -244,7 +249,12 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
                               '. This folder may be too deep for that version. Can I check a shorter private '
                               'folder first? Your existing files and saved work will stay in place.')
     if manifest is not None:
-        result['release'] = module.check_manifest(result, manifest)
+        result['release'] = module.check_manifest(result, manifest, include_digests=build)
+    # Use the verifier already in memory. Never reload a script to construct
+    # a retry after finding a changed checkout.
+    if build:
+        overrides = module.operation_routes(route, source_route, omni_route, operation_route)
+        result['build_routes'] = {key: overrides.get(key, route) for key in need if key in BUILD_READS}
     guidance = None
     # Only hold the requested workflows. A length forecast never overrides an
     # integrity failure or disqualifies a readable long-path installation.
@@ -271,7 +281,8 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
         if result['parser_check']['status'] != 'ready':
             return result, None
     if inspect_root is None:
-        overrides = module.operation_routes(route, source_route, omni_route, operation_route)
+        if not build:
+            overrides = module.operation_routes(route, source_route, omni_route, operation_route)
         if interview is not None and result['pair'] != 'entry_mismatch':
             # Verifier hashes are data. Never import a peer's setup code.
             hashes = [result[k]['profile_hashes'] for k in NAMES if result[k]['status'] == 'ready']
@@ -416,7 +427,127 @@ def _guided_tour(answers):
                 navigation={'back': 'Back', 'restart': 'Start over', 'stop': 'Stop', 'own': own})
 
 
-def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
+BUILD_READS = ('omni-read', 'query', 'source-read', 'source-definition', 'source-sql', 'source-lineage')
+
+
+def build_checkpoint(entry, document):
+    """In the trusted host, retain one private interview across a setup interruption."""
+    if (entry.get('intent') != 'net-new' or entry.get('next_action') != 'recover'
+            or 'build_retry' not in entry or entry.get('authorizes_read') is not False
+            or entry.get('authorizes_write') is not False):
+        raise SetupSelectionError('Keep the original interrupted build in this chat.')
+    setup = entry['setup']
+    for key in NAMES:
+        row = setup[key]
+        if (row.get('root') and Path(row['root']) == Path(__file__).absolute().parents[2]
+                and (row['status'] != 'ready' or key in setup.get('release', {}).get('mismatch', []))):
+            raise SetupSelectionError('Keep the answers in chat until the reviewed copy is available.')
+    return dict(retry=entry['build_retry'], items=_drafts().build_items(document))
+
+
+def _drafts():
+    spec = importlib.util.spec_from_file_location('_saved_interview', Path(__file__).with_name('interview_draft.py'))
+    drafts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(drafts)
+    return drafts
+
+
+def start(intent='welcome', *, continue_build=None, **options):
+    """Continue an interrupted build only in the original host's explicit net-new flow."""
+    if intent != 'net-new' or options.get('save_only'):
+        if continue_build is not None:
+            raise SetupSelectionError('Continue a new build separately from other work.')
+        return _start(intent, **options)
+
+    # The host retains the private answers in chat. Carry only the operation and
+    # release constraints through setup. Never inherit observations or access.
+    needs = list(dict.fromkeys(options.get('need', ())))
+    options['need'] = needs
+    discovery = any(key in BUILD_READS for key in needs)
+    if continue_build is not None and (type(continue_build) is not dict
+            or set(continue_build) != {'retry', 'items'} or type(continue_build['retry']) is not dict
+            or any(key not in BUILD_READS for key in needs)):
+        raise SetupSelectionError('Use the original build conversation and its pending read only.')
+    result = _start(intent, **options)
+    setup = result.get('setup', {})
+    routes = setup.pop('build_routes', {})
+    if not discovery and continue_build is None and result['next_action'] != 'recover':
+        return result
+    result['authorizes_read'] = False
+    if not setup:
+        # Even the verifier may be unreachable. Keep planning in chat.
+        return result
+    task = setup.get('task', {})
+    focus = options.get('focus')
+    owner = {'models': 'dma', 'artifacts': 'oaa'}.get(focus)
+    local = next((k for k in NAMES if NAMES[k] == Path(__file__).parents[1].name), None)
+    required = {local, owner} - {None}
+    if options.get('release_manifest') is not None:
+        required.update(NAMES)
+    if result['next_action'] != 'recover':
+        if (not local or any(setup[k]['status'] != 'ready' for k in required)
+                or len(required) > 1 and setup['pair'] != 'compatible_entry'):
+            result.update(next_action='recover', message='Check the reviewed copies for this build first.')
+        elif task['first_hold']:
+            result.update(next_action='recover', message=task['first_hold']['recovery'])
+
+    if any(key not in BUILD_READS for key in needs):
+        # Existing build and publication workflows own their own recovery.
+        return result
+    if result['next_action'] != 'recover' and continue_build is None:
+        return dict(result, next_action='verify_build_access',
+                    message='Verify the selected account and access for the requested read first.')
+    scope = dict(host=setup['host'], focus=focus, needs=needs, routes=routes, managed='release' in setup)
+    retry = _build_retry(result, scope, required, continue_build)
+    if result['next_action'] == 'recover':
+        return dict(result, build_retry=retry, message=result['message'] +
+                    ' I’ll keep this build in our chat and pause live checks until setup is verified.')
+    answers = _drafts().build_items(dict(items=continue_build['items']))
+    return dict(result, next_action='verify_build_access' if discovery else 'continue_build',
+                build_context=dict(items=answers, pending=needs),
+                message=('Continue the same build. Verify access before the pending lookup.' if discovery else
+                         'Continue the same build with the first unanswered question.'))
+
+
+def _build_retry(result, scope, required, continue_build):
+    # Repeat the same operation and route policy. A folder choice cannot
+    # authorize a different connection, project initialization or a write.
+    setup = result['setup']
+    release = setup.get('release', {})
+    pins = {}
+    for key in sorted(required):
+        row = setup.get(key, {})
+        expected = release.get('digests', {}).get(key) or row.get('reference_sha256')
+        pins[key] = dict(revision=release.get('revisions', {}).get(key) or row.get('revision'),
+                         digest=expected or (row.get('identity_sha256') if row.get('status') == 'ready' else None),
+                         verify=row.get('status') != 'ready' or row.get('comparison') == 'match')
+    if continue_build is not None:
+        previous = continue_build['retry']
+        if (set(previous) != {'scope', 'pins'} or previous['scope'] != scope
+                or type(previous['pins']) is not dict or set(previous['pins']) != required):
+            raise SetupSelectionError('Recheck the original build scope, host and connection choice.')
+        for key, pin in previous['pins'].items():
+            if (type(pin) is not dict or set(pin) != {'revision', 'digest', 'verify'}
+                    or type(pin['verify']) is not bool
+                    or pin['revision'] is not None and not re.fullmatch('[a-f0-9]{40}|[a-f0-9]{64}', str(pin['revision']))
+                    or pin['digest'] is not None and not re.fullmatch('[a-f0-9]{64}', str(pin['digest']))):
+                raise SetupSelectionError('Use the original build setup check.')
+            row = setup.get(key, {})
+            separate_match = row.get('comparison') == 'match' and row.get('reference_root') != row.get('root')
+            verified = release.get('status') == 'match' or separate_match
+            matches = ((not pin['revision'] or pin['revision'] == pins[key]['revision'])
+                       and (not pin['digest'] or pin['digest'] == row.get('identity_sha256')))
+            if not matches or pin['verify'] and not verified:
+                if result['next_action'] != 'recover':
+                    result.update(next_action='recover', message='Check the clean copy against the original reviewed release.')
+            # A successful copy check can precede a connection hold. Retain
+            # that verified identity even when another prerequisite is pending.
+            if not (verified and matches):
+                pins[key] = dict(pin, verify=pin['verify'] or row.get('status') != 'ready')
+    return dict(scope=scope, pins=pins)
+
+
+def _start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
           work_parent=None, need=(), observed=(), route='auto', release_manifest=None, project_manifest=None,
           saved_work=False, source=None, source_route=None, omni_route=None, operation_route=(),
           connections=None, environment='auto', tour_choices=(), refactor_next=None,
@@ -488,7 +619,8 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         setup, guidance = _setup(options, workspace, inspect_root, work_parent, need, observed, route,
                                  manifest=manifest, source_route=source_route, omni_route=omni_route,
                                  operation_route=operation_route, interview=interview, required=required,
-                                 new_artifact=new_artifact, model_parsers=model_parsers)
+                                 new_artifact=new_artifact, model_parsers=model_parsers,
+                                 build=intent == 'net-new' and not save_only)
     except OSError as exc:
         # The path to the verifier or release manifest itself may be unavailable.
         code = getattr(exc, 'winerror', None)
@@ -576,10 +708,7 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                 return dict(result, next_action='recover', message=task['first_hold']['recovery'])
             # Only the current package reads local records. The active project's
             # own verified reader is responsible for any further inspection.
-            spec = importlib.util.spec_from_file_location(
-                '_saved_interview', Path(__file__).with_name('interview_draft.py'))
-            drafts = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(drafts)
+            drafts = _drafts()
             # Keep setup diagnostics and package inventories out of the recap.
             result['setup'] = {k: setup[k] for k in ('host', 'pair', 'task', 'dependency_policy')}
             lookup = drafts.find(task['work_parent'], resume_request)
@@ -883,6 +1012,8 @@ def main(argv=None):
                         help='Replay a sample choice by key or number. Repeat in order for --intent tour only.')
     parser.add_argument('--resume-stdin', action='store_true',
                         help='Look up a saved name in the explicitly selected work parent. Read one JSON object.')
+    parser.add_argument('--continue-build-stdin', action='store_true',
+                        help='Recheck an interrupted net-new step using its private chat context.')
     parser.add_argument('--check-branch', action='store_true',
                         help='Prepare a saved branch comparison in chat. Requires --intent resume.')
     parser.add_argument('--review-branches', action='store_true',
@@ -920,20 +1051,27 @@ def main(argv=None):
         args = vars(parser.parse_args(argv))
         redacted = args.pop('diagnostic')
         stdin = args.pop('connections_stdin')
-        if args.pop('resume_stdin'):
-            if stdin or redacted or args['intent'] != 'resume':
+        resume = args.pop('resume_stdin')
+        build = args.pop('continue_build_stdin')
+        if resume or build:
+            if stdin or redacted or resume and build:
+                raise SetupSelectionError('Keep private interview answers separate from setup exports and connections.')
+            if build and args['intent'] != 'net-new':
+                raise SetupSelectionError('Continue the original new build only.')
+            if resume and args['intent'] != 'resume':
                 raise SetupSelectionError('Use named resume on its own without connections or diagnostics.')
-            raw = sys.stdin.buffer.read(4097)
-            if len(raw) > 4096:
-                raise SetupSelectionError('Use a short saved name.')
+            limit = 65536 if build else 4096
+            raw = sys.stdin.buffer.read(limit + 1)
+            if len(raw) > limit:
+                raise SetupSelectionError('Shorten the build context.' if build else 'Use a short saved name.')
             def unique(pairs):
                 if len(dict(pairs)) != len(pairs):
-                    raise SetupSelectionError('Supply the saved name once.')
+                    raise SetupSelectionError('Supply each interview field once.')
                 return dict(pairs)
             request = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique)
             if type(request) is not dict:
-                raise SetupSelectionError('Supply a saved name.')
-            args['resume_request'] = request
+                raise SetupSelectionError('Supply one interview request.')
+            args['continue_build' if build else 'resume_request'] = request
         if stdin and args['save_only']:
             raise SetupSelectionError('Keep a saved interview offline, without connection details.')
         if stdin and not args['tour_choices'] and args['intent'] in MIGRATIONS and args['source']:
