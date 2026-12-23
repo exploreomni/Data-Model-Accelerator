@@ -38,6 +38,8 @@ partition/reconcile the scope, never permission to omit inconvenient files.
 
 ## Engineer reference
 
+Start with the [modeler design decision](adr/omni-modeler-composition.md). For a specific review, see [scopes and inherited models](../skills/data-model-accelerator/references/omni-modeler-scopes.md), [advanced composition](../skills/data-model-accelerator/references/omni-modeler-advanced.md) or [AI context and evaluation](../skills/data-model-accelerator/references/omni-modeler-ai.md).
+
 Load only the relevant knowledge modules and retain both returned digests:
 
 ```sh

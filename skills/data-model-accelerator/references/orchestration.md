@@ -1,6 +1,6 @@
 # Source specialist orchestration
 
-Use this workflow for mixed repositories and the [17 source profiles](source-specialists.md): dbt, Coalesce, Snowflake, Databricks, BigQuery, Looker, Power BI, Tableau, Hex, Sigma, Periscope, Domo, WebFOCUS, Redshift, ClickHouse, MotherDuck and Fabric. Raw CSV and native Omni retain their existing specialist routes. Existing source frameworks are inputs, not implicit target choices. Preserve sound existing models and propose the smallest justified changes.
+Use this workflow for mixed repositories and the [registered source profiles](source-specialists.md). Raw CSV and native Omni retain their existing specialist routes. Existing source frameworks are inputs, not implicit target choices. Preserve sound existing models and propose the smallest justified changes.
 
 The coordinator reads this workflow. Delegated workers use the selected role's
 contract through [targeted context](agent-context.md), not this entire document.
@@ -19,7 +19,7 @@ The planner produces `inventory.json`, `dispatch-plan.json` and one task prompt 
 
 Read [source-specialists.md](source-specialists.md) only for detected source types. A declared source profile is evidence of operator intent, not proof that every contained file follows that format. Binary/packaged exports and incomplete specs need an extraction path or an explicit coverage gap.
 
-For each of the 17 sources, the plan adds `context_role: source_specialist` and
+For each registered source in scope, the plan adds `context_role: source_specialist` and
 `specialist_profile` metadata (path, source, SHA-256 and bytes), without copying
 all playbooks into the task. Pass `source_type` and the profile pin as
 `bindings.specialist_profile` to `agent_context.py`; it embeds only that profile

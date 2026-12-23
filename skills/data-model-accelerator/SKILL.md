@@ -306,7 +306,7 @@ so the verifier can reject altered or omitted source findings. Load only that
 tool's `references/source-adapters/NAME.md`, and retain unsupported native
 expressions and export gaps. API research does not imply a live connector.
 
-The 17 adapter-backed tasks have one corresponding interpretation profile in
+Each adapter-backed task uses its corresponding interpretation profile in
 `references/specialists/NAME.md`. Use the plan's `specialist_profile` pin and
 `source_type` in the bounded context request so only that profile is embedded.
 Keep design dispositions in `context.recommended_disposition`; map them to the

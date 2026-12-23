@@ -86,6 +86,8 @@ Customer-specific data stays in the authorized environment. A source file can co
 
 ## Qualified local example
 
+Compare the [SQLite sample](example-erd.md) with the [gold layer of the Looker exercise](looker-omni-erd.md). Both use synthetic invoices. The second diagram links to the full model and its data dictionary.
+
 The [Looker → Snowflake → Omni exercise](../skills/data-model-accelerator/references/looker-omni-e2e.md) adds a native LookML parse, separately authored Snowflake and Omni candidates, an independent raw-data oracle and an executable DuckDB simulation. It grounds physical inputs in a verified synthetic catalogue and preserves report context. [Qualification and reproduction](qualification.md) describes the checks and remaining native gates. This bounded path is additional development evidence; other source/target combinations retain their existing qualification limits.
 
 ## Current qualification and remaining boundaries

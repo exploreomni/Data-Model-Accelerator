@@ -49,7 +49,7 @@ The browser is an offline review surface. Saving answers downloads a request; th
 
 ## Prioritize a migration with a workbook
 
-After the agent records migration intent and observes a successful read-only asset listing in the previous BI tool, it can offer a workbook. An approved source export also works. The agent retains the source platform, instance, visible scope, capture time, coverage and typed asset IDs. An Omni destination connection alone does not establish source visibility. New-model and refactor engagements use their usual interview.
+Offer the optional Excel tracker once during migration setup. If the user skips it before inventory, record the choice in the interview and continue without a listing, file or workbook command. To prefill a tracker or map an existing one, confirm the scope and observe a read-only source listing or an approved retained export first. The agent retains the source platform, instance, visible scope, capture time, coverage and typed asset IDs. An Omni destination connection alone does not establish source visibility. New-model and refactor engagements use their usual interview.
 
 For the commands below, `RUN` is the private engagement directory and `INVENTORY.json` is the normalized source capture. The [workbook guide](../skills/data-model-accelerator/references/migration-workbook.md) describes inventory and tracker formats. Run the installed `skills/data-model-accelerator/scripts/guided_workflow.py` with the local interpreter and `-I -S -B`. The agent can supply the inventory options directly on `start`, `answer` or `assess` when it already has the capture.
 
@@ -59,7 +59,7 @@ For the commands below, `RUN` is the private engagement directory and `INVENTORY
 | The user approves a retained source export | Use the same command with `--source-evidence approved_retained_inventory --source-ref USER-RESPONSE`. |
 | Create a new workbook | `migration-workbook --run RUN --action create`. Give the user the resulting private workbook path. |
 | Use an existing tracker | `migration-workbook --run RUN --action use_existing --tracker TRACKER.xlsx --config MAPPING.json`. The agent supplies header, sheet and source-instance mappings when needed. A generated workbook with standard headers carries its own mapping. Imports are read-only. |
-| Proceed without a workbook | `migration-workbook --run RUN --action continue`. The saved choice suppresses the offer on resume. |
+| Skip the workbook after observing inventory | `migration-workbook --run RUN --action continue`. The saved choice suppresses the offer on resume. |
 | The user has filled in priorities | `migration-workbook --run RUN --action preview`. Read the returned private preview file and show the first eligible tier, its asset types and IDs, and the reasons other rows were held. |
 | The user confirms that exact batch | `migration-workbook --run RUN --action confirm --digest PREVIEW_SHA256 --confirmation-ref USER-RESPONSE`. Use the returned confirmation file as the planning input. |
 | The Artifact Accelerator already holds the user's decision | Observe the same source capture and select the same tracker and mapping. Run `migration-workbook --run RUN --action adopt --receipt CONFIRMED-WAVE.json`. DMA recomputes the complete receipt, including the source scope, tracker, configuration, original decision reference and asset list. An exact match carries that decision into DMA's selected modeling scope without a second interview. If the inputs differ, show a fresh preview for confirmation. |
@@ -142,7 +142,7 @@ The bundled dbt executor has a narrower full-project contract than many customer
 
 ## Resume without starting over
 
-The agent now records its installed runtime fingerprint and bounded work
+The agent records its installed runtime fingerprint and [engagement state](../skills/data-model-accelerator/references/engagement-state-storage.md) at bounded work
 checkpoints. Ask it to resume the existing engagement after an interruption;
 completed matching outputs should be reused. An interrupted delivery still gets
 an offline `START_HERE.html`, explicitly labeled **Checkpoint — work is incomplete**,
