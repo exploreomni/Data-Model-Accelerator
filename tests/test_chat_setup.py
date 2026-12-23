@@ -65,6 +65,21 @@ class ChatSetup(unittest.TestCase):
         self.assertEqual(self.interview(info)['step'], 'connection_unavailable')
         self.assertNotIn('confirm', self.interview(info))
 
+    def test_private_field_guide_only_for_selected_api(self):
+        info = accounts('looker', routes=())
+        info['source']['api_available'] = ['source-read']
+        self.assertNotIn('field_guide', self.interview(info, 'looker'))
+        api = S._api_helper()
+        with patch.object(api, '_read', side_effect=AssertionError('unexpected file read')) as reader:
+            with patch.object(api, 'migration_environment', return_value={
+                    'methods': ['private_env'], 'message': 'Save locally.', 'environment':'local'}), \
+                    patch.object(S, '_api_helper', return_value=api):
+                choice = self.interview(info, 'looker', route='api')
+            self.assertEqual(choice['step'], 'prepare_api')
+            self.assertEqual(choice['field_guide']['options'],
+                             [['LOOKER_ACCESS_TOKEN'], ['LOOKER_CLIENT_ID','LOOKER_CLIENT_SECRET']])
+            reader.assert_not_called()
+
     def test_unsupported_or_declined_operation_never_opens_profile(self):
         info = accounts(routes=())
         self.assertEqual(self.interview(info,route='api')['step'], 'missing_capability')

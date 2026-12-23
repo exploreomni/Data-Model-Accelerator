@@ -116,7 +116,7 @@ def _checkout_workspace(here):
 
 
 def _setup(options, workspace, inspect_root, work_parent, need, observed, route, manifest,
-           source_route, omni_route, operation_route, interview, new_artifact=False):
+           source_route, omni_route, operation_route, interview, new_artifact=False, model_parsers=False):
     # Load only the first-party verifier next to this entry, never a script
     # discovered in a companion, reference, customer project or current directory.
     here = Path(__file__).absolute()
@@ -153,6 +153,26 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
     if manifest is not None:
         result['release'] = module.check_manifest(result, manifest)
     guidance = None
+    # Recovery takes priority over loading any further setup or parser code.
+    if inspect_root is None and any(result[k]['status'] == 'drift' and
+                                    (interview is not None or model_parsers or NAMES[k] == here.parents[1].name)
+                                    for k in NAMES):
+        return result, None
+    if model_parsers:
+        # Inspect the selected runtime before the connection interview. Never
+        # load the candidate or a companion's migration module.
+        try:
+            if not any(NAMES[k] == here.parents[1].name and result[k]['status'] == 'ready' for k in NAMES):
+                raise ImportError('incomplete local installation')
+            check = importlib.util.spec_from_file_location('_start_parser_check', here.with_name('migration_preflight.py'))
+            preflight = importlib.util.module_from_spec(check)
+            check.loader.exec_module(preflight)
+            result['parser_check'] = preflight.parser_readiness()
+        except (OSError, ImportError, AttributeError, SyntaxError):
+            result['parser_check'] = dict(status='runtime_not_ready', install_authorized=False,
+                message='I need the complete reviewed migration tools to check Python 3.12. Keep your current copy.')
+        if result['parser_check']['status'] != 'ready':
+            return result, None
     if inspect_root is None:
         overrides = module.operation_routes(route, source_route, omni_route, operation_route)
         if interview is not None and result['pair'] != 'entry_mismatch':
@@ -304,7 +324,7 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
           saved_work=False, source=None, source_route=None, omni_route=None, operation_route=(),
           connections=None, environment='auto', tour_choices=(), refactor_next=None,
           report_needed=False, save_only=False, resume_request=None, check_branch=False,
-          review_branches=False, **options):
+          review_branches=False, model_parsers=False, **options):
     """Return the next host instruction without opening a project or contacting a service."""
     if intent not in INTENTS or focus not in (None, 'models', 'artifacts'):
         raise ValueError('Unknown work choice.')
@@ -312,6 +332,9 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         raise SetupSelectionError('Use the saved scope on resume. Select a focus only for a work request.')
     if inspect_root is not None and (intent != 'welcome' or focus):
         raise SetupSelectionError('Use --inspect-root by itself to check an installation before starting work.')
+    if model_parsers and (intent not in (*MIGRATIONS, 'resume') or save_only or resume_request is not None
+                          or check_branch or review_branches):
+        raise SetupSelectionError('Check parsers separately for a migration that needs the model parser profile.')
     if review_branches and check_branch:
         raise SetupSelectionError('Review migration branches separately from comparing one branch.')
     if check_branch or review_branches:
@@ -361,15 +384,25 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                                       or intent in ('refactor', 'pre-migration-refactor') and focus == 'artifacts')
     setup, guidance = _setup(options, workspace, inspect_root, work_parent, need, observed, route,
                              manifest=manifest, source_route=source_route, omni_route=omni_route,
-                             operation_route=operation_route, interview=interview, new_artifact=new_artifact)
+                             operation_route=operation_route, interview=interview, new_artifact=new_artifact,
+                             model_parsers=model_parsers)
     ready = [key for key in NAMES if setup[key]['status'] == 'ready']
     paired = not save_only and intent in (*MIGRATIONS, 'refactor')
     result = {'protocol': START_PROTOCOL, 'intent': intent, 'setup': setup,
               'ready_skills': ready if inspect_root is None else [], 'paired_assessment': paired, 'authorizes_write': False,
               'agents_dispatched': False, 'created_project': False}
+    selected = {'models': 'dma', 'artifacts': 'oaa'}.get(focus)
+    affected = [k for k in NAMES if setup[k]['status'] == 'drift' and
+                (paired or intent == 'resume' or k == selected or NAMES[k] == Path(__file__).parents[1].name)]
+    if inspect_root is None and affected:
+        return dict(result, next_action='recover', pending_setup=affected, authorizes_read=False,
+                    message=setup[affected[0]]['recovery'])
     if manifest is not None and (setup['release']['status'] != 'match' or setup['pair'] != 'compatible_entry'):
         return dict(result, next_action='recover', pending_setup=setup['release']['mismatch'] or list(NAMES),
                     message='Use the original reviewed pair for this project. Preserve local edits and saved decisions.')
+    if model_parsers and setup['parser_check']['status'] != 'ready':
+        return dict(result, next_action='recover', authorizes_read=False,
+                    message=setup['parser_check']['message'], pending_setup=['model-parsers'])
     if inspect_root is not None:
         # Inspection is never a dispatch path, even for a byte-identical copy.
         return dict(result, next_action='review_installation', authorizes_read=False,
@@ -419,7 +452,11 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
             spec.loader.exec_module(drafts)
             # Keep setup diagnostics and package inventories out of the recap.
             result['setup'] = {k: setup[k] for k in ('host', 'pair', 'task', 'dependency_policy')}
-            return dict(result, **drafts.find(task['work_parent'], resume_request))
+            lookup = drafts.find(task['work_parent'], resume_request)
+            if lookup['next_action'] == 'choose_interview':
+                # Return candidate names without disclosing their shared private path.
+                result['setup']['task'] = dict(task, work_parent=None)
+            return dict(result, **lookup)
         return dict(result, next_action='resume_existing',
                     message='Which saved interview or project would you like to resume? Its name is enough in this workspace.')
     if setup.get('profile_mismatch'):
@@ -491,15 +528,40 @@ def start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                 pending_setup=unavailable, message=message)
 
 
+def _branch_step(session, action, operation, **options):
+    """Return guidance only when the trusted host cannot supply a current session."""
+    step = getattr(session, 'step', None)
+    reason = 'service_unavailable'
+    if callable(step):
+        result = step(action, **options)
+        if (result.get('next_action') != 'review_pending'
+                or result.get('reason') not in ('service_unavailable', 'session_expired')):
+            return result
+        reason = result['reason']
+    if action == 'stop':
+        return dict(next_action='paused', authorizes_write=False, authorizes_read=False, release_approved=False,
+                    message='Paused. Your saved migration and its decisions are unchanged.')
+    issue = ('The signed-in session expired.' if reason == 'session_expired'
+             else 'The signed-in host service is unavailable.')
+    recovery = {
+        'Use an approved connection': 'Confirm the same saved project and account in the approved host. '
+                                      'Start a fresh read-only review after sign-in and access checks.',
+        'Prepare a lead handoff': f'Please confirm the approved connection and read access for the pending '
+                                   f'{operation} in the saved migration. Keep cleanup on hold.',
+        'Save and pause': 'Keep the existing saved decisions. Pause here and resume this request later.',
+    }
+    return dict(next_action='review_pending', reason=reason, choices=list(recovery), recovery=recovery,
+                authorizes_write=False, authorizes_read=False, release_approved=False,
+                message=f'{issue} The {operation} is pending. Your saved project is unchanged. '
+                        'How would you like to continue?')
+
+
 def branch_check_step(entry, session, action='check'):
     """Chat host only. The launcher never loads a peer, profile, grant or project from CLI input."""
     if (entry.get('intent') != 'resume' or entry.get('next_action') != 'check_saved_branch'
             or action not in ('check', 'open_profile', 'saved', 'review', 'stop')):
         raise SetupSelectionError('Resume the saved project and request a branch comparison first.')
-    if session is None:
-        return dict(next_action='review_pending', authorizes_write=False, authorizes_read=False,
-                    message='The signed-in comparison service is unavailable. I kept your project unchanged.')
-    return session.step(action)
+    return _branch_step(session, action, 'branch comparison')
 
 
 def branch_review_step(entry, session, action='audit', *, reference=None):
@@ -508,10 +570,7 @@ def branch_review_step(entry, session, action='audit', *, reference=None):
             or action not in ('audit', 'review', 'hold', 'request_cleanup', 'reconcile', 'stop')
             or (action in ('hold', 'request_cleanup', 'reconcile')) != (reference is not None)):
         raise SetupSelectionError('Resume the saved project and request a separate branch review.')
-    if session is None:
-        return dict(next_action='review_pending', authorizes_write=False, authorizes_read=False,
-                    message='I need the approved branch review service. Your saved project is unchanged.')
-    return session.step(action, reference=reference)
+    return _branch_step(session, action, 'branch review', reference=reference)
 
 
 def smoke_profile_step(profile_step, *, action='check', approve=None):
@@ -604,6 +663,8 @@ def diagnostic(result):
     setup = result.get('setup', {})
     task = setup.get('task', {})
     hold = task.get('first_hold') or {}
+    if result.get('pending_setup') == ['model-parsers']:
+        hold = dict(step='model-parsers', recovery=setup['parser_check']['message'])
     return dict(schema='omni-setup-diagnostic.v1', next_action=result['next_action'],
                 host=setup.get('host'), python=task.get('python'), platform=task.get('platform'),
                 pair=setup.get('pair'), release=setup.get('release', {}).get('status'),
@@ -640,6 +701,8 @@ def main(argv=None):
     parser.add_argument('--host', choices=('claude_code', 'codex', 'cursor', 'unknown'), default='unknown')
     parser.add_argument('--workspace', type=Path, help='Approved parent of the two conventionally named checkouts')
     parser.add_argument('--work-parent', type=Path, help='Existing approved project parent outside the selected checkouts')
+    parser.add_argument('--model-parsers', action='store_true',
+                        help='Check the optional migration parser environment before connections.')
     parser.add_argument('--save-only', action='store_true', help='Check only the local folder for a requested interview draft')
     parser.add_argument('--route', default='auto', choices=('auto', 'mcp', 'cli', 'api', 'offline'))
     for side in ('source', 'omni'):

@@ -1,3 +1,5 @@
+# Keep every distributed byte intact, including root files, CI inputs and locks.
+* -text
 # Preserve pinned fixture and vendor-license bytes exactly.
 skills/data-model-accelerator/examples/tableau-omni-e2e/input/repo/billing.tds -whitespace
 skills/data-model-accelerator/scripts/schemas/tableau/LICENSE.txt -whitespace

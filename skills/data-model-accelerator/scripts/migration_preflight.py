@@ -149,6 +149,22 @@ def runtime_profile(full):
     return result
 
 
+def parser_readiness():
+    """Metadata only. No import of a parser, credential read, install or remote probe."""
+    try:
+        profile = runtime_profile(True)
+    except (ValueError, OSError, TypeError):
+        profile = None
+    ready = bool(profile and profile['isolated'] and not profile['missing_or_different'])
+    return dict(status='ready' if ready else 'runtime_not_ready', profile='model-parsers',
+                python_required='3.12', missing_or_different=profile['missing_or_different'] if profile else [],
+                install_authorized=False, message=(
+                    'The parser environment is available. Check approval before use.' if ready else
+                    'Reading this model needs an approved, isolated Python 3.12 environment with the reviewed '
+                    'PyYAML and SQLGlot versions. I can check an existing environment or help set one up '
+                    'with your approval. You can also continue planning without parsing the model.'))
+
+
 def unique_strings(value, code, allow_empty=False):
     require(isinstance(value, list) and len(value) <= 100000 and (value or allow_empty)
             and all(isinstance(item, str) and item.strip() and len(item) <= 1024 for item in value)
@@ -387,6 +403,10 @@ def contribution_check(repository):
             'observed_repository': observed['nameWithOwner'].casefold(), 'viewer_permission': observed['viewerPermission']}
 
 
+class ProfileFieldsError(ValueError):
+    """Only a fixed public guide may be displayed for an invalid name selection."""
+
+
 def _credential_presence(spec, args):
     """Check locally selected profiles without copying values into the assessment."""
     names = credential_names(spec.get('credential_names', []))
@@ -410,10 +430,15 @@ def _credential_presence(spec, args):
         for role, provider, label in selections:
             origin = spec.get(role + '_origin')
             needed = set(names).intersection(helper.KEYS.get(provider, ()))
+            if provider in helper.KEYS and (not needed or
+                    (provider == 'looker' and not helper._valid(provider, needed))):
+                raise ProfileFieldsError(helper.profile_field_guide(provider)['message'])
             require(needed and origin and spec[role].get('origin') == origin, 'unbound_profile')
             # Replace even missing optional keys. Never combine credentials for
             # one account with values inherited from another host session.
             available = set(helper.credentials(provider, label, origin))
+            if provider == 'looker' and needed != available:
+                raise ProfileFieldsError(helper.profile_field_guide(provider)['message'])
             present.update({name: name in available for name in needed})
     return present
 
@@ -430,6 +455,12 @@ def main():
     parser.add_argument('--model-git-branch', help='Configured model repository base branch')
     parser.add_argument('--contribution-repository', help='Optional read-only check with the existing GitHub CLI')
     args = parser.parse_args()
+    if args.model_parsers:
+        check = parser_readiness()
+        if check['status'] != 'ready':
+            print(json.dumps(dict(schema='migration-preflight.v1', runtime=check, parity_ready=False,
+                                  findings=['runtime_not_ready'], write_authorized=False, message=check['message'])))
+            return 1
     try:
         spec = load_json(args.request)
         credentials = _credential_presence(spec, args)
@@ -439,6 +470,8 @@ def main():
         if args.contribution_repository:
             spec['contribution'] = contribution_check(args.contribution_repository)
         result = assess(spec, credentials, clone=args.clone, full=args.model_parsers)
+    except ProfileFieldsError as error:
+        parser.exit(2, 'The request and private profile use different field names. ' + str(error) + '\n')
     except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
         parser.exit(2, 'Migration preflight could not verify the supplied inputs. Check the request schema and local paths.\n')
     print(json.dumps(result, indent=2))

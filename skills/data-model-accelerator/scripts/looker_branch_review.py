@@ -11,7 +11,7 @@ import time
 import api_setup
 import looker_branch_audit as branches
 import migration_routing
-from looker_branch_check import _answer, _current
+from looker_branch_check import _answer, _current, _require_session, _SessionExpired
 from looker_wave_client import LookerWaveClient, _safe_name
 from omni_wave_receipt import digest, ident, need
 
@@ -46,7 +46,7 @@ class GuidedBranchReview:
 
     def _project(self):
         project = deepcopy(self.vault.read('project', 'active'))
-        need(_current(project) and project['confirmed'] is True and project['intent'] == 'migration'
+        need(project['confirmed'] is True and project['intent'] == 'migration'
              and project['prepare_only'] is False and project['omni_route'] == 'api'
              and project['mode'] == ('simulation' if self.transport is not None else 'qualified_host')
              and all(ident(project[k]) for k in ('engagement_id', 'lead_ref', 'principal_id', 'credential_revision',
@@ -56,6 +56,7 @@ class GuidedBranchReview:
         need((route['method'], route['source_platform'], route['destination']) == ('accelerator', 'looker', 'dashboard')
              and route['coordinator_id'] == project['engagement_id'] and route['model_id'] == target['model_id']
              and route['target_origin'] == target['instance_url'], 'saved_route_changed')
+        _require_session(project)
         api_setup.public_profile_reference('omni', project['api_profile'], target['instance_url'])
         return project
 
@@ -210,6 +211,9 @@ class GuidedBranchReview:
                 return self._resolve(project, self._ticket(scope, reference, reconcile=True), reconcile=True)
             need(action in ('hold','request_cleanup'), 'review_action')
             return self._review(project, reference, action == 'hold')
+        except _SessionExpired:
+            self.pending = self.report = None
+            return _answer('review_pending', 'The signed-in branch review session expired.', reason='session_expired')
         except Exception:
             if action == 'reconcile':
                 return _answer('review_pending', 'I could not confirm the outcome. Keep cleanup on hold for private review.')

@@ -4,9 +4,23 @@
 
 1. **Choose the accounts in chat.** Confirm which source and Omni accounts the assistant may check. If the connections already cover the work, you're done.
 2. **If a step needs an API, choose how to continue.** The assistant explains what the connection is missing. You can keep the current access, share an approved export, or use an approved secret store. On a private local computer you can choose **Open private .env**.
-3. **Fill in the blank fields and save.** The assistant opens Notepad on Windows or TextEdit on Mac. Enter values only in the file. Keep `API_ORIGIN` unchanged. Save in place as plain UTF-8 and reply **Saved** in chat. If the file doesn't appear, say **It didn’t open**. You can skip this connection at any time.
+3. **Fill in the fields for your chosen method and save.** The assistant opens Notepad on Windows or TextEdit on Mac. Enter values only in the file. Keep `API_ORIGIN` unchanged. Save in place as plain UTF-8 and reply **Saved** in chat. If the file doesn't appear, say **It didn’t open**. You can skip this connection at any time.
 
 Each file belongs to one service and API address. The file stores plain text outside the project. Prefer your organization's secret store on shared devices. Never send keys, tokens, screenshots of the file or secret values in chat.
+
+On Windows, the assistant pauses local file setup if storage appears private to one app or could be redirected. Use an approved connector, an approved secret store or continue offline. Leave existing credentials in place. Do not move, copy or recreate them to work around a storage warning.
+
+## Which fields to use
+
+Keep an existing working connection. If you choose a private profile, use one file per service. The assistant fills in the confirmed API address. If it looks wrong, stop and confirm the account in chat.
+
+| Selected method | Fields in the private file | What happens next |
+| --- | --- | --- |
+| Looker access token | `API_ORIGIN` and `LOOKER_ACCESS_TOKEN` | Leave both client fields blank. An expired token needs replacement through the approved private route. |
+| Looker API key | `API_ORIGIN`, `LOOKER_CLIENT_ID` and `LOOKER_CLIENT_SECRET` | Leave the token blank. Choose this only if the host supports login and you approve exchanging the pair for a temporary token. |
+| Omni API | `API_ORIGIN` and `OMNI_API_TOKEN` | Use the separate Omni file. The Looker profile does not grant Omni access. |
+
+**Already using an engagement .env?** Its field names come from the saved engagement request. An existing preflight can still use those names. Keep that file as it is. A private profile has its own exact field names and address. Ask the assistant to show **field names only** if you need help. Never copy a whole engagement file into a profile, combine the files or send their contents in chat.
 
 ## What the assistant handles
 
@@ -18,6 +32,12 @@ Run the [shared interview](start-omni.md) once for a new migration or a refactor
 - After **Saved**, validate locally. Reopen an incomplete profile without replacing edits. If origin or permissions fail, leave it alone. Changing the selected account or API address invalidates prior consent. Confirm the real account, identity and scope in chat before read-only verification. Setup grants no query, import, write or publication authority.
 
 ## Host integration
+
+Use `api_setup.profile_field_guide(provider)` or the plan's `field_guide` to explain the fields without reading any files. Compare only previously approved field names from `credential_names` with this guide. For a private Looker profile, declare one full group from `options`. Treat the chosen source and target API origins as separate bindings. Do not guess aliases, copy values or turn a name match into proof of identity. The existing generic preflight uses `--env-file` alone. Never pass it alongside either profile flag. See [migration preflight](migration-batches.md).
+
+For Looker, check the actual host and operation **before** offering API key login. Keep working MCP, supplied files and existing token access on their selected routes. The reviewed Artifact Accelerator connected capture can use the pair through its private pipe. A local check or a model preflight cannot log in. Confirm the API origin, intended user and permission for a temporary login and renewal during the scoped read. The operator must enable `--enable-looker-login` with `--enable-looker-capture` and the selected `--source-api-profile looker=NAME` at startup. Keep this option off for a supplied token. The host must separately verify the selected account and read scope. The [Looker login contract](https://docs.cloud.google.com/looker/docs/api-auth) uses short-lived tokens. If the host cannot support this path, offer a working connection, an approved export or a pause. Never ask for a key to fix an unavailable service.
+
+A successful Looker file check reports the chosen `credential_mode` as `access_token` or `client_login`. Confirm any change of method before a read. Never infer consent from the presence of either field group.
 
 Use the matching release of both primary skills. Keep the following details internal. Resolve execution locality on the computer that would open the editor. Default to `auto`. Report `local` only with affirmative host evidence of an interactive private desktop. Never infer locality from the client name. Recheck after session changes.
 

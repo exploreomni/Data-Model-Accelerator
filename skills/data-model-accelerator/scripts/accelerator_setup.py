@@ -199,10 +199,62 @@ def _protocol(raw):
     return matches[0][1] if len(matches) == 1 and matches[0] else None
 
 
+# Only these reviewed fixture manifests can nominate additional synthetic files.
+# Never walk examples, accept a replacement manifest's paths or run its oracle.
+FIXTURES = {
+    'looker-omni-e2e/test-plan.json': '7e4ae4b2410bf715ef84ec5d3e2affe125526b09df6a01167d6b4d240bd7fd83',
+    'hex-omni-e2e/test-plan.json': 'ecdff275f89e47772974c87d920f8f9b33046a468979f3384bbc7b95ff78f148',
+    'powerbi-omni-e2e/test-plan.json': 'c2f6c28b76c2836874157a99ced3c7df60caf69956740539f84d2fdde2db329b',
+    'tableau-omni-e2e/test-plan.json': '6e57e2bf402cb362aee406977f9634f93cb3ebd2835a458ebc55265024a4451b',
+    'dbt-rental-trial/fixture-pins.json': 'fc02a395ec24d6476efcde12fe9357dc34aceba948c75202db377de53b8422aa',
+    'dbt-retail-holdout/holdout-pins.json': '25b64ec2ec9a4fbf33aef4dcbeb1b5d9e30ba7303198c390a76e377ad29ce384',
+    'dbt-retail-holdout/expected/oracle-manifest.json': '10b1d921bd16490a000d1dbede1464b7152151f01e0f599c223e1ee3e3c548b1',
+}
+CHECKOUT_HELP = ('This copy has changed file contents or line endings. I can open a clean copy beside it '
+                 'and check it against the reviewed release. Keep your edits and saved work in place. '
+                 'Would you like me to do that?')
+
+
+def _fixtures(folder):
+    if not _directory(folder):
+        return 'absent'
+    seen = 0
+    remaining = MAX_BYTES
+    checked = set()
+
+    def verify(path, pin):
+        nonlocal remaining
+        if path.parent not in checked:
+            _root(path.parent)
+            checked.add(path.parent)
+        info = _stat(path)
+        if info is None or info.st_size > remaining:
+            return None
+        remaining -= info.st_size
+        raw = _read(path, info)
+        return raw if hashlib.sha256(raw).hexdigest() == pin else None
+
+    for relative, pin in FIXTURES.items():
+        plan = folder / relative
+        if not _directory(folder / Path(relative).parts[0]):
+            continue  # Some skill installations exclude whole example sets.
+        raw = verify(plan, pin)
+        if raw is None:
+            return 'different'
+        seen += 1
+        obj = json.loads(raw)
+        files = obj.get('frozen_input_hashes', obj.get('files'))
+        items = files.items() if isinstance(files, dict) else ((x['path'], x['sha256']) for x in files)
+        if any(verify(plan.parent / name, digest) is None for name, digest in items):
+            return 'different'
+    return 'match' if seen == len(FIXTURES) else 'partial' if seen else 'absent'
+
+
 def _snapshot(root, main):
     version, names = _metadata(root) if main == OAA else (None, (DMA,))
     required = {main + '/' + key for key in REQUIRED[main]} | {name + '/SKILL.md' for name in names}
     hashes, invalid, protocol = {}, [], None
+    crlf = 0
     remaining = MAX_BYTES
     for path, info, parent in _files(root, names):
         key = path.relative_to(root).as_posix()
@@ -211,6 +263,8 @@ def _snapshot(root, main):
             raise ValueError('byte limit')
         raw = _read(path, info, parent=parent)
         hashes[key] = hashlib.sha256(raw).hexdigest()
+        if path.suffix.lower() in {'.md', '.py', '.txt', '.json', '.yaml', '.yml', '.js', '.css', '.html', '.svg'}:
+            crlf += int(b'\r\n' in raw)
         if key in required and raw.strip():
             required.remove(key)
             if path.name == 'SKILL.md':
@@ -229,6 +283,7 @@ def _snapshot(root, main):
             present = _directory(root / name) and _stat(root / name / 'SKILL.md')
             optional[name] = bool(present and stat.S_ISREG(present.st_mode) and present.st_size)
     return dict(version=version, start_protocol=protocol, missing=sorted(required), invalid=sorted(invalid),
+                crlf_files=crlf, fixture_pins=_fixtures(root / DMA / 'examples') if main == DMA else 'absent',
                 optional_skills=optional, identity_sha256=hashlib.sha256(
                     json.dumps(hashes, sort_keys=True, separators=(',', ':')).encode()).hexdigest()), hashes
 
@@ -316,13 +371,16 @@ def _inspect(main, supplied, references, *, compare_stages=False):
                                     for name in ('scripts/api_setup.py', 'references/api-setup.md')]
         for root in roots[1:]:
             other, alternate = _snapshot(root, main)
-            conflict = files != alternate or _version_differs(info, other)
+            conflict = (files != alternate or _version_differs(info, other)
+                        or other['fixture_pins'] == 'different')
             result['duplicates'].append(dict(root=str(root), conflict=conflict))
             if conflict:
                 result['root'] = None
                 result['status'] = 'blocked'
                 return result
         result['status'] = 'blocked' if info['invalid'] else 'incomplete' if info['missing'] else 'ready'
+        if result['status'] == 'ready' and (info['crlf_files'] or info['fixture_pins'] == 'different'):
+            result['status'] = 'drift'
         if references:
             paths = list(dict.fromkeys(map(_root, references)))
             expected = [path for path in paths if _directory(path / main)]
@@ -334,11 +392,13 @@ def _inspect(main, supplied, references, *, compare_stages=False):
                     raise ValueError('missing reference')
                 return result
             reference, verified = _snapshot(expected[0], main)
-            if reference['missing'] or reference['invalid']:
+            if (reference['missing'] or reference['invalid'] or reference['crlf_files']
+                    or reference['fixture_pins'] == 'different'):
                 raise ValueError('incomplete or conflicting references')
             for path in expected[1:]:
                 other, alternate = _snapshot(path, main)
-                if verified != alternate or _version_differs(reference, other):
+                if (verified != alternate or _version_differs(reference, other)
+                        or other['fixture_pins'] == 'different'):
                     raise ValueError('conflicting references')
             if compare_stages and main == DMA:
                 result['stage_comparison'] = _stage_comparison(roots, expected)
@@ -349,7 +409,7 @@ def _inspect(main, supplied, references, *, compare_stages=False):
                 changed.append('package.json')
             result.update(reference_root=str(expected[0]), reference_sha256=reference['identity_sha256'],
                           reference_version=reference['version'], missing=missing, extra=extra, changed=changed,
-                          comparison='different' if missing or changed or extra else 'match')
+                          comparison='different' if missing or changed or extra or result['status'] == 'drift' else 'match')
             if result['status'] == 'ready' and result['comparison'] == 'different':
                 result['status'] = 'drift'
     except (OSError, ValueError, TypeError, RecursionError, tokenize.TokenError, SyntaxError):
@@ -405,12 +465,16 @@ def inspect_setup(skills_root, *, companion_root=None, reference_root=None, comp
                                          execution_authorized=False, install_authorized=False))
     for key, main in (('oaa', OAA), ('dma', DMA)):
         row = _inspect(main, roots, references, compare_stages=compare_stages)
-        row['recovery'] = RECOVERY[row['status']]
+        row['integrity'] = ('changed' if row['status'] == 'drift' else
+                            'reference_match' if row['comparison'] == 'match' else 'unverified')
+        row['recovery'] = CHECKOUT_HELP if row['status'] == 'drift' else RECOVERY[row['status']]
         result[key] = row
     result['pair'] = 'unavailable'
     if all(result[k]['status'] == 'ready' for k in ('oaa', 'dma')):
         result['pair'] = ('compatible_entry' if result['oaa']['entry_hashes'] == result['dma']['entry_hashes']
                           else 'entry_mismatch')
+    elif all(result[k]['status'] in ('ready', 'drift') for k in ('oaa', 'dma')):
+        result['pair'] = 'entry_mismatch'
     return result
 
 
@@ -1017,7 +1081,11 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
         question['message'] = 'Which Lightdash project, space or reports should I include in the read-only inventory?'
     if question['step'] == 'prepare_api':
         question['message'] += ' ' + result['execution']['message']
-        question['choices'] = (['Open private .env'] if 'private_env' in result['execution']['methods'] else [])
+        local = 'private_env' in result['execution']['methods']
+        provider = 'omni' if question['operation'] == 'omni-read' else platform
+        if local and provider in ('looker', 'omni'):
+            question['field_guide'] = _api_helper().profile_field_guide(provider)
+        question['choices'] = ['Open private .env'] if local else []
         question['choices'] += ['Use approved secret store', 'Continue without connecting']
     result.update(question)
     if configuration and question['step'] in ('scope', 'assess_destination'):
@@ -1156,12 +1224,16 @@ def check_task(setup, parent, needs, observed, route, *, overrides=None, new_art
         hold('python', 'Select an approved Python 3.9 or later interpreter.')
     if setup['host'] == 'unknown':
         hold('host', 'Identify the active assistant and verify the loaded copy before dispatch.')
+    recovery = 'Select an existing local project parent outside the checkouts. Keep saved projects in place.'
     try:
         selected = _work_parent(parent, setup)
-    except (ValueError, OSError):
+    except (ValueError, OSError) as exc:
+        if str(exc) == 'app_storage_unverified':
+            recovery = ('I can’t verify that this app keeps work in a lasting folder. Choose an approved, '
+                        'unsynced local folder outside app storage. Keep saved projects in place.')
         selected = None
     if not selected:
-        hold('workspace', 'Select an existing local project parent outside the checkouts. Keep saved projects in place.')
+        hold('workspace', recovery)
     elif new_artifact and setup['oaa']['root']:
         # Repository entry requires the new project next to the OAA checkout.
         # A verified package manifest also identifies a renamed checkout.

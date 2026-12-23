@@ -148,6 +148,16 @@ class Review(unittest.TestCase):
         self.assertEqual(self.session.cleanup(ref)['next_action'], 'cleanup_held')
         self.host.recorded['approval', record['inventory_scope']]['expires_at'] = 1
         self.assertEqual(self.step()['next_action'], 'review_inventory')
+        self.host.project['expires_at'] = 1
+        before = deepcopy(self.host.recorded)
+        expired = self.step('review')
+        self.assertEqual(expired['next_action'], 'review_pending')
+        self.assertEqual(expired['reason'], 'session_expired')
+        self.assertFalse(expired['authorizes_read'] or expired['authorizes_write'] or expired['release_approved'])
+        self.assertIn('Prepare a lead handoff', expired['choices'])
+        self.assertEqual(before, self.host.recorded)
+        self.assertIsNone(self.session.pending)
+        self.assertIsNone(self.session.report)
         self.assertEqual([c[0] for c in self.remote.calls], ['GET','GET'])
 
     def test_unknown_name_or_mutated_row_never_qualifies(self):

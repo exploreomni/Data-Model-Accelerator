@@ -91,7 +91,7 @@ For a model project that already targets dbt on Snowflake with Omni, replace the
 
 Already have the checkout and cannot install software? Use the [no-install setup guide](skills/data-model-accelerator/references/local-setup.md) with your existing assistant. DMA supports native Windows 11 x64 from intake through a reviewed change on an existing Omni development branch. You can resume from saved answers and local captures on a fixed local NTFS drive and apply the change with an approved Windows runner, without WSL.
 
-Discovery reads the source project locally. The guided helpers use the Python standard library. Use supported Python 3.12 for maintained execution and isolated optional validation engines; older Python versions are no longer CI-qualified.
+Discovery reads the source project locally. The guided helpers use the Python standard library. When a migration needs model parsers, Start Omni checks for an isolated Python 3.12 environment and the reviewed parser versions before asking for credentials. Use supported Python 3.12 for maintained execution and isolated optional validation engines; older Python versions are no longer CI-qualified.
 
 ### Migrating an existing analysis
 

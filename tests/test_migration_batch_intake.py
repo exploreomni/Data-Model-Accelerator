@@ -67,6 +67,47 @@ class Graph:
 
 
 class BatchTests(unittest.TestCase):
+    def test_parser_runtime_is_checked_before_private_or_remote_inputs(self):
+        with patch.object(P.sys, 'version_info', (3, 14, 0)), patch.object(P.sys, 'argv', [
+                'preflight', '--request', 'unread', '--model-parsers', '--env-file', 'private',
+                '--model-git-remote', 'unread', '--model-git-branch', 'main']), \
+                patch.object(P, 'load_json') as load, patch.object(P, '_credential_presence') as credentials, \
+                patch.object(P, 'model_git_probe') as git, patch('builtins.print') as output:
+            self.assertEqual(P.main(), 1)
+            check = json.loads(output.call_args.args[0])
+            self.assertFalse(check['parity_ready'] or check['write_authorized'])
+            self.assertEqual(check['findings'], ['runtime_not_ready'])
+            self.assertIn('3.12', check['message'])
+            self.assertEqual(P.runtime_profile(False)['profile'], 'stdlib')
+            load.assert_not_called()
+            credentials.assert_not_called()
+            git.assert_not_called()
+
+    def test_parser_profile_needs_an_isolated_matching_environment(self):
+        with patch.object(P.sys, 'version_info', (3, 12, 0)), patch.object(P.sys, 'prefix', 'synthetic-venv'), \
+                patch.object(P, 'read_bytes', return_value=b'PyYAML==1.0 \nsqlglot==2.0 \n'), \
+                patch.object(P.importlib.metadata, 'version', side_effect={'PyYAML':'1.0','sqlglot':'2.0'}.get), \
+                patch.object(P.sys, 'flags') as flags:
+            flags.isolated = 1
+            self.assertEqual(P.parser_readiness()['status'], 'ready')
+            flags.isolated = 0
+            self.assertEqual(P.parser_readiness()['status'], 'runtime_not_ready')
+            flags.isolated = 1
+            with patch.object(P.importlib.metadata, 'version', return_value='other'):
+                self.assertEqual(P.parser_readiness()['missing_or_different'], ['PyYAML', 'sqlglot'])
+
+    def test_profile_name_guide_has_no_fallback_or_values(self):
+        origin = 'https://source.example.invalid'
+        args = P.argparse.Namespace(env_file=None, source_api_profile='looker=synthetic', omni_api_profile=None)
+        for names in (['LEGACY_TOKEN'], ['LOOKER_CLIENT_ID'], ['LOOKER_CLIENT_SECRET','LOOKER_CLIENT_ID',
+                                                                'LOOKER_ACCESS_TOKEN']):
+            with self.assertRaises(P.ProfileFieldsError) as error:
+                P._credential_presence(dict(credential_names=names, source_origin=origin,
+                                            source=dict(origin=origin)), args)
+            self.assertNotIn('LEGACY_TOKEN', str(error.exception))
+            self.assertIn('LOOKER_ACCESS_TOKEN', str(error.exception))
+            self.assertIn('LOOKER_CLIENT_ID', str(error.exception))
+
     def test_access_is_bound_to_both_populations_and_redacted(self):
         private=copy.deepcopy(CONFIG)
         data=P.assess(private,{})

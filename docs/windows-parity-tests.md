@@ -98,3 +98,11 @@ Only the two affected test modules receive the private dependencies.
 Windows cleans up native libraries after the worker exits. A declined,
 expired or mismatched review leaves coverage pending. Run `RT-3 RT-6 EN-3 EN-9`
 for the focused synthetic regression checks.
+
+## Check app storage on a disposable Windows account
+
+Use a standard Windows 11 x64 test account on fixed local NTFS, with a disposable installation, synthetic data and a network-isolated worker. The QA operator handles this test. Keep the analyst in chat. Never open, copy or relocate an existing profile or engagement.
+
+1. After test approval, run [the marker probe](../tests/native_windows_storage_probe.py) under the approved Python 3.12 with isolation enabled from each desktop host. Use **--create-disposable-marker** once per host. It creates an owner-only synthetic file in a new folder under local app data. Keep the returned random marker and identity digest in the private test log.
+2. In the normal editor, open the synthetic.txt file in the folder named OmniStorageTest- followed by the marker under local app data without saving. Confirm the marker text. Have the same host and a separate unpackaged process run the probe with **--inspect-marker** and that marker. Compare digests, which bind the resolved path, volume and file identity. Repeat after restart.
+3. Hold qualification on any missing marker or mismatch. Only a separately approved disposable app removal test can establish behavior on uninstall. Dispose of the temporary test account afterwards. An observed match never authorizes a profile move or relaxes the private storage checks.

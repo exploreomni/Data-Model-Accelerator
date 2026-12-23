@@ -14,7 +14,7 @@ SCRIPTS = ROOT / 'skills/data-model-accelerator/scripts'
 SPEC = importlib.util.spec_from_file_location('setup', SCRIPTS / 'accelerator_setup.py')
 S = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(S)
-MARKER = "START_PROTOCOL = 'omni-start-v1'\r\n"
+MARKER = "START_PROTOCOL = 'omni-start-v1'\n"
 
 
 def put(path, text):
@@ -36,6 +36,36 @@ def bundle(root, main, version=None):
 
 
 class SetupTests(unittest.TestCase):
+    def test_fixture_pins_come_from_the_reviewed_inventory_only(self):
+        bundle(self.root, S.DMA)
+        base = self.root / S.DMA / 'examples' / 'synthetic'
+        fixture = put(base / 'input/table.txt', 'A\nB\n')
+        plan = put(base / 'test-plan.json', json.dumps({
+            'frozen_input_hashes': {'input/table.txt': S.hashlib.sha256(fixture.read_bytes()).hexdigest()}}))
+        pin = S.hashlib.sha256(plan.read_bytes()).hexdigest()
+        with patch.object(S, 'FIXTURES', {'synthetic/test-plan.json': pin}):
+            self.assertEqual(S.inspect_setup(self.root)['dma']['fixture_pins'], 'match')
+            for invalid in (b'A\r\nB\r\n', b'altered\n'):
+                fixture.write_bytes(invalid)
+                report = S.inspect_setup(self.root)['dma']
+                self.assertEqual((report['status'], report['fixture_pins']), ('drift', 'different'))
+                self.assertEqual(fixture.read_bytes(), invalid)
+            plan.write_bytes(b'{"frozen_input_hashes":{"../forbidden":"not-a-pin"}}')
+            with patch.object(S, '_read', wraps=S._read) as reads:
+                self.assertEqual(S.inspect_setup(self.root)['dma']['status'], 'drift')
+                self.assertFalse(any('forbidden' in str(c.args[0]) for c in reads.call_args_list))
+
+    def test_crlf_interprets_protocol_but_does_not_approve_file_bytes(self):
+        bundle(self.root, S.DMA)
+        entry = self.root / S.DMA / 'scripts/accelerator_start.py'
+        raw = entry.read_bytes()
+        self.assertEqual(S.inspect_setup(self.root)['dma']['integrity'], 'unverified')
+        entry.write_bytes(raw.replace(b'\n', b'\r\n'))
+        row = S.inspect_setup(self.root)['dma']
+        self.assertEqual(row['start_protocol'], S.PROTOCOL)
+        self.assertEqual((row['crlf_files'], row['status'], row['comparison']), (1, 'drift', 'unknown'))
+        self.assertIn('clean copy', row['recovery'])
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -54,7 +84,10 @@ class SetupTests(unittest.TestCase):
     def test_released_skills_match_checkout(self):
         names = {path.parent.name for path in (ROOT / 'skills').glob('*/SKILL.md')}
         self.assertEqual(names, {S.DMA, *S.DMA_OPTIONAL})
-        self.assertTrue(all(S.inspect_setup(ROOT / 'skills')['dma']['optional_skills'].values()))
+        inspected = S.inspect_setup(ROOT / 'skills')['dma']
+        self.assertTrue(all(inspected['optional_skills'].values()))
+        self.assertEqual(inspected['fixture_pins'], 'match')
+        self.assertEqual(inspected['status'], 'ready')
 
     def test_pair_rechecks_shared_decisions_after_edits_without_using_timestamps(self):
         bundle(self.root, S.OAA)

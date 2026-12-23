@@ -261,6 +261,19 @@ def _key(text):
     return key
 
 
+def _accent_key(key):
+    """Compare Latin accents for suggestions only. Keep other scripts and punctuation intact."""
+    result = []
+    latin = False
+    for char in unicodedata.normalize('NFD', key):
+        if not unicodedata.combining(char):
+            latin = unicodedata.name(char, '').startswith('LATIN ')
+        elif latin:
+            continue
+        result.append(char)
+    return ''.join(result)
+
+
 def _marker(folder):
     _path(folder)
     if win:
@@ -323,7 +336,7 @@ def _find(parent, request):
     require(root.is_absolute() and root.parent != root and root != Path.home()
             and not root.anchor.startswith(('\\\\', '//')), 'Select a local work folder.')
     key = _key(request['name'])
-    matches = []
+    candidates = []
     with os.scandir(root) as entries:
         for count, entry in enumerate(entries, 1):
             require(count <= WORK_LIMIT, 'Choose a narrower folder.')
@@ -331,22 +344,31 @@ def _find(parent, request):
                 current = _key(entry.name)
             except ValueError:
                 continue
-            if current == key:
-                info = entry.stat(follow_symlinks=False)
-                require(not stat.S_ISLNK(info.st_mode) and not getattr(info, 'st_file_attributes', 0)
-                        & stat.FILE_ATTRIBUTE_REPARSE_POINT, 'Select a direct local folder.')
-                if stat.S_ISDIR(info.st_mode):
-                    matches.append(entry.name)
+            candidates.append((current, entry))
+        selected = [entry for current, entry in candidates if current == key]
+        suggestion = not selected
+        if suggestion:
+            # Only suggest spellings after a miss. Never inspect a marker to rank names.
+            plain = _accent_key(key)
+            selected = [entry for current, entry in candidates if _accent_key(current) == plain]
+        matches = []
+        for entry in selected:
+            info = entry.stat(follow_symlinks=False)
+            require(not stat.S_ISLNK(info.st_mode) and not getattr(info, 'st_file_attributes', 0)
+                    & stat.FILE_ATTRIBUTE_REPARSE_POINT, 'Select a direct local folder.')
+            if stat.S_ISDIR(info.st_mode):
+                matches.append(entry.name)
     if not matches:
         return dict(next_action='locate_interview',
                     message='I couldn’t find that saved name here. Which folder did you save it in?')
     if 'folder' in request:
         require(request['folder'] in matches, 'Select one matching folder.')
         matches = [request['folder']]
-    if len(matches) > 1:
-        # Never read either interview until the person resolves the collision.
+    elif suggestion or len(matches) > 1:
+        # Even a single accent variant needs an explicit choice before opening it.
         return dict(next_action='choose_interview', choices=sorted(matches),
-                    message='Several folders match. Which one did you mean?')
+                    message=('The spelling differs by an accent. Which folder should I open?' if suggestion else
+                             'Several folders match. Which one did you mean?'))
     folder = root / matches[0]
     marker = _marker(folder)
     if marker != RECORD:
