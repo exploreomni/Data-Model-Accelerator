@@ -14,7 +14,7 @@
     ]
   },
   "default_provenance": {
-    "report_values": "Source-author frozen input/repo/Billing.Report/definition/report.json, filterConfig/filters: ReportingStart gte 2026-01-01; ReportingEnd lt 2026-03-01; StatusSelection posted; SegmentSelection card without predicate means ALL; MultiplierSelection 1L means [1]. Exact hash and native selectors are in documentation/source-to-target.json and must match the independent source graph.",
+    "report_values": "Source-author frozen p/Billing.Report/definition/report.json, filterConfig/filters: ReportingStart gte 2026-01-01; ReportingEnd lt 2026-03-01; StatusSelection posted; SegmentSelection card without predicate means ALL; MultiplierSelection 1L means [1]. Exact hash and native selectors are in documentation/source-to-target.json and must match the independent source graph.",
     "tenant": "Synthetic role/persona harness boundary, not inferred from report filter UI."
   },
   "parameter_contract": {

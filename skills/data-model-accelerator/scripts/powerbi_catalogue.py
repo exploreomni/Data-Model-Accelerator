@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import shutil
 
-from powerbi_source import inspect_repo
+from powerbi_source import fixture_repo, inspect_repo
 from powerbi_execution import RAW_COLUMNS
 CONNECTION_ID='powerbi-billing-snowflake'
 PLATFORM='DMA_POWERBI_SYNTHETIC'
@@ -60,7 +60,7 @@ def _validate_inputs(case, ddl):
     raw=_json(case/'input/raw-data.json')
     if not isinstance(raw,dict) or set(raw)!={'origin','snapshot_at','INVOICE_CDC','PAYMENT_CDC','CUSTOMER_HISTORY'} or raw['origin']!='synthetic':
         raise ValueError('Raw fixture identity/table inventory mismatch')
-    csv_path=case/'input/repo/adjustments.csv'
+    csv_path=fixture_repo(case)/'adjustments.csv'
     with csv_path.open(newline='', encoding='utf-8') as stream:
         reader=csv.DictReader(stream)
         if reader.fieldnames!=list(RAW_COLUMNS['ADJUSTMENTS']): raise ValueError('CSV column inventory/order mismatch')
@@ -141,7 +141,7 @@ def build_catalogue(case, output_dir, source_snapshot_sha256):
     provenance,receipts=_read_receipts(case)
     ddl=_ddl_columns(case);input_evidence=_validate_inputs(case,ddl)
     normalized=normalize_receipts(receipts['objects']['rows'],receipts['columns']['rows'],ddl)
-    graph=inspect_repo(case/'input/repo')
+    graph=inspect_repo(fixture_repo(case))
     if graph['counts']['errors']: raise ValueError('Power BI source graph has unresolved static errors')
     import sqlglot
     from sqlglot import exp

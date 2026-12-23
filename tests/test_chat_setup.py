@@ -80,6 +80,73 @@ class ChatSetup(unittest.TestCase):
                              [['LOOKER_ACCESS_TOKEN'], ['LOOKER_CLIENT_ID','LOOKER_CLIENT_SECRET']])
             reader.assert_not_called()
 
+    def private_question(self):
+        info = accounts('looker', routes=())
+        info['source']['api_available'] = ['source-read']
+        api = S._api_helper()
+        with patch.object(api, 'migration_environment', return_value={
+                'methods':['private_env'], 'message':'Save locally.', 'environment':'local'}), \
+                patch.object(S, '_api_helper', return_value=api):
+            q = self.interview(info, 'looker', route='api')
+        self.assertIn('Compare field names', q['choices'])
+        return {'intent':'migration', 'interview':q}, info
+
+    def test_compare_public_names_never_registers_a_profile(self):
+        result, info = self.private_question()
+        before = json.dumps(info)
+        step = fixture.START.private_profile_step
+        reply = step(result, info, 'fields', credential_names=[
+            'LOOKERSDK_CLIENT_ID', 'LOOKERSDK_CLIENT_SECRET', 'LOOKERSDK_BASE_URL',
+            'OMNI_API_KEY', 'OTHER_FIELD'])
+        hints = reply['field_guide']['name_hints']
+        self.assertEqual(list(hints), ['LOOKERSDK_CLIENT_ID', 'LOOKERSDK_CLIENT_SECRET'])
+        self.assertEqual(list(hints.values()), ['LOOKER_CLIENT_ID', 'LOOKER_CLIENT_SECRET'])
+        self.assertEqual(reply['field_guide']['address_checks'], ['LOOKERSDK_BASE_URL'])
+        self.assertNotIn('OMNI_API_KEY', json.dumps(reply))
+        self.assertNotIn('OTHER_FIELD', json.dumps(reply))
+        self.assertFalse(reply['credentials_checked'] or reply['access_verified'] or
+                         reply['query_authorized'] or reply['write_authorized'])
+        self.assertIn('LOOKERSDK_CLIENT_ID', step(result, info, 'fields')['message'])
+        conflict = step(result, info, 'fields', credential_names=['LOOKER_CLIENT_ID', 'LOOKERSDK_CLIENT_ID'])
+        self.assertEqual(conflict['field_guide']['name_hints'], {})
+        self.assertEqual(conflict['field_guide']['ambiguous_fields'], ['LOOKER_CLIENT_ID'])
+        for invalid in (['OTHER_FIELD='], 'OTHER_FIELD', ['OTHER_FIELD'] * 2, [None], {'OTHER_FIELD':1}):
+            with self.assertRaises(ValueError) as error:
+                step(result, info, 'fields', credential_names=invalid)
+            self.assertNotIn('OTHER_FIELD', str(error.exception))
+        self.assertEqual(json.dumps(info), before)
+        omni = S._api_helper().profile_field_guide('omni', credential_names=['OMNI_API_KEY', 'LOOKER_CLIENT_ID'])
+        self.assertEqual(list(omni['name_hints']), ['OMNI_API_KEY'])
+        self.assertEqual(omni['name_hints']['OMNI_API_KEY'], 'OMNI_API_TOKEN')
+        self.assertNotIn('LOOKER', str(omni))
+        info['source']['declined_api'] = ['source-read']
+        with self.assertRaises(ValueError):
+            step(result, info, 'fields')
+
+    def test_not_visible_or_wrong_editor_keeps_account_and_permissions_unchanged(self):
+        result, info = self.private_question()
+        before = json.dumps(info)
+        step = fixture.START.private_profile_step
+        with patch.dict(S.os.environ, {}, clear=True), patch('subprocess.Popen', side_effect=AssertionError):
+            retry = step(result, info, 'not_visible', environment='local')
+            self.assertIn('Reopen private file', retry['choices'])
+            wrong = step(result, info, 'different_file', environment='local')
+            self.assertNotIn('Reopen private file', wrong['choices'])
+            with patch.dict(S.os.environ, {'SSH_TTY':'synthetic'}):
+                remote = step(result, info, 'not_visible', environment='local')
+                self.assertNotIn('Reopen private file', remote['choices'])
+            result['interview']['execution']['environment'] = 'restricted'
+            held = step(result, info, 'not_visible', environment='local')
+            self.assertNotIn('Reopen private file', held['choices'])
+            for reply in (retry, wrong, remote, held):
+                self.assertIn('Continue without connecting', reply['choices'])
+                self.assertFalse(reply['credentials_checked'] or reply['access_verified'] or
+                                 reply['query_authorized'] or reply['write_authorized'])
+            self.assertEqual(json.dumps(info), before)
+            for action in ('open', 'saved'):
+                with self.assertRaises(ValueError):
+                    step(result, info, action, environment='local')
+
     def test_unsupported_or_declined_operation_never_opens_profile(self):
         info = accounts(routes=())
         self.assertEqual(self.interview(info,route='api')['step'], 'missing_capability')

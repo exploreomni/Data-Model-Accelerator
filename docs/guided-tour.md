@@ -11,7 +11,9 @@ Use **one** accelerator folder and **one** desktop app. Sign in to your assistan
 Already have the folder? Skip the download. Otherwise, on [this accelerator’s GitHub page](https://github.com/exploreomni/Data-Model-Accelerator), choose **Code → Download ZIP**.
 
 - **[Mac](https://support.apple.com/guide/mac-help/zip-and-unzip-files-and-folders-on-mac-mchlp2528/mac)** — Open **Finder → Downloads**. Double-click the ZIP if it hasn’t already opened.
-- **[Windows](https://support.microsoft.com/en-us/windows/experience/storage-filemanagement/zip-and-unzip-files)** — Open **File Explorer → Downloads**. Right-click the ZIP and choose **Extract All → Extract**.
+- **[Windows](https://support.microsoft.com/en-us/windows/experience/storage-filemanagement/zip-and-unzip-files)** — Open **File Explorer → Downloads**. Right-click the ZIP, choose **Extract All**, select a short private local folder outside synced storage and app data, then choose **Extract**.
+
+If Windows reports a long name or missing files, keep the original folder. Extract the complete ZIP again into a different, shorter folder. If one accelerator opens, you can ask it to **Check a shorter private folder** first. Leave existing projects and sign-in files where they are. No system changes are needed.
 
 Look for **`Data-Model-Accelerator-main`**. If you see two folders with the same name, use the inner one. You should see **README** and **skills** together inside. In the next step, select that whole folder.
 

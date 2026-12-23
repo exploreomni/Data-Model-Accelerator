@@ -77,9 +77,10 @@ def verify_file_pins(repo, manifest_path, paths):
 
 
 def prepare(case_name, output):
-    case = SKILL / 'examples' / (case_name + '-omni-e2e')
+    case = SKILL / 'examples' / ('pbi' if case_name == 'powerbi' else case_name + '-omni-e2e')
+    adjustments_file = case / ('p' if case_name == 'powerbi' else 'input/repo') / 'adjustments.csv'
     source = case / 'target/dbt'
-    input_paths = [case / 'input/raw-data.json', case / 'input/repo/adjustments.csv', case / 'expected/expected_rows.json']
+    input_paths = [case / 'input/raw-data.json', adjustments_file, case / 'expected/expected_rows.json']
     fixture_pin = verify_file_pins(case, case / 'fixture-pins.json',
         [p for p in source.rglob('*') if p.is_file()] + input_paths)
     project = output / 'project'
@@ -108,7 +109,7 @@ def prepare(case_name, output):
     }}}}
     (profiles / 'profiles.yml').write_text(yaml.safe_dump(profile), encoding='utf-8', newline='\n')
     raw = json.loads((case / 'input/raw-data.json').read_text(encoding='utf-8'))
-    with (case / 'input/repo/adjustments.csv').open(encoding='utf-8', newline='') as stream:
+    with adjustments_file.open(encoding='utf-8', newline='') as stream:
         adjustments = list(csv.DictReader(stream))
     for row in adjustments:
         row['ADJUSTMENT_CENTS'] = int(row['ADJUSTMENT_CENTS'])
@@ -117,7 +118,7 @@ def prepare(case_name, output):
                  original_hashes=hashes(source), overlay_hashes=hashes(project))
     write_json(output / 'overlay.json', {'origin': 'synthetic', 'fixture_manifest_sha256': fixture_pin, 'original_project_hashes': state['original_hashes'], 'executed_project_hashes': state['overlay_hashes'], 'changes': overlay,
         'scope': 'Native dbt Core/DuckDB with two explicit SQL substitutions; Snowflake remains unverified.'})
-    write_json(output / 'input-pins.json', {p.relative_to(case).as_posix(): digest(p) for p in [case / 'input/raw-data.json', case / 'input/repo/adjustments.csv', case / 'expected/expected_rows.json']})
+    write_json(output / 'input-pins.json', {p.relative_to(case).as_posix(): digest(p) for p in input_paths})
     return state
 
 

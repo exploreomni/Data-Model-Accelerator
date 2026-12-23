@@ -339,6 +339,9 @@ def check_durable_location(path, expanded, short):
     variants = (path, expanded, short)
     for spelling in variants:
         parts = tuple(part.casefold() for part in spelling.parts)
+        if parts[-1:] == ('appdata',) or (len(parts) >= 2 and parts[-2] == 'appdata'
+                                           and parts[-1] in ('local', 'locallow', 'roaming')):
+            raise ValueError('app_storage_unverified')
         if any(parts[i:i + 3] == ('appdata', 'local', 'packages')
                for i in range(len(parts) - 2)):
             raise ValueError('app_storage_unverified')
@@ -346,10 +349,14 @@ def check_durable_location(path, expanded, short):
     for key in ('LOCALAPPDATA', 'APPDATA'):
         if value := os.environ.get(key):
             base = PureWindowsPath(ntpath.normpath(value).removeprefix('\\\\?\\'))
-            if base.is_absolute() and any(p.is_relative_to(base) for p in variants):
+            # Match mixed long/short spellings without opening environment paths.
+            if not base.is_absolute() or len(base.parts) > len(expanded.parts):
+                continue
+            if all(part.casefold() in {s.casefold() for s in level}
+                   for part, level in zip(base.parts, zip(*(p.parts for p in variants)))):
                 under_app_data = True
-                suffix = next((p.relative_to(base).parts for p in variants if p.is_relative_to(base)), ())
-                if suffix and suffix[0].casefold() == 'packages':
+                suffix = expanded.parts[len(base.parts):]
+                if not suffix or suffix[0].casefold() == 'packages':
                     raise ValueError('app_storage_unverified')
     if under_app_data:
         # Query the current process, without collecting the package name.

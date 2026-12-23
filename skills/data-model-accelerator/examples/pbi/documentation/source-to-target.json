@@ -4,10 +4,10 @@
   "specification_version": "powerbi-billing-1.0.0",
   "evidence_basis": "Scenario plus native paths/names supplied by independent source-format author; oracle/runtime not inspected by target author.",
   "source": {
-    "project_path": "input/repo/Billing.pbip",
-    "model_path": "input/repo/Billing.SemanticModel/model.bim",
-    "model_definition_path": "input/repo/Billing.SemanticModel/definition.pbism",
-    "report_definition_path": "input/repo/Billing.Report/definition.pbir",
+    "project_path": "p/Billing.pbip",
+    "model_path": "p/Billing.SemanticModel/model.bim",
+    "model_definition_path": "p/Billing.SemanticModel/definition.pbism",
+    "report_definition_path": "p/Billing.Report/definition.pbir",
     "database_name": "DMA Power BI Billing",
     "model_name": "Model",
     "page_id": "ReportSectionBilling",
@@ -24,18 +24,18 @@
     ],
     "artifact_hash_status": "Frozen native byte hashes supplied by independent source-format author; orchestrator must independently verify them in source graph.",
     "artifact_sha256": {
-      "input/repo/Billing.Report/definition/pages/ReportSectionBilling/page.json": "621aae5eb066a75b3e6ce6a322ef4061a787daaf912a82ca0c8d84a8322df375",
-      "input/repo/Billing.Report/definition/pages/ReportSectionBilling/visuals/KPITotals/visual.json": "05f16ff1f8b9e337ce29f797e7940d2a86676d385e881d9a7ff0e3f0d97453f9",
-      "input/repo/Billing.Report/definition/pages/ReportSectionBilling/visuals/RevenueTrend/visual.json": "6202bc00cd083941ede68f5f61af474040f17d90b3daacf205bd078759e1f52c",
-      "input/repo/Billing.Report/definition/pages/ReportSectionBilling/visuals/SegmentShare/visual.json": "2d897fe78a6bb17fa9e91b3d5a9fb06d0cd1e3d42aa0c52fbbf5b711dbabe96e",
-      "input/repo/Billing.Report/definition/pages/pages.json": "3b92d6ccba5847e60aeb732251fa7fc6060ed339a17d4058425be51bf8ec2ed4",
-      "input/repo/Billing.Report/definition/report.json": "0bd26ad6305b31851c43a4085110b75c897e5c7dd94057f4ec75ac1a88a2443e",
-      "input/repo/Billing.Report/definition/version.json": "0f9f217a60981bf882d7b1963977fc72cc051078df8512b46caa607aff2e5220",
-      "input/repo/Billing.Report/definition.pbir": "bdc31a6a042b4b0aab5981604ce4ec51003ebddbc741e8827799fb431a5910bf",
-      "input/repo/Billing.SemanticModel/definition.pbism": "1e5231e7a103017c1c0c48c928314e4037121135024b075e73d60e8d7848ccf4",
-      "input/repo/Billing.SemanticModel/model.bim": "69b9637d186d7f8ea0d7ff7aea336df12ccbf89eaac2d627c05a253c8605cdac",
-      "input/repo/Billing.pbip": "1ae748ef53885e94f107db2a1b58a1f6d47fe62df516042542ba650f3fed5459",
-      "input/repo/adjustments.csv": "43b062327e2ff07db032b1b2ceb7c31f4aa6b1c69b2ac801bb18baf3b284ba6e"
+      "p/Billing.Report/definition/pages/ReportSectionBilling/page.json": "621aae5eb066a75b3e6ce6a322ef4061a787daaf912a82ca0c8d84a8322df375",
+      "p/Billing.Report/definition/pages/ReportSectionBilling/visuals/KPITotals/visual.json": "05f16ff1f8b9e337ce29f797e7940d2a86676d385e881d9a7ff0e3f0d97453f9",
+      "p/Billing.Report/definition/pages/ReportSectionBilling/visuals/RevenueTrend/visual.json": "6202bc00cd083941ede68f5f61af474040f17d90b3daacf205bd078759e1f52c",
+      "p/Billing.Report/definition/pages/ReportSectionBilling/visuals/SegmentShare/visual.json": "2d897fe78a6bb17fa9e91b3d5a9fb06d0cd1e3d42aa0c52fbbf5b711dbabe96e",
+      "p/Billing.Report/definition/pages/pages.json": "3b92d6ccba5847e60aeb732251fa7fc6060ed339a17d4058425be51bf8ec2ed4",
+      "p/Billing.Report/definition/report.json": "0bd26ad6305b31851c43a4085110b75c897e5c7dd94057f4ec75ac1a88a2443e",
+      "p/Billing.Report/definition/version.json": "0f9f217a60981bf882d7b1963977fc72cc051078df8512b46caa607aff2e5220",
+      "p/Billing.Report/definition.pbir": "bdc31a6a042b4b0aab5981604ce4ec51003ebddbc741e8827799fb431a5910bf",
+      "p/Billing.SemanticModel/definition.pbism": "1e5231e7a103017c1c0c48c928314e4037121135024b075e73d60e8d7848ccf4",
+      "p/Billing.SemanticModel/model.bim": "69b9637d186d7f8ea0d7ff7aea336df12ccbf89eaac2d627c05a253c8605cdac",
+      "p/Billing.pbip": "1ae748ef53885e94f107db2a1b58a1f6d47fe62df516042542ba650f3fed5459",
+      "p/adjustments.csv": "43b062327e2ff07db032b1b2ceb7c31f4aa6b1c69b2ac801bb18baf3b284ba6e"
     },
     "table_lineage_tags": {
       "Invoices": "0f7e4e05-e6df-53cb-9926-fb722bc65c9c",
@@ -403,7 +403,7 @@
         "payment_rate": "invoices.payment_rate"
       },
       "row_policy": "visible_selected_fact_keys",
-      "source_artifact": "input/repo/Billing.Report/definition/pages/ReportSectionBilling/visuals/RevenueTrend/visual.json",
+      "source_artifact": "p/Billing.Report/definition/pages/ReportSectionBilling/visuals/RevenueTrend/visual.json",
       "display_name_provenance": "Native visualContainerObjects title supplied by source author."
     },
     {
@@ -422,7 +422,7 @@
         "share_all_segments": "invoices.share_all_segments"
       },
       "row_policy": "visible_selected_fact_keys",
-      "source_artifact": "input/repo/Billing.Report/definition/pages/ReportSectionBilling/visuals/SegmentShare/visual.json",
+      "source_artifact": "p/Billing.Report/definition/pages/ReportSectionBilling/visuals/SegmentShare/visual.json",
       "display_name_provenance": "Native visualContainerObjects title supplied by source author."
     },
     {
@@ -443,7 +443,7 @@
         "posted_intersection_cents": "invoices.posted_intersection_cents"
       },
       "row_policy": "one_row_recomputed",
-      "source_artifact": "input/repo/Billing.Report/definition/pages/ReportSectionBilling/visuals/KPITotals/visual.json",
+      "source_artifact": "p/Billing.Report/definition/pages/ReportSectionBilling/visuals/KPITotals/visual.json",
       "display_name_provenance": "Native visualContainerObjects title supplied by source author."
     }
   ],
@@ -464,7 +464,7 @@
   },
   "source_graph_binding": "The orchestrator must bind this crosswalk to its independently parsed, hashed source graph; path strings and copied IDs alone do not prove source extraction.",
   "report_filter_bindings": {
-    "source_artifact": "input/repo/Billing.Report/definition/report.json",
+    "source_artifact": "p/Billing.Report/definition/report.json",
     "source_collection": "filterConfig/filters",
     "bindings": [
       {

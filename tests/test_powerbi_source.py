@@ -11,13 +11,67 @@ import unittest
 
 SKILL=Path(__file__).resolve().parents[1]/'skills/data-model-accelerator'
 sys.path.insert(0,str(SKILL/'scripts'))
-from powerbi_source import inspect_repo
+from powerbi_source import fixture_repo, inspect_repo
 OPTIONAL=all(importlib.util.find_spec(name) for name in ('jsonschema','referencing','sqlglot'))
-CASE=SKILL/'examples/powerbi-omni-e2e/input/repo'
+CASE=SKILL/'examples/pbi/p'
 MODEL='Billing.SemanticModel/model.bim'
 REPORT='Billing.Report/definition/report.json'
 PAGE='Billing.Report/definition/pages/ReportSectionBilling/page.json'
 VISUAL='Billing.Report/definition/pages/ReportSectionBilling/visuals/RevenueTrend/visual.json'
+
+
+class PowerBIFixturePaths(unittest.TestCase):
+    def test_native_identifiers_and_all_source_pins_survive_shorter_layout(self):
+        case = CASE.parent
+        self.assertEqual(fixture_repo(case), CASE)
+        mapping = json.loads((case / 'documentation/source-to-target.json').read_bytes())
+        assets = {file.relative_to(case).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
+                  for file in CASE.rglob('*') if file.is_file()}
+        self.assertEqual(assets, mapping['source']['artifact_sha256'])
+        self.assertEqual(mapping['source']['page_id'], 'ReportSectionBilling')
+        self.assertEqual({row['native_visual_id'] for row in mapping['report_mappings']},
+                         {'RevenueTrend', 'SegmentShare', 'KPITotals'})
+        for row in mapping['report_mappings']:
+            visual = case / row['source_artifact']
+            self.assertEqual(visual.parent.name, row['native_visual_id'])
+            self.assertEqual(json.loads(visual.read_bytes())['name'], row['native_visual_id'])
+            self.assertEqual(visual.parents[2].name, row['native_page_id'])
+            self.assertEqual(json.loads((visual.parents[2] / 'page.json').read_bytes())['name'], row['native_page_id'])
+            relative = visual.relative_to(SKILL.parents[1]).as_posix()
+            self.assertLessEqual(len(relative.encode('utf-16-le')) // 2, 130)
+
+    def test_fixture_and_oracle_pins(self):
+        case = CASE.parent
+        def verify(pins):
+            for relative, expected in pins.items():
+                self.assertEqual(hashlib.sha256((case / relative).read_bytes()).hexdigest(), expected, relative)
+        verify(json.loads((case / 'test-plan.json').read_bytes())['frozen_input_hashes'])
+        verify({item['path']:item['sha256'] for item in json.loads((case / 'fixture-pins.json').read_bytes())['artifacts']})
+        for name in ('expected_rows.json', 'expected_reports.json'):
+            verify(json.loads((case / 'expected' / name).read_bytes())['input_sha256'])
+        # Original reviewed digests after undoing only the CSV locator rename in memory.
+        for filename, expected in {
+            'oracle.py': '564d54439739a95de71012ef5c10d38825f92c28daf78c305a31f61a518f8cb2',
+            'expected_rows.json': 'f795bfd1535f33739cdb2a1fd621af9461f19657243f67c0cc0d9a95a7b86661',
+            'expected_reports.json': 'a33ec4cb381f2623ad6c10f9cfc0bf65beccac0940d4783a38067988eb4abfe0',
+            'oracle-notes.md': '1ae8a23f2700bd530a465d8fb972e28ec60b01168781a3bd82130c8cfe1ac9de',
+        }.items():
+            data = (case / 'expected' / filename).read_bytes()
+            prior = data.replace(b'p/adjustments.csv', b'input/repo/adjustments.csv')
+            self.assertEqual(hashlib.sha256(prior).hexdigest(), expected, filename)
+
+    def test_original_case_is_supported_and_ambiguous_or_missing_layout_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = Path(temporary).resolve()
+            with self.assertRaises(ValueError):
+                fixture_repo(case)
+            original = case / 'input/repo'
+            original.mkdir(parents=True)
+            self.assertEqual(fixture_repo(case), original)
+            (case / 'p').mkdir()
+            with self.assertRaises(ValueError):
+                fixture_repo(case)
+
 
 @unittest.skipUnless(OPTIONAL,'Optional Power BI source schema/SQL dependencies are required')
 class PowerBISourceTests(unittest.TestCase):

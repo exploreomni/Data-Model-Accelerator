@@ -68,7 +68,7 @@ class ProductEncoding(unittest.TestCase):
         # Check existing fixtures as bytes. Never run their engines or regenerate expectations.
         root = SKILL / 'examples'
         for source in ('looker', 'hex', 'powerbi', 'tableau'):
-            case = root / (source + '-omni-e2e')
+            case = root / ('pbi' if source == 'powerbi' else source + '-omni-e2e')
             plan = json.loads((case / 'test-plan.json').read_text(encoding='utf-8'))
             pins = plan['frozen_input_hashes']
             self.assertIn('expected/oracle.py', pins)

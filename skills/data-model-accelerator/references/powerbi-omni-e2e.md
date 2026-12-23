@@ -1,8 +1,10 @@
 # Power BI to warehouse and Omni qualification exercise
 
-This authored billing example tests PBIP/TMSL/enhanced-PBIR source artifacts through a bounded local Power Query M/DAX interpreter, candidate dbt/Snowflake models, and an independent Omni definition renderer. Read [powerbi-source-contract.md](powerbi-source-contract.md) for supported native formats, pinned Microsoft schemas and source limitations. The [scenario](../examples/powerbi-omni-e2e/input/scenario.md) is the predeclared behavioral contract, not a customer-approved business definition.
+This authored billing example tests PBIP/TMSL/enhanced-PBIR source artifacts through a bounded local Power Query M/DAX interpreter, candidate dbt/Snowflake models, and an independent Omni definition renderer. Read [powerbi-source-contract.md](powerbi-source-contract.md) for supported native formats, pinned Microsoft schemas and source limitations. The [scenario](../examples/pbi/input/scenario.md) is the predeclared behavioral contract, not a customer-approved business definition.
 
 ## Reproduce
+
+The bundled case is `examples/pbi`. Its `p` directory holds the complete native project and adjustments CSV. Shortening these parent folders keeps page and visual IDs unchanged on Windows. The runner also accepts an existing `--case` with the original `input/repo` layout. Keep its original files and frozen hashes together. A case containing both layouts is ambiguous and stops before replay.
 
 Use Python 3.12 and an isolated environment. From the repository root:
 
@@ -35,6 +37,6 @@ The catalogue is a scoped synthetic Snowflake export: four objects and 23 column
 
 ## Delivered model and qualification gates
 
-[Model documentation](../examples/powerbi-omni-e2e/documentation/README.md) supplies the ERD, dictionary, complete bronze/silver/gold guides, rule placements, source crosswalk and unresolved decisions for 10 models and 64 columns. The runner writes fresh evidence to its selected output directory. See [qualification and reproduction](../../../docs/qualification.md); [fixture pins](../examples/powerbi-omni-e2e/fixture-pins.json) protect reviewed execution inputs without claiming execution or approval.
+[Model documentation](../examples/pbi/documentation/README.md) supplies the ERD, dictionary, complete bronze/silver/gold guides, rule placements, source crosswalk and unresolved decisions for 10 models and 64 columns. The runner writes fresh evidence to its selected output directory. See [qualification and reproduction](../../../docs/qualification.md); [fixture pins](../examples/pbi/fixture-pins.json) protect reviewed execution inputs without claiming execution or approval.
 
 Passing official JSON schemas establishes those file contracts only. Native Power BI Desktop/TOM/Analysis Services, M/DAX execution, service role memberships, refresh/folding, Snowflake execution, Omni LOD/filter/control behavior, performance, recovery and business approval remain separate gates. PBIX, TMDL, remote semantic models, DirectQuery/composite models, inactive/bidirectional/many-to-many relationships, bookmarks, visual interactions, time intelligence and paginated reports remain explicit unsupported or review paths. Do not extrapolate this fixture to complete Power BI migration support.

@@ -49,7 +49,7 @@ flowchart LR
   SNAP["input/raw-data.json<br/>synthetic capture"] --> RI["DMA_POWERBI.RAW.INVOICE_CDC<br/>invoice version occurrence"]
   SNAP --> RP["DMA_POWERBI.RAW.PAYMENT_CDC<br/>payment version occurrence"]
   SNAP --> RH["DMA_POWERBI.RAW.CUSTOMER_HISTORY<br/>effective history occurrence"]
-  CSV["input/repo/adjustments.csv"] -->|"proposed governed landing"| RA["DMA_POWERBI.RAW.ADJUSTMENTS<br/>tenant/invoice correction"]
+  CSV["p/adjustments.csv"] -->|"proposed governed landing"| RA["DMA_POWERBI.RAW.ADJUSTMENTS<br/>tenant/invoice correction"]
 ```
 
 RAW dates are VARCHAR; number precision follows the candidate DDL. CDC/history exact replays may repeat at this boundary. Adjustment duplicate keys are invalid. Ingestion arrows are declarations, not connector evidence.

@@ -262,7 +262,12 @@ class Guided(unittest.TestCase):
                 parent.mkdir(mode=0o700)
             home = parent / 'profiles'
             env = {k:os.environ[k] for k in ('SYSTEMROOT','WINDIR') if k in os.environ}
-            env.update(HOME=str(parent), LOCALAPPDATA=str(parent), OMNI_API_TOKEN='synthetic-ambient')
+            ambient_marker = 'synthetic-ambient-' + Path(tmp).name
+            saved_marker = 'synthetic-saved-' + Path(tmp).name
+            env.update(HOME=str(parent), LOCALAPPDATA=str(parent))
+            field_name, = api_setup.KEYS['omni']
+            self.assertEqual(field_name, 'OMNI_API_TOKEN')
+            env[field_name] = ambient_marker
             with patch.dict(os.environ, env, clear=True), patch('api_setup._directory',return_value=home), \
                     patch('api_setup._open_editor') as editor, patch('looker_branch_check.LookerWaveClient') as client:
                 self.assertEqual(self.step('open_profile')['next_action'],'review_pending')
@@ -273,7 +278,32 @@ class Guided(unittest.TestCase):
                 self.assertIn('Saved',opened['choices'])
                 editor.assert_called_once()
                 file = editor.call_args.args[0]
-                saved = file.read_bytes().replace(b'OMNI_API_TOKEN=', b'OMNI_API_TOKEN=synthetic-local')
+                original = file.read_bytes()
+                with patch('api_setup.setup_action', side_effect=AssertionError) as setup:
+                    retry = self.step('not_visible')
+                    self.assertIn('Reopen private file', retry['choices'])
+                    setup.assert_not_called()
+                    editor.assert_called_once()
+                self.assertIn('Saved', self.step('open_profile')['choices'])
+                self.assertEqual(editor.call_count, 2)
+                wrong = self.step('different_file')
+                self.assertNotIn('Reopen private file', wrong['choices'])
+                self.assertEqual(self.step('open_profile')['next_action'], 'review_pending')
+                self.assertEqual(editor.call_count, 2)
+                self.step()
+                self.step('open_profile')
+                self.v.project['credential_revision'] = 'v2'
+                self.v.publish()
+                self.assertEqual(self.step('not_visible')['next_action'], 'review_pending')
+                self.assertEqual(self.step('open_profile')['next_action'], 'review_pending')
+                self.assertEqual(editor.call_count, 3)
+                self.assertEqual(file.read_bytes(), original)
+                self.assertFalse(self.v.reviews or self.op.queries)
+                self.step()
+                self.assertIn('Saved', self.step('open_profile')['choices'])
+                field = (field_name + '=').encode('ascii')
+                saved = original.replace(field, field + saved_marker.encode('utf-8'))
+                self.assertNotIn(ambient_marker.encode('utf-8'), saved)
                 file.write_bytes(saved)
                 result = self.step('saved')
                 self.assertEqual(result['next_action'],'review_metadata')

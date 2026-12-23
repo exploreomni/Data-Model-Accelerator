@@ -432,13 +432,13 @@ def _credential_presence(spec, args):
             needed = set(names).intersection(helper.KEYS.get(provider, ()))
             if provider in helper.KEYS and (not needed or
                     (provider == 'looker' and not helper._valid(provider, needed))):
-                raise ProfileFieldsError(helper.profile_field_guide(provider)['message'])
+                raise ProfileFieldsError(helper.profile_field_guide(provider, credential_names=names)['message'])
             require(needed and origin and spec[role].get('origin') == origin, 'unbound_profile')
             # Replace even missing optional keys. Never combine credentials for
             # one account with values inherited from another host session.
             available = set(helper.credentials(provider, label, origin))
             if provider == 'looker' and needed != available:
-                raise ProfileFieldsError(helper.profile_field_guide(provider)['message'])
+                raise ProfileFieldsError(helper.profile_field_guide(provider, credential_names=names)['message'])
             present.update({name: name in available for name in needed})
     return present
 

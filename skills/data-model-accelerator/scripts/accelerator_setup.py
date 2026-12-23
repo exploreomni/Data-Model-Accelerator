@@ -67,7 +67,9 @@ RECOVERY = {
 
 # Compatibility forecast only. Long-path-aware readers can open larger paths.
 # Lengths are UTF-16 units below skills/ for a full release, including examples.
-SKILL_TAIL = {'dma': 145, 'oaa': 71}
+SKILL_TAIL = {'dma': 123, 'oaa': 71}
+# Only estimate the previous layout when we cannot identify a complete copy.
+PREVIOUS_DMA_TAIL = 145
 WINDOWS_PATH_HELP = (
     'Windows could not open a path this long. I can check a shorter private local folder '
     'and retry with the same reviewed versions. Your original files, saved work and '
@@ -86,12 +88,13 @@ def windows_path_error(error):
     return code == 206 or (code is None and error.errno == errno.ENAMETOOLONG)
 
 
-def windows_path_advice(*, dma=None, oaa=None, work_parent=None, temporary=None):
+def windows_path_advice(*, dma=None, oaa=None, work_parent=None, temporary=None, unverified=()):
     """Estimate a proposed layout without probing, creating or disclosing any paths."""
     # Leave space for the terminating NUL. Use representative staging and
     # validation paths, not a hard limit on existing projects or user names.
     risks = {}
-    for area, base, tail in (('dma', dma, SKILL_TAIL['dma']), ('oaa', oaa, SKILL_TAIL['oaa']),
+    dma_tail = max(PREVIOUS_DMA_TAIL, SKILL_TAIL['dma']) if 'dma' in unverified else SKILL_TAIL['dma']
+    for area, base, tail in (('dma', dma, dma_tail), ('oaa', oaa, SKILL_TAIL['oaa']),
                              ('workspace', work_parent, len(WORK_TAIL)), ('temporary', temporary, len(TEMP_TAIL))):
         if not base:
             continue
@@ -252,7 +255,7 @@ def _protocol(raw):
 FIXTURES = {
     'looker-omni-e2e/test-plan.json': '7e4ae4b2410bf715ef84ec5d3e2affe125526b09df6a01167d6b4d240bd7fd83',
     'hex-omni-e2e/test-plan.json': 'ecdff275f89e47772974c87d920f8f9b33046a468979f3384bbc7b95ff78f148',
-    'powerbi-omni-e2e/test-plan.json': 'c2f6c28b76c2836874157a99ced3c7df60caf69956740539f84d2fdde2db329b',
+    'pbi/test-plan.json': '670c227999dd4e52dd3ffaf12def2dba9483e0b5a941336722415f5e93bb353b',
     'tableau-omni-e2e/test-plan.json': '6e57e2bf402cb362aee406977f9634f93cb3ebd2835a458ebc55265024a4451b',
     'dbt-rental-trial/fixture-pins.json': 'fc02a395ec24d6476efcde12fe9357dc34aceba948c75202db377de53b8422aa',
     'dbt-retail-holdout/holdout-pins.json': '25b64ec2ec9a4fbf33aef4dcbeb1b5d9e30ba7303198c390a76e377ad29ce384',
@@ -282,7 +285,17 @@ def _fixtures(folder):
         raw = _read(path, info)
         return raw if hashlib.sha256(raw).hexdigest() == pin else None
 
-    for relative, pin in FIXTURES.items():
+    plans = FIXTURES
+    # Saved releases may still use the previous layout. Verify its own exact
+    # manifest. A partial update containing both layouts needs a clean copy.
+    if _directory(folder / 'powerbi-omni-e2e'):
+        if _directory(folder / 'pbi'):
+            return 'different'
+        plans = dict(FIXTURES)
+        plans.pop('pbi/test-plan.json')
+        plans['powerbi-omni-e2e/test-plan.json'] = 'c2f6c28b76c2836874157a99ced3c7df60caf69956740539f84d2fdde2db329b'
+
+    for relative, pin in plans.items():
         plan = folder / relative
         if not _directory(folder / Path(relative).parts[0]):
             continue  # Some skill installations exclude whole example sets.
@@ -1140,6 +1153,8 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
         if local and provider in ('looker', 'omni'):
             question['field_guide'] = _api_helper().profile_field_guide(provider)
         question['choices'] = ['Open private .env'] if local else []
+        if 'field_guide' in question:
+            question['choices'].append('Compare field names')
         question['choices'] += ['Use approved secret store', 'Continue without connecting']
     result.update(question)
     if configuration and question['step'] in ('scope', 'assess_destination'):
@@ -1239,6 +1254,22 @@ def _question(platform, operations):
                 choices=['Choose another connection', *alternatives])
 
 
+APP_STORAGE_HELP = ('I can’t verify that this app keeps work in a lasting folder. Choose a private, '
+                    'unsynced local folder outside app storage. Your saved work stays in place.')
+ARTIFACT_PARENT_HELP = ('Use the folder containing the Artifact Accelerator checkout for a new project. '
+                        'Keep any saved interview in place.')
+
+
+def artifact_parent_matches(parent, setup):
+    # New artifacts live beside a repository checkout, including renamed copies.
+    if not setup['oaa']['root']:
+        return True
+    skills = Path(setup['oaa']['root'])
+    checkout = (skills.name == 'skills' and (skills.parent.name == 'Omni-Artifact-Accelerator'
+                                             or setup['oaa'].get('version')))
+    return not checkout or Path(parent) == skills.parent.parent
+
+
 def _work_parent(path, setup):
     """Validate an existing parent. The owning workflow creates the private child."""
     if path is None:
@@ -1278,31 +1309,25 @@ def check_task(setup, parent, needs, observed, route, *, overrides=None, new_art
         hold('python', 'Select an approved Python 3.9 or later interpreter.')
     if setup['host'] == 'unknown':
         hold('host', 'Identify the active assistant and verify the loaded copy before dispatch.')
-    path_error = False
+    location_reason = None
     recovery = 'Select an existing local project parent outside the checkouts. Keep saved projects in place.'
     try:
         selected = _work_parent(parent, setup)
     except (ValueError, OSError) as exc:
-        path_error = windows_path_error(exc)
-        if path_error:
+        if windows_path_error(exc):
+            location_reason = 'windows_path_too_long'
             recovery = WINDOWS_PATH_HELP
         elif str(exc) == 'app_storage_unverified':
-            recovery = ('I can’t verify that this app keeps work in a lasting folder. Choose an approved, '
-                        'unsynced local folder outside app storage. Keep saved projects in place.')
+            location_reason = 'app_storage_unverified'
+            recovery = APP_STORAGE_HELP
         selected = None
     if not selected:
         hold('workspace', recovery)
-        if path_error:
-            holds[-1]['reason'] = 'windows_path_too_long'
-    elif new_artifact and setup['oaa']['root']:
-        # Repository entry requires the new project next to the OAA checkout.
-        # A verified package manifest also identifies a renamed checkout.
-        skills = Path(setup['oaa']['root'])
-        if (skills.name == 'skills' and (skills.parent.name == 'Omni-Artifact-Accelerator'
-                                        or setup['oaa'].get('version')) and Path(selected) != skills.parent.parent):
-            selected = None
-            hold('workspace', 'Use the folder containing the Artifact Accelerator checkout for a new project. '
-                 'Keep any saved interview in place.')
+        if location_reason:
+            holds[-1]['reason'] = location_reason
+    elif new_artifact and not artifact_parent_matches(selected, setup):
+        selected = None
+        hold('workspace', ARTIFACT_PARENT_HELP)
     steps = {}
     for key in dict.fromkeys(needs):
         selected_policy = overrides.get(key, route)

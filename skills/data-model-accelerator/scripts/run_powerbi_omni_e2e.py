@@ -12,7 +12,7 @@ import tempfile
 import yaml
 
 import powerbi_execution as p
-from powerbi_source import inspect_repo
+from powerbi_source import fixture_repo, inspect_repo
 from powerbi_catalogue import build_catalogue
 from run_hex_omni_e2e import doc_contract
 
@@ -49,6 +49,8 @@ def gold(con,expected):
     return p.query(con,'SELECT '+','.join(k.upper() for k in expected[0])+' FROM DMA_POWERBI.GOLD.FCT_INVOICES ORDER BY TENANT_ID,INVOICE_ID')[0]
 def load_plan(case):
     plan=json.loads((case/'test-plan.json').read_text(encoding='utf-8'))
+    csv_path = (fixture_repo(case) / 'adjustments.csv').relative_to(case.absolute()).as_posix()
+    require(csv_path in plan['frozen_input_hashes'], 'Missing frozen adjustments for selected Power BI project')
     for name,digest in plan['frozen_input_hashes'].items(): require(p.sha(case/name)==digest,'Frozen input/oracle changed: '+name)
     require(len(set(plan['required_test_ids']))==len(plan['required_test_ids']),'Duplicate required test id')
     return plan
@@ -59,8 +61,9 @@ def negative_cases(case,raw,adjustments,expected,scenario):
     def source_model(change,phrase=None):
         with tempfile.TemporaryDirectory(prefix='dma-powerbi-source-') as tmp:
             clone=Path(tmp)/'case';shutil.copytree(case,clone)
-            path=clone/'input/repo/Billing.SemanticModel/model.bim';model=json.loads(path.read_text(encoding='utf-8'));change(model);write(path,model)
-            return rejected(lambda:compare(p.replay_source(clone,inspect_repo(clone/'input/repo'),raw,adjustments)[0]['kpi_totals'],scenario['kpi_totals']),phrase)
+            repo=fixture_repo(clone)
+            path=repo/'Billing.SemanticModel/model.bim';model=json.loads(path.read_text(encoding='utf-8'));change(model);write(path,model)
+            return rejected(lambda:compare(p.replay_source(clone,inspect_repo(repo),raw,adjustments)[0]['kpi_totals'],scenario['kpi_totals']),phrase)
     def measure(model,name,text):
         next(m for table in model['model']['tables'] for m in table.get('measures',[]) if m['name']==name)['expression']=text
     def source_text(old,new,phrase=None):
@@ -129,7 +132,7 @@ def run(case,output):
         report['checks'].append(item)
     try:
         plan=load_plan(case);raw,adjustments=p.load_inputs(case);expected=json.loads((case/'expected/expected_rows.json').read_text(encoding='utf-8'))['invoices'];scenarios=json.loads((case/'expected/expected_reports.json').read_text(encoding='utf-8'))
-        graph=inspect_repo(case/'input/repo');write(output/'source-graph.json',graph)
+        graph=inspect_repo(fixture_repo(case));write(output/'source-graph.json',graph)
         inventory={'schema_version':1,'origin':'synthetic','source':'powerbi','assets':graph['assets'],'counts':graph['counts'],'projects':graph['projects']};write(output/'inventory.json',inventory)
         check('source-native-inventory','source_contract',lambda:p.validate_graph(graph))
         check('source-official-json-schemas','source_contract',lambda:require(graph['counts']['schema_validated_files']==10,'Official schema file coverage differs') or {'files':10,'native_tom':False})
@@ -173,7 +176,7 @@ def run(case,output):
         def replay():
             with p.connection(duplicate,adjustments) as con:
                 p.build_models(con,case/'target/dbt');compare(gold(con,expected),expected)
-            got,_,_=p.replay_source(case,inspect_repo(case/'input/repo'),duplicate,adjustments)
+            got,_,_=p.replay_source(case,inspect_repo(fixture_repo(case)),duplicate,adjustments)
             for role,want in baseline.items():compare(got[role],want)
             return {'source_and_target':'idempotent'}
         check('duplicate-ingestion-idempotent','replay',replay)
@@ -186,6 +189,6 @@ def run(case,output):
 
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--case',type=Path,default=Path(__file__).resolve().parent.parent/'examples/powerbi-omni-e2e');parser.add_argument('--output',required=True,type=Path);args=parser.parse_args();report=run(args.case,args.output)
+    parser=argparse.ArgumentParser();parser.add_argument('--case',type=Path,default=Path(__file__).resolve().parent.parent/'examples/pbi');parser.add_argument('--output',required=True,type=Path);args=parser.parse_args();report=run(args.case,args.output)
     print(json.dumps({'simulation_passed':report['simulation_passed'],'checks':report['check_count'],'negative_controls':report['negative_control_count'],'failures':report['failures'],'runner_error':report.get('runner_error')},indent=2));return 0 if report['simulation_passed'] else 1
 if __name__=='__main__': raise SystemExit(main())

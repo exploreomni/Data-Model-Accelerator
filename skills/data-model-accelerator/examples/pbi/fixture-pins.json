@@ -5,14 +5,14 @@
   "artifacts": [
     {
       "path": "expected/expected_rows.json",
-      "sha256": "f795bfd1535f33739cdb2a1fd621af9461f19657243f67c0cc0d9a95a7b86661"
+      "sha256": "11b316d416332713f1377362cebed07bafc761f52e3a392029173adf956a5fb0"
     },
     {
       "path": "input/raw-data.json",
       "sha256": "d28ffee6457c1d8ebcde1d5e756f10771ec42b4d76c844e582cd1c981ce94d9c"
     },
     {
-      "path": "input/repo/adjustments.csv",
+      "path": "p/adjustments.csv",
       "sha256": "43b062327e2ff07db032b1b2ceb7c31f4aa6b1c69b2ac801bb18baf3b284ba6e"
     },
     {
@@ -57,7 +57,7 @@
     },
     {
       "path": "target/dbt/models/sources.yml",
-      "sha256": "66489abc035277472eea22dbae88c614cb1f313f4d1a93b843665c356bbbc4c2"
+      "sha256": "be681e4765aa34827589ce7c469bf0d7f8642313f65e02cfca0a87aa88b5a7bd"
     },
     {
       "path": "target/dbt/profiles.yml.example",

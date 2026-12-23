@@ -294,7 +294,7 @@ INVALID_SCENARIOS = [
 
 def generate():
     case = Path(__file__).resolve().parent.parent
-    names = ['input/scenario.md', 'input/raw-data.json', 'input/repo/adjustments.csv']
+    names = ['input/scenario.md', 'input/raw-data.json', 'p/adjustments.csv']
     hashes = {name: hashlib.sha256((case / name).read_bytes()).hexdigest() for name in names}
     raw = json.loads((case / names[1]).read_text(encoding='utf-8'))
     with (case / names[2]).open(encoding='utf-8', newline='') as stream:
