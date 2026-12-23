@@ -4,7 +4,7 @@
 
 Learn what the accelerator does, explore a fictional migration, and prepare your first engagement. This is a reading guide, not an agent or an interactive course. You can learn before installing anything. No SQL knowledge is required to review the examples.
 
-[Download the illustrated PDF](data-model-accelerator-guide.pdf) · [Install the tool](05-install.md) · [Review a delivery](04-review.md)
+[Download the illustrated PDF](data-model-accelerator-guide.pdf) · [Try the guided tour](../guided-tour.md) · [Setup options](05-install.md) · [Review a delivery](04-review.md)
 
 **DRAFT — requires explicit SE/AE review before sending to customer.**
 

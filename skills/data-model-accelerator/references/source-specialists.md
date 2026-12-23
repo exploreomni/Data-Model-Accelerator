@@ -1,9 +1,8 @@
 # Source specialist playbooks
 
-The coordinator selects one of **17 portable interpretation profiles**, each paired
-with its bounded [source adapter](source-adapters.md). These are instructions for
-the host's `source_specialist` role, not 17 always-running agents or proof of live
-vendor integration. Read this index in the coordinator only. Put the selected
+The coordinator selects the interpretation profile paired with the relevant
+[source adapter](source-adapters.md). The host uses that profile for a bounded
+`source_specialist` task. Check live connectivity separately. Read this index in the coordinator only. Put the selected
 profile and relevant evidence into a [targeted packet](agent-context.md).
 
 ## Shared contract
@@ -40,7 +39,8 @@ provisional generation, catalogue requirements for execution, or delivery scope.
 ## Interpretation acceptance
 
 The maintained synthetic corpus in `tests/fixtures/specialist_interpretation_cases.json`
-covers all 17 sources separately from parser tests. Its public case fields are
+covers 17 sources separately from parser tests. Lightdash is outside that benchmark.
+The public fields of each case are
 `id`, `source`, `evidence`, `question` and `facts`; keep `expected` private to the
 independent assessor. Use one selected profile plus that case for a bounded
 forward test. The scorer in `tests/test_specialist_interpretation_benchmark.py`
@@ -85,6 +85,12 @@ Use the [Databricks interpretation profile](specialists/databricks.md) and its
 
 Use the [BigQuery interpretation profile](specialists/bigquery.md) and its
 [bounded adapter contract](source-adapters/bigquery.md).
+
+## Lightdash specialist
+
+For a new Lightdash migration, pair the [specialist profile](specialists/lightdash.md)
+with the [semantic evidence adapter](source-adapters/lightdash.md). Follow the
+[read-only pilot](lightdash-migration.md) and preserve existing saved routes.
 
 ## Looker specialist
 
