@@ -33,6 +33,79 @@ class ChatSetup(unittest.TestCase):
         self.assertNotEqual(task['operations']['source-read']['status'], 'windows_cli_preview')
         return result
 
+    def test_omni_choices_are_separate_from_source_for_every_bi_tool(self):
+        for platform in S.BI_SOURCES:
+            with self.subTest(platform=platform):
+                data = accounts(platform, routes=('mcp',))
+                data['omni']['accounts'] = []
+                q = self.interview(data, platform)
+                self.assertEqual(q['operation'], 'omni-read')
+                self.assertEqual(q['choices'][:2], ['Connect Omni MCP', 'Set up Omni CLI (install if needed)'])
+                self.assertEqual(q['operations']['source-read']['route'], 'mcp')
+                self.assertNotIn('consent_key', q['operations']['omni-read'])
+                self.assertIn('Plan without connecting', q['choices'])
+
+    def test_multiple_mcp_accounts_keep_cli_available_without_inventing_account_ids(self):
+        data = accounts(routes=('mcp',))
+        target = data['omni']['accounts']
+        target.append(dict(target[0], id='second'))
+        q = self.interview(data, win=False)
+        self.assertEqual(set(q['choices']), {'target', 'second'})
+        self.assertIn('Omni CLI', q['method_alternative'])
+        self.assertIn(q['method_alternative'], q['message'])
+
+    def test_omni_method_and_account_selection_precede_read_consent(self):
+        data = accounts(routes=('mcp',))
+        target = data['omni']
+        target['accounts'].append(dict(target['accounts'][0], route='cli', id='local'))
+        for win in (False, True):
+            with self.subTest(win=win):
+                q = self.interview(data, win=win, observed=['runner:omni-read'])
+                self.assertEqual(q['step'], 'select_account')
+                self.assertEqual(q['operation'], 'omni-read')
+                self.assertIn('Omni CLI', q['choices']['local'])
+                self.assertIn('Omni MCP', q['choices']['target'])
+                self.assertNotIn('confirm', q)
+                self.assertNotIn('consent_key', q['operations']['omni-read'])
+        target['selected'] = {'omni-read': 'local'}
+        held = self.interview(data)
+        self.assertEqual(held['step'], 'connection_unavailable')
+        self.assertNotIn('confirm', held)
+        ready = self.interview(data, observed=['runner:omni-read'])
+        self.assertEqual(ready['operations']['omni-read']['route'], 'cli')
+        self.assertEqual(ready['operations']['source-read']['route'], 'mcp')
+        self.assertEqual(ready['step'], 'confirm_read')
+        self.assertFalse(any('MCP' in c for c in ready['choices']))
+
+    def test_new_method_does_not_replace_confirmed_account_or_reuse_stale_consent(self):
+        data = accounts(routes=('mcp',))
+        target = data['omni']
+        first = self.interview(data, win=False)
+        self.assertTrue(any('Omni CLI' in c for c in first['choices']))
+        target['consent'] = {'omni-read': first['operations']['omni-read']['consent_key']}
+        target['accounts'][0]['identity'] = 'verified'
+        target['accounts'].insert(0, dict(target['accounts'][0], route='cli', id='local'))
+        ready = self.interview(data, win=False)
+        self.assertEqual(ready['operations']['omni-read']['status'], 'reported_match')
+        self.assertEqual(ready['confirm'], ['source-read'])
+        target['accounts'][1]['scope'] = 'another-region'
+        self.assertEqual(self.interview(data, win=False)['step'], 'select_account')
+        target['selected'] = {'omni-read': 'local'}
+        self.assertEqual(self.interview(data, win=False)['operations']['omni-read']['status'], 'confirm_read')
+
+    def test_omni_explicit_setup_keeps_separate_source_and_omni_preferences(self):
+        for method in ('mcp', 'cli', 'offline'):
+            data = accounts('looker', routes=('mcp',))
+            data['omni'] = {'accounts': []}
+            q, _ = S.migration_interview('looker', data, (), (), 'auto', {'omni-read': method}, guided=True)
+            self.assertEqual(q['operations']['source-read']['route'], 'mcp')
+            if method == 'offline':
+                self.assertEqual(q['operations']['omni-read']['status'], 'retained_evidence')
+            else:
+                self.assertEqual(q['step'], 'missing_capability')
+                self.assertIn(method.upper(), q['choices'][0])
+                self.assertEqual(q['choices'][1:], ['Plan without connecting'])
+
     def test_windows_unsupported_cli_never_requests_consent(self):
         for platform in ('sigma','looker','tableau','powerbi','domo'):
             for guided in (True,False):

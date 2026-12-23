@@ -660,6 +660,12 @@ def _side(report, side, platform):
             platform != 'other' and platform_id(a['platform']) == platform)]
 
 
+def _omni_options(routes):
+    """A method choice is advice only. The host must still check the operation and access."""
+    return ['Use Omni MCP' if 'mcp' in routes else 'Connect Omni MCP',
+            'Use Omni CLI' if 'cli' in routes else 'Set up Omni CLI (install if needed)']
+
+
 def _read_choice(key, route, platform, side, report, accounts, scope=None, *, observed=(), environment='auto'):
     if route == 'offline':
         return {'status':'retained_evidence'}
@@ -689,9 +695,9 @@ def _read_choice(key, route, platform, side, report, accounts, scope=None, *, ob
     methods = ('mcp','cli') if route == 'auto' else (route,)
     matches = []
     for method in methods:
-        matches = [a for a in available if a['route'] == method]
-        if matches:
-            break
+        matches.extend(a for a in available if a['route'] == method)
+        if matches and side == 'source':
+            break  # Leave source connector routing unchanged.
     if not matches:
         if requested is not None:
             return {'status':'selection_unavailable'}
@@ -706,8 +712,21 @@ def _read_choice(key, route, platform, side, report, accounts, scope=None, *, ob
             return {'status':'connection_unavailable'}
         return {'status':'missing_capability'}
     if len(matches) > 1:
+        if side == 'omni':
+            # Discovery of another method must not invalidate a confirmed account.
+            if report.get('consent', {}).get(key):
+                for account in matches:
+                    row = _account_choice(account, key, platform, side, report, scope, environment)
+                    if row['status'] in ('reported_match', 'verify_identity'):
+                        return row
+            return {'status':'select_account', 'methods':sorted({a['route'] for a in matches}), 'choices':{
+                a['id']: 'Omni ' + a['route'].upper() + ' · ' + (a.get('label') or 'Unlabelled account')
+                for a in matches}}
         return {'status':'select_account', 'choices':{a['id']:a.get('label') or 'Unlabelled account' for a in matches}}
-    account, = matches
+    return _account_choice(matches[0], key, platform, side, report, scope, environment)
+
+
+def _account_choice(account, key, platform, side, report, scope, environment):
     result = {'account':account['id'], 'label':account.get('label') or 'Unlabelled account',
               'route':account['route']}
     if account.get('identity') == 'mismatch':
@@ -1135,8 +1154,12 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
                 if 'runner:'+key in observed:
                     evidence.append('runner:'+key)
     question = _question(platform, operations)
-    if configuration and question['step'] in ('missing_capability', 'offer_api'):
+    if (configuration or question.get('operation') == 'omni-read') and question['step'] in (
+            'missing_capability', 'offer_api'):
         question = _connection_help(platform, question, operations, route, overrides)
+    omni_route = overrides.get('omni-read', route)
+    if omni_route == 'auto' and 'omni-read' not in connections.get('omni', {}).get('selected', {}):
+        _offer_omni_alternative(question, operations['omni-read'])
     if question['step'] == 'prepare_api' and 'execution' not in result:
         result['execution'] = _api_helper().migration_environment(environment)
     if report is not None:
@@ -1168,6 +1191,27 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
     return result, evidence
 
 
+def _offer_omni_alternative(question, row):
+    """Keep one account confirmation, including when the source is confirmed together."""
+    if 'omni-read' in question.get('confirm', ()) and row['route'] in ('mcp', 'cli'):
+        method = row['route']
+        alternative = _omni_options(())[1 if method == 'mcp' else 0]
+        question['message'] += ' The Omni account uses ' + method.upper() + '. You can also choose “' + alternative + '”.'
+        question['choices'].insert(-1, alternative)
+    elif question.get('operation') != 'omni-read':
+        return
+    elif question['step'] == 'connection_unavailable':
+        question['choices'] = ['Connect Omni MCP', 'Check Omni CLI host support', 'Plan without connecting']
+        question['message'] += ' The CLI needs a qualified host for this step.'
+    elif question['step'] == 'select_account' and len(row['methods']) == 1:
+        # Keep method actions separate from host account IDs.
+        alternative = _omni_options(())[1 if row['methods'] == ['mcp'] else 0]
+        question['method_alternative'] = alternative
+        question['message'] += ' You can also choose “' + alternative + '”.'
+    elif question['step'] == 'identity_mismatch':
+        question['choices'] = [*_omni_options(()), 'Plan without connecting']
+
+
 def _connection_help(platform, question, operations, route, overrides):
     """Offer recovery for a missing primary connection, without changing the selected route."""
     key = question['operation']
@@ -1184,7 +1228,11 @@ def _connection_help(platform, question, operations, route, overrides):
     if available and method != 'auto':
         question = dict(question, step='missing_capability')
         available = False
-    choices = ['Help me connect ' + name]
+    choices = ['Help me connect ' + name] if source else [
+        choice for candidate, choice in zip(('mcp', 'cli'), _omni_options(()))
+        if method in ('auto', candidate)]
+    if not source and method == 'api':
+        choices = ['Check API setup']
     if available or can_check:
         choices.append('Add API access' if available else 'Check API setup')
     if source:
@@ -1194,12 +1242,23 @@ def _connection_help(platform, question, operations, route, overrides):
                  'Sign in privately if it is available. I’ll check the account with you before reading anything.')
     if method == 'cli':
         help_text = 'I’ll check whether this connection supports the requested step here.'
+    if not source and method in ('auto', 'cli'):
+        help_text = ('For Omni CLI, check for an approved copy on the intended machine first. '
+                     'If needed, review the exact installation separately. Sign in privately. '
+                     'I’ll confirm the account and read scope with you before using it.')
+        if method == 'auto':
+            help_text = 'For Omni MCP, sign in privately in the assistant’s connection settings. ' + help_text
     other = 'omni-read' if source else 'source-read'
     if operations[other].get('account'):
         help_text += ' We can keep the other account selected.'
-    return dict(question, message='I couldn’t find a working ' + name + ' connection for this step. '
-                'Would you like help connecting? Keep passwords and keys out of chat.',
-                choices=choices, guidance=help_text, reference='references/api-setup.md')
+    message = ('I couldn’t find a working ' + name + ' connection for this step. '
+               'Would you like help connecting? Keep passwords and keys out of chat.')
+    if not source and method == 'auto':
+        message = ('How would you like to connect to Omni? You can use the assistant’s connector (MCP), '
+                   'set up the Omni CLI on your computer, or plan offline. Keep passwords and keys out of chat.')
+    return dict(question, message=message, choices=choices, guidance=help_text,
+                reference='references/api-setup.md' if source or method == 'api' else
+                          'references/start-omni.md#choose-an-omni-connection')
 
 
 def _question(platform, operations):
@@ -1217,6 +1276,9 @@ def _question(platform, operations):
     side = SOURCES[platform] if source else 'Omni'
     reply = {'step':status, 'operation':key}
     if status == 'inspect_tools':
+        if key == 'omni-read':
+            return dict(reply, message='Check Omni MCP and Omni CLI availability, read capabilities and public '
+                        'account labels without connecting. Report an empty accounts list if none are available.')
         return dict(reply, message='Inspect available host tools, exact read capabilities and public account labels for '
                     + side + '. Report an empty accounts list if none are available.')
     if status == 'connection_unavailable':
@@ -1227,7 +1289,9 @@ def _question(platform, operations):
                     'I’ve kept your other choices. How would you like to continue?',
                     choices=[*alternatives, 'Plan without connecting'])
     if status == 'select_account':
-        return dict(reply, message='Which ' + side + ' account should I check?', choices=row['choices'])
+        message = ('Which Omni connection and account should I check?' if not source else
+                   'Which ' + side + ' account should I check?')
+        return dict(reply, message=message, choices=row['choices'])
     if status == 'confirm_read':
         both = key == 'source-read' and operations['omni-read']['status'] == 'confirm_read'
         names = side + ' for ' + row['label']
@@ -1299,7 +1363,7 @@ def _work_parent(path, setup):
     return str(parent)
 
 
-def check_task(setup, parent, needs, observed, route, *, overrides=None, new_artifact=False):
+def check_task(setup, parent, needs, observed, route, *, overrides=None, new_artifact=False, offer_methods=True):
     overrides = operation_routes(route, operation_route=overrides or {})
     if route not in ROUTES or any(n not in NEEDS for n in needs) or any(o not in OBSERVED for o in observed):
         raise ValueError('unknown operation or route')
@@ -1349,7 +1413,13 @@ def check_task(setup, parent, needs, observed, route, *, overrides=None, new_art
         has_runner = 'runner:' + key in observed and selected_policy != 'offline'
         if win and key in WINDOWS_RUNNER and 'runner' in matches:
             selected_route = 'runner'
-        if win and key in WINDOWS_RUNNER and (not has_runner or not matches):
+        auto_read = selected_policy == 'auto' and key in ('omni-read', 'query')
+        ask_method = auto_read and 'mcp' in matches and 'cli' in matches and (not win or has_runner)
+        if ask_method:
+            selected_route = None
+            status = 'choose_connection'
+            hold(key, 'Both Omni MCP and Omni CLI were found. Which should I check for this step?')
+        elif win and key in WINDOWS_RUNNER and (not has_runner or not matches):
             status = 'runner_required'
             hold(key, 'Check the approved signed model runner and existing development branch.'
                  if key in ('model-update', 'query') else
@@ -1359,6 +1429,8 @@ def check_task(setup, parent, needs, observed, route, *, overrides=None, new_art
             hold(key, 'Check the approved renderer and time zone support.' if key == 'render' else
                  'Use the approved release runner.' if key == 'engineering-release' else
                  'Use retained source evidence or confirm a read-only source connection.' if key in SOURCE_READS else
+                 'How would you like to connect to Omni? Use the assistant’s connector (MCP), '
+                 'set up Omni CLI on your computer, or plan offline.' if auto_read and offer_methods else
                  'Confirm a connection for this operation or continue with local evidence.')
         elif win and selected_route == 'cli' and not has_runner:
             status = 'windows_cli_preview'
@@ -1366,6 +1438,12 @@ def check_task(setup, parent, needs, observed, route, *, overrides=None, new_art
         else:
             status = 'requires_verification'
         steps[key] = {'route': selected_route, 'status': status}
+        if (offer_methods and auto_read and status != 'runner_required'
+                and (not matches or ask_method or selected_route in ('mcp', 'cli'))):
+            options = _omni_options(matches)
+            if win and not has_runner:
+                options[1] = 'Check Omni CLI setup and host support'
+            steps[key]['choices'] = [*options, 'Plan without connecting']
         if win and has_runner and matches:
             steps[key]['runner_observed'] = True
     return {'platform': sys.platform, 'python': '.'.join(map(str, sys.version_info[:3])),
