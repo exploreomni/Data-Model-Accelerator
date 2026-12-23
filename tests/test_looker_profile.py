@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import secrets
 import unittest
 from unittest.mock import patch
 
@@ -12,9 +13,10 @@ spec = importlib.util.spec_from_file_location('profile_test_local', SCRIPTS / 'a
 api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)
 ORIGIN = 'https://looker.example.invalid:19999'
-TOKEN = 'fixture-token-only'
-CLIENT = 'fixture-user-id'
-SECRET = 'fixture-secret-123'
+# Unique markers let each run check that profile values stay out of chat.
+TOKEN = secrets.token_hex(12)
+CLIENT = secrets.token_hex(12)
+SECRET = secrets.token_hex(12)
 
 
 def profile(**fields):
