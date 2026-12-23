@@ -510,5 +510,208 @@ class StartTests(unittest.TestCase):
             self.assertEqual(result['setup'][key]['comparison'], 'different')
 
 
+class BuildResumeTests(unittest.TestCase):
+    """The host keeps a synthetic private chat while a separate checkout is verified."""
+    def setUp(self):
+        StartTests.setUp(self)
+        for entry in self.entries.values():
+            for name in ('interview_draft.py', 'interview_decisions.py'):
+                shutil.copyfile(SCRIPTS / name, entry.with_name(name))
+        self.items = [dict(id=key, value=value, status=status, ref='turn-' + str(i))
+                      for i, (key, value, status) in enumerate((
+                          ('brief', 'Explore store availability', 'confirmed'),
+                          ('work_type', 'net-new', 'confirmed'),
+                          ('goal', 'Check location and stock fields', 'confirmed'),
+                          ('presentation', 'Map and daily summary', 'proposed'),
+                          ('scope', 'Which region?', 'open'),
+                          ('destination', 'How will teams use it?', 'open')))]
+        self.options = dict(host='claude_code', focus='artifacts', workspace=self.folder,
+                            need=['omni-read'], route='mcp')
+
+    def test_clean_copy_keeps_the_interview_and_open_choices_in_both_entries(self):
+        clean = shutil.copytree(self.folder, self.folder.parent / 'Clean')
+        reference = shutil.copytree(self.folder, self.folder.parent / 'Release')
+        entries = {role: load(path) for role, path in self.entries.items()}
+        originals = {}
+        for path in self.entries.values():
+            guide = path.parents[1] / 'references/start-omni.md'
+            originals[guide] = guide.read_bytes().replace(b'\n', b'\r\n')
+            guide.write_bytes(originals[guide])
+        for role, path in self.entries.items():
+            # Simulate an already loaded host finding changed files during discovery.
+            trusted = load(reference / path.relative_to(self.folder))
+            current = load(clean / path.relative_to(self.folder))
+            probe = entries[role]
+            with patch.object(probe, '_drafts', side_effect=AssertionError), \
+                    patch.object(probe, '_verifier', wraps=probe._verifier) as verifier:
+                held = probe.start('net-new', **self.options, observed=['mcp:omni-read'])
+                verifier.assert_called_once_with()
+                with self.assertRaises(ValueError):
+                    probe.build_checkpoint(held, dict(items=self.items))
+            self.assertEqual(held['next_action'], 'recover')
+            self.assertFalse(held['authorizes_read'] or held['authorizes_write'])
+            self.assertNotIn('observed', json.dumps(held['build_retry']))
+            packet = trusted.build_checkpoint(held, dict(items=self.items))
+            opts = dict(self.options, workspace=clean, continue_build=packet)
+            unverified = current.start('net-new', **opts, observed=['mcp:omni-read'])
+            self.assertEqual(unverified['next_action'], 'recover')
+            self.assertNotIn('build_context', unverified)
+            self_check = current.start('net-new', **opts, observed=['mcp:omni-read'],
+                                       reference_root=clean / START.CHECKOUTS['oaa'] / 'skills',
+                                       companion_reference_root=clean / START.CHECKOUTS['dma'] / 'skills')
+            self.assertEqual(self_check['next_action'], 'recover')
+            opts.update(reference_root=reference / START.CHECKOUTS['oaa'] / 'skills',
+                        companion_reference_root=reference / START.CHECKOUTS['dma'] / 'skills')
+            pending = current.start('net-new', **opts)
+            self.assertEqual(pending['next_action'], 'recover')
+            self.assertEqual(pending['build_retry']['pins']['oaa']['digest'], pending['setup']['oaa']['identity_sha256'])
+            opts['continue_build'] = trusted.build_checkpoint(pending, dict(items=self.items))
+            self.assertNotIn(self.items[0]['value'], json.dumps(pending))
+            ready = current.start('net-new', **opts, observed=['mcp:omni-read'])
+            self.assertEqual(ready['next_action'], 'verify_build_access')
+            self.assertEqual(ready['coordinator'], 'oaa')
+            self.assertEqual(ready['build_context'], dict(items=self.items, pending=['omni-read']))
+            self.assertFalse(ready['authorizes_read'] or ready['authorizes_write'] or ready['created_project'])
+            self.assertFalse(ready['agents_dispatched'] or ready['paired_assessment'])
+            self.assertNotIn('choices', ready)
+            self.assertNotIn(self.items[0]['value'], json.dumps(current.diagnostic(ready)))
+        for path, before in originals.items():
+            self.assertEqual(before, path.read_bytes())
+        self.assertEqual(set(p.name for p in clean.iterdir()), set(START.CHECKOUTS.values()))
+        for pair in (clean, reference):
+            guide = self.entries['oaa'].parents[1] / 'references/start-omni.md'
+            FIXTURES.put(pair / guide.relative_to(self.folder), 'Changed')
+        changed = current.start('net-new', **opts, observed=['mcp:omni-read'])
+        self.assertEqual(changed['next_action'], 'recover')
+        self.assertNotIn('build_context', changed)
+
+    def test_managed_recovery_keeps_the_expected_release_even_when_local_bytes_differ(self):
+        clean = shutil.copytree(self.folder, self.folder.parent / 'Clean')
+        path = self.entries['dma']
+        original = load(path)
+        current = load(clean / path.relative_to(self.folder))
+        setup = original.start('net-new', **self.options)['setup']
+        pair = dict(schema='omni-pair.v1', packages={
+            k: dict(revision='a' * 40, identity_sha256=setup[k]['identity_sha256']) for k in START.NAMES})
+        manifest = FIXTURES.put(self.folder.parent / 'pair.json', json.dumps(pair))
+        guide = self.entries['oaa'].parents[1] / 'references/start-omni.md'
+        FIXTURES.put(guide, 'Locally edited text')
+        for missing in (False, True):
+            if missing:
+                guide.rename(guide.with_suffix('.old'))
+            held = original.start('net-new', **self.options, release_manifest=manifest)
+            self.assertEqual(held['next_action'], 'recover')
+            packet = current.build_checkpoint(held, dict(items=self.items))
+            args = dict(self.options, workspace=clean, observed=['mcp:omni-read'], continue_build=packet)
+            self.assertEqual(current.start('net-new', **args, release_manifest=manifest)['next_action'],
+                             'verify_build_access')
+            with self.assertRaises(ValueError):
+                current.start('net-new', **args)
+        copy = clean / guide.relative_to(self.folder)
+        FIXTURES.put(copy, 'Another version')
+        other = current.start('net-new', **dict(self.options, workspace=clean))['setup']
+        pair['packages']['oaa']['identity_sha256'] = other['oaa']['identity_sha256']
+        FIXTURES.put(manifest, json.dumps(pair))
+        self.assertEqual(current.start('net-new', **args, release_manifest=manifest)['next_action'], 'recover')
+
+    def test_discovery_checks_actual_operation_and_preserves_chat_only_planning(self):
+        for role, focus in [('dma', 'models'), ('oaa', 'artifacts')]:
+            entry = load(self.entries[role])
+            for host in ('codex', 'cursor', 'claude_code'):
+                options = dict(self.options, focus=focus, host=host)
+                planning = entry.start('net-new', **dict(options, need=[]))
+                self.assertEqual(planning['next_action'], 'existing_workflow')
+                hold = entry.start('net-new', **options, observed=['api:omni-read'])
+                self.assertEqual(hold['next_action'], 'recover')
+                self.assertEqual(hold['setup']['task']['first_hold']['step'], 'omni-read')
+                self.assertFalse(hold['authorizes_read'])
+                ok = entry.start('net-new', **options, observed=['mcp:omni-read'])
+                self.assertEqual(ok['next_action'], 'verify_build_access')
+                self.assertFalse(ok['authorizes_read'] or ok['setup']['task']['verified_access'])
+                self.assertNotIn('interview', ok)
+                mixed = entry.start('net-new', **dict(options, need=['omni-read', 'publish']),
+                                    observed=['mcp:omni-read', 'mcp:publish', 'runner:publish'])
+                self.assertEqual(mixed['next_action'], 'existing_workflow')
+                self.assertFalse(mixed['authorizes_read'] or mixed['authorizes_write'])
+                verifier = entry._verifier()
+                check = verifier.check_task
+
+                def windows_task(*args, **kwargs):
+                    with patch.object(verifier, '_windows') as windows:
+                        windows.return_value.no_links.side_effect = lambda path: path
+                        return check(*args, **kwargs)
+
+                with patch.object(entry, '_verifier', return_value=verifier), \
+                        patch.object(verifier, 'check_task', side_effect=windows_task):
+                    blocked = entry.start('net-new', **dict(options, need=['query']), observed=['mcp:query'])
+                self.assertEqual(blocked['next_action'], 'recover')
+                self.assertEqual(blocked['setup']['task']['operations']['query']['status'], 'runner_required')
+
+    def test_retry_cannot_switch_scope_inherit_access_or_start_another_workflow(self):
+        entry = load(self.entries['oaa'])
+        held = entry.start('net-new', **self.options)
+        packet = entry.build_checkpoint(held, dict(items=self.items))
+        for change in [dict(host='cursor'), dict(route='api'), dict(focus='models'),
+                       dict(need=['publish']), dict(need=['query']), dict(need=[]), dict(save_only=True)]:
+            with self.assertRaises(ValueError):
+                entry.start('net-new', **dict(self.options, **change), continue_build=packet)
+        for intent in ('welcome', 'tour', 'resume', 'migration', 'refactor', 'repair'):
+            with self.assertRaises(ValueError):
+                entry.start(intent, continue_build=packet)
+        for item in [dict(self.items[0], id='approval'), dict(self.items[1], value='refactor'),
+                     dict(self.items[2], value='https://example.invalid')]:
+            with self.assertRaises(ValueError):
+                entry.build_checkpoint(held, dict(items=self.items[:1 if item['id'] == 'work_type' else 2] + [item]))
+        with self.assertRaises(ValueError):
+            entry.start('net-new', **self.options, continue_build=dict(packet, authorizes_read=True))
+
+    def test_saved_interview_uses_current_answers_without_relocating_or_creating_work(self):
+        draft = START._drafts()
+        folder = self.folder.parent / 'Saved'
+        view = draft.save(folder, dict(items=self.items))
+        corrected = dict(self.items[2], value='Check inventory coverage', ref='turn-7')
+        draft.resume(folder, dict(revision=view['revision'], items=[corrected]))
+        before = (folder / 'decisions.md').read_bytes()
+        entry = load(self.entries['dma'])
+        held = entry.start('net-new', **self.options)
+        packet = entry.build_checkpoint(held, draft.resume(folder))
+        ready = entry.start('net-new', **self.options, continue_build=packet, observed=['mcp:omni-read'])
+        self.assertIn(corrected, ready['build_context']['items'])
+        self.assertNotIn(self.items[2]['value'], json.dumps(ready))
+        self.assertEqual((folder / 'decisions.md').read_bytes(), before)
+        planning = dict(self.options, need=[])
+        wrong_parent = self.folder.parent / 'Elsewhere'
+        wrong_parent.mkdir()
+        interrupted = entry.start('net-new', **planning, work_parent=wrong_parent)
+        context = entry.build_checkpoint(interrupted, draft.resume(folder))
+        continued = entry.start('net-new', **planning, continue_build=context)
+        self.assertEqual(continued['next_action'], 'continue_build')
+        self.assertEqual(continued['build_context']['pending'], [])
+        self.assertIn(corrected, continued['build_context']['items'])
+        self.assertNotIn('choices', continued)
+        self.assertFalse(continued['authorizes_read'] or continued['authorizes_write'])
+        with patch.object(sys, 'platform', 'win32'), patch.object(START, '_verifier', return_value=FIXTURES.S), \
+                patch.object(FIXTURES.S, '_api_helper') as guard:
+            guard.return_value._safe_location.return_value = folder
+            self.assertEqual(START.preflight_windows_checkout(folder)['next_action'], 'recover')
+
+    def test_cli_continues_only_a_verified_private_build(self):
+        entry = load(self.entries['oaa'])
+        held = entry.start('net-new', **self.options)
+        packet = entry.build_checkpoint(held, dict(items=self.items))
+        args = [sys.executable, '-I', '-S', '-B', str(self.entries['oaa']), '--intent', 'net-new',
+                '--focus', 'artifacts', '--host', 'claude_code', '--need', 'omni-read', '--route', 'mcp',
+                '--observed', 'mcp:omni-read', '--continue-build-stdin']
+        for extra in [[], ['--diagnostic'], ['--resume-stdin'], ['--connections-stdin']]:
+            run = subprocess.run(args + extra, cwd=self.folder, capture_output=True, input=json.dumps(packet).encode())
+            output = json.loads(run.stdout)
+            self.assertEqual(run.returncode, 2 if extra else 0, run.stderr)
+            if extra:
+                self.assertNotIn(self.items[0]['value'], json.dumps(output))
+            else:
+                self.assertEqual(output['next_action'], 'verify_build_access')
+                self.assertEqual(output['build_context']['items'], self.items)
+
+
 if __name__ == '__main__':
     unittest.main()

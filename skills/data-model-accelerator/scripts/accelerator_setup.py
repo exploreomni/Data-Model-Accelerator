@@ -489,7 +489,7 @@ def _distinct(items):
     return result
 
 
-def check_manifest(setup, path):
+def check_manifest(setup, path, *, include_digests=False):
     """Check the operator-selected pair as data. Never load code or change an active project."""
     path = _root(Path(path).parent) / Path(path).name
     manifest = json.loads(_read(path, _stat(path), 16384), object_pairs_hook=_distinct)
@@ -511,8 +511,11 @@ def check_manifest(setup, path):
         if (actual['status'] != 'ready' or actual['identity_sha256'] != expected['identity_sha256']
                 or actual['revision'] is not None and actual['revision'] != expected['revision']):
             mismatch.append(name)
-    return {'status': 'drift' if mismatch else 'match', 'mismatch': mismatch,
-            'revisions': {name: row['revision'] for name, row in manifest['packages'].items()}}
+    result = {'status': 'drift' if mismatch else 'match', 'mismatch': mismatch,
+              'revisions': {name: row['revision'] for name, row in manifest['packages'].items()}}
+    if include_digests:
+        result['digests'] = {name: row['identity_sha256'] for name, row in manifest['packages'].items()}
+    return result
 
 
 def _version_differs(left, right):

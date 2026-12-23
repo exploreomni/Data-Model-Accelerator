@@ -166,12 +166,41 @@ def _view(state):
     return notes.context(state)
 
 
-def save(folder, document):
-    root = _path(folder)
+def _initial(document):
     require(type(document) is dict and set(document) == {'items'}, 'Supply the initial interview items.')
     state = dict(kind=notes.DRAFT_KIND, id=str(uuid.uuid4()), interview_log=[], continuation=None)
     notes.revise(state, dict(document, revision=notes.context(state)['revision']))
     _validate(state)
+    return state
+
+
+def build_items(document):
+    """Keep only current, non-operational new-build answers. No file access or transfer."""
+    if isinstance(document, dict) and document.get('status') == 'interview_draft':
+        # The caller has just verified the draft with resume(). Never replay
+        # its history, setup choices, access observations or continuation.
+        notes.recap(document)
+        items = []
+        for decision in document['decisions']:
+            key = decision['id'].removeprefix('interview.')
+            if key not in notes.SETUP:
+                item = dict(decision, id=key)
+                del item['label']
+                items.append(item)
+        document = dict(items=items)
+    require(type(document) is dict and type(document.get('items')) is list
+            and all(type(item) is dict and item.get('id') not in ('source_platform', 'treatment', *notes.SETUP)
+                    for item in document['items']), 'Keep setup and migration choices separate from this build.')
+    state = _initial(document)
+    work = _answers(state).get('work_type', {})
+    require(work.get('status') == 'confirmed' and work['value'] == 'net-new',
+            'Continue only the original new build.')
+    return state['interview_log']
+
+
+def save(folder, document):
+    root = _path(folder)
+    state = _initial(document)
     notes.render(state)
     package = Path(__file__).resolve().parents[2]
     if package.name == 'skills':
