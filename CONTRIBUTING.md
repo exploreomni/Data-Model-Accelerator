@@ -54,7 +54,7 @@ The locks target Linux x86_64, not macOS or customer deployment platforms.
 
 ## Prepare a dependency update
 
-Dependabot groups routine Python updates by dependency across directories.
+Prepare one Python package at a time across directories.
 Use **Actions → Prepare dependency review** after reviewing the proposed
 version and approving the resolver. Select a trusted clean revision, enter its
 full commit SHA, reviewed Linux wheel SHA-256 and one exact `package==version`. The Ubuntu job finds the
