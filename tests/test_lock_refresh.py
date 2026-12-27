@@ -46,6 +46,17 @@ class LockRefresh(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 REFRESH['check_scope']({**clean, field: ['.github/workflows/security.yml']}, REFRESH['sources']())
 
+    def test_desktop_review_is_read_only_and_normalizes_newlines(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'profile.txt'
+            path.write_bytes(b'fixture\r\n')
+            digest = hashlib.sha256(b'fixture\n').hexdigest()
+            pins = {path: SHA}
+            self.assertEqual(REFRESH['review_smoke_locks'](pins), {path: digest})
+            self.assertEqual(pins[path], SHA)
+            self.assertEqual(path.read_bytes(), b'fixture\r\n')
+            self.assertFalse(REFRESH['review_smoke_locks']({path: digest}))
+
     def test_only_complete_patch_for_the_same_revision(self):
         body = b'diff --git a/a b/a\n+example\n'
         log = ['DMA-BASE abc', 'log DMA-PATCH diff --git a/a b/a', 'log DMA-PATCH +example',
@@ -90,6 +101,13 @@ class LockRefresh(unittest.TestCase):
         for staged in ({}, {'file:///wheel.whl': ('demo', 'untrusted', 'b' * 64)}):
             with self.assertRaises(ValueError):
                 GEN.restore_origin(item, staged)
+
+    def test_batch_keeps_distinct_reviewed_digests(self):
+        check = REFRESH['reviewed_wheels']
+        self.assertEqual(check([SHA, 'b' * 64]), [SHA, 'b' * 64])
+        for values in (None, [], [SHA, SHA], [SHA, ''], [SHA, 'unreviewed']):
+            with self.assertRaises(ValueError):
+                check(values)
 
     def test_missing_approval_holds_before_package_access(self):
         with patch.dict(WHEELS.select.__globals__, release=lambda *args: self.fail('unexpected lookup')):

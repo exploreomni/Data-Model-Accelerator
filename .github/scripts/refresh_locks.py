@@ -68,6 +68,13 @@ def check_scope(report, allowed):
         raise ValueError('Unexpected dependency drift. Review the inventory independently.')
 
 
+def reviewed_wheels(values):
+    if (not values or len(values) != len(set(values))
+            or any(not re.fullmatch('[0-9a-f]{64}', v) for v in values)):
+        raise ValueError('Supply one distinct reviewed SHA-256 per target wheel')
+    return values
+
+
 def refresh(request, pip_wheel, wheel_sha256):
     # Only the explicit pin edit made here may change inventory inputs. A pre-edited
     # branch has to carry the independently reviewed source inventory already.
@@ -86,15 +93,16 @@ def refresh(request, pip_wheel, wheel_sha256):
             raise ValueError('No affected CI environment. Review standalone manifests manually.')
         print('Already current')
         return
-    if not re.fullmatch('[0-9a-f]{64}', wheel_sha256 or ''):
-        raise ValueError('Supply the approved target wheel SHA-256')
+    digests = reviewed_wheels(wheel_sha256)
+    if request and len(digests) != 1:
+        raise ValueError('One package update requires one reviewed digest')
     print('Regenerating ' + ', '.join(lanes))
     with tempfile.TemporaryDirectory(prefix='dma-review-') as temp:
         if pip_wheel is None:
             url, sha = gen.wheels.select('pip', gen.PIP_VERSION, {gen.PIP_SHA256}, {'py3-none-any': 0})
             pip_wheel = Path(temp) / 'resolver.whl'
             pip_wheel.write_bytes(gen.wheels.fetch(url, 8 * gen.wheels.MIB, sha))
-        gen.generate(pip_wheel, None, lanes, [wheel_sha256])
+        gen.generate(pip_wheel, None, lanes, digests)
     outputs = [METADATA] + [gen.LOCKS / (name + '.txt') for name in lanes]
     report = guard.scan()
     check_scope(report, allowed | {p.relative_to(gen.ROOT).as_posix() for p in outputs})
@@ -114,11 +122,29 @@ def refresh(request, pip_wheel, wheel_sha256):
     gen.check()
 
 
+def review_smoke_locks(locks):
+    """Surface desktop changes without rewriting independently reviewed pins."""
+    changes = {}
+    for path, expected in locks.items():
+        actual = hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+        if actual != expected:
+            changes[path] = actual
+    return changes
+
+
 def proposal():
     # Keep workflow permissions read-only. The review patch never contains approval records.
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     diff = subprocess.check_output(['git', 'diff', '--no-color', '--no-ext-diff', '--', guard.INVENTORY,
                                     '.github/requirements', *sorted(sources())])
+    profile = runpy.run_path(str(gen.ROOT / 'tests/windows_smoke_profile.py'))
+    changed = review_smoke_locks(profile['LOCKS'])
+    if changed:
+        print('::warning::Review desktop wheel hashes, markers and smoke profile pins before release.')
+        for path, checksum in changed.items():
+            print('Desktop review', path.relative_to(gen.ROOT).as_posix(), checksum)
+    else:
+        profile['locks']()
     print('DMA-BASE ' + head)
     for line in diff.decode('utf-8').splitlines():
         print('DMA-PATCH ' + line)
@@ -142,7 +168,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--update', help='Group matching source pins, e.g. package==version')
     parser.add_argument('--pip-wheel', type=Path, help='Previously approved resolver wheel')
-    parser.add_argument('--wheel-sha256', help='Reviewed Linux wheel digest')
+    parser.add_argument('--wheel-sha256', action='append', help='Reviewed Linux wheel digest, repeat for a batch')
     parser.add_argument('--proposal', action='store_true', help='Print a revision-bound review patch')
     parser.add_argument('--extract', action='store_true', help='Read a successful run log on stdin and print the patch')
     args = parser.parse_args()

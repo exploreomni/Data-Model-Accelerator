@@ -11,7 +11,7 @@ binary. Add newly converted modules to the required scope in
 `-X utf8` as a fallback. Keep the portable probe on the default system codec
 without that flag. Missing explicit codecs still fail the lint.
 
-The separate manual `windows-encoding.yml` job runs only these standard-library checks on `windows-latest`. Review its pinned actions and Python patch before dispatch. Pass the full reviewed SHA for the selected ref. The workflow compares it to the actual checkout. Keep existing Ubuntu checks, platform locks and release criteria in force.
+The separate manual `windows-encoding.yml` job runs only these standard-library checks on `windows-latest`. It uses the runner’s preinstalled CPython 3.12.10 x64 and stops if it is missing or mismatched. Review the checkout action and runner image before dispatch. Pass the full reviewed SHA for the selected ref. The workflow compares it to the actual checkout. Keep existing Ubuntu checks, platform locks and release criteria in force.
 
 Use a disposable worker, the reviewed source commit, and an approved Python 3.12 x64 runtime. Keep the system code page unchanged. Use no tenant credentials, package installs, external services or caches. Record the exact commit, image, Python patch, system codec, UTF-8 mode and probe digest. Run the same probes on Mac. Require identical digests. The suite tests synthetic Windows-1252 bytes even when the host defaults to UTF-8.
 

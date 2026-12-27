@@ -101,8 +101,10 @@ python -I -S -B tests/run_windows_smoke.py --dependency-status --profile-wheels 
 
 The host supplies one local directory with exactly one compatible, locked wheel
 each for cryptography, cffi, pycparser, PyYAML and sqlglot. The signed-off
-distribution must cover this Python and platform. The existing deployment and
-migration parser locks pin the bytes. An unavailable wheel stays pending.
+distribution must cover this Python and platform. The deployment and migration parser locks pin the versions and hashes.
+The Ubuntu signing lock covers Linux x64. The smoke profile separately pins
+the reviewed CPython 3.12 compatible signing wheels for Windows x64, macOS
+Arm64 and Linux Arm64. An unavailable wheel stays pending.
 There is no automatic download, system install or fallback to site packages.
 
 Bind `run_windows_smoke.profile_step` to the selectors and folder in the

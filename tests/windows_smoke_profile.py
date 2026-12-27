@@ -33,9 +33,16 @@ PARSERS = SCRIPTS / 'requirements-migration-parsers.txt'
 # The reviewed release lock supplies the missing signing closure. A change
 # requires reviewing the closure (including platform markers) again.
 LOCKS = {
-    DEPLOY: 'b3d63b5ffc2ba53049072fcee5de4be68defc7ebfa8b664248899dfd86738cd3',
-    CLOSURE: '72ba0539c4d81702513683d99745f94d7e2646b9eb68841c9f596674f59fd17a',
-    PARSERS: '898d1ac3c4ebd8fff10ed5e1e3a6ddf011f4773a161edfc24a269b941dc115d4',
+    DEPLOY: 'dfc673abbe246297e1976f7afc2eacd891d8490fed2fdcb9322ce5de41683604',
+    CLOSURE: '9336c2146d40f3ea6ee7bc5810d7d1dc261fe58f8705fb226a78eb1f8804dd8e',
+    PARSERS: '67785a3f49da1a18b9bbcea321356c8ced7ec218977a71dcf8d79d8560cab10b',
+}
+# Ubuntu CI pins the Linux x64 wheel only. Keep the other reviewed cp311-abi3
+# wheels local to this profile, with the same version, tag and consent checks.
+SIGNING_WHEELS = {
+    'win_amd64': '4cff43c6fde29acf0466adca952a9be5832e08fc4486d2e2bc500578b15c4854',
+    'macosx_11_0_arm64': 'bd30acaa76c9f3a0037cb2a9250558bf207b98b9fc97dc1322654986f8a789c2',
+    'manylinux_2_34_aarch64': '5aab91224c3816f77309554a2ffa0d00df12c335fee028e17d448678a2bd71c3',
 }
 REQUIRES = {'cryptography': {'cffi'}, 'cffi': {'pycparser'}, 'pycparser': set(),
             'pyyaml': set(), 'sqlglot': set()}
@@ -76,6 +83,8 @@ def locks():
                  'missing_locked_hash')
             pins[name] = (version, frozenset(hashes))
     need(pins.keys() == REQUIRES.keys() and pins['cryptography'][0] == signing, 'closure_changed')
+    need(signing == '51.0.1', 'signing_wheel_review_required')
+    pins['cryptography'] = (signing, pins['cryptography'][1].union(SIGNING_WHEELS.values()))
     return pins
 
 
@@ -157,7 +166,7 @@ def _wheel(raw, name, version, platform):
         for requirement in message.get_all('Requires-Dist', []):
             spec, _, marker = requirement.partition(';')
             if re.search(r'\bextra\s*==', marker) or re.fullmatch(
-                    r"""\s*python_version\s*<\s*["']3\.(?:9|10|11|12)["']\s*""", marker):
+                    r"""\s*python_(?:full_)?version\s*<\s*["']3\.(?:9|10|11|12)["']\s*""", marker):
                 continue
             dependencies.add(re.split(r'[^a-z0-9_-]', spec.strip().lower(), maxsplit=1)[0])
         need(dependencies == REQUIRES[name], 'unsupported_wheel_dependencies')

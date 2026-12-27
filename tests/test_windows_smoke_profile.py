@@ -185,6 +185,19 @@ class SmokeProfile(unittest.TestCase):
         approve.assert_not_called()
         self.process.assert_not_called()
 
+    def test_signing_wheel_and_python_312_markers(self):
+        version, hashes = profile.locks()['cryptography']
+        self.assertIn(profile.SIGNING_WHEELS['win_amd64'], hashes)
+        tag = 'cp311-abi3-win_amd64'
+        for bound in ('3.11', '3.13'):
+            requires = {'cffi', f'typing-extensions; python_full_version < "{bound}"'}
+            data = wheel('cryptography', version, requires, tag)
+            if bound == '3.11':
+                self.assertEqual(profile._wheel(data, 'cryptography', version, 'win_amd64'), [tag])
+            else:
+                with self.assertRaisesRegex(profile.Hold, 'unsupported_wheel_dependencies'):
+                    profile._wheel(data, 'cryptography', version, 'win_amd64')
+
     def test_dependencies_and_wheel_platform_independently_checked(self):
         for requires, tag, reason in [({'unknown'}, 'py3-none-any', 'unsupported_wheel_dependencies'),
                                       ({'cffi'}, 'cp312-cp312-win_arm64', 'wrong_wheel_platform')]:
