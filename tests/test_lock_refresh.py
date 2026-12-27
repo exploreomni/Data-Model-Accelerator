@@ -119,5 +119,5 @@ class LockRefresh(unittest.TestCase):
         for required in ('contents: read', 'persist-credentials: false', 'ubuntu-24.04', 'reviewed_sha',
                          'codex/lock-refresh/$GITHUB_SHA', 'Reviewed-Wheel-SHA256', '--wheel-sha256'):
             self.assertIn(required, config)
-        for denied in ('pull_request_target', 'contents: write', 'git push', 'DMA_OPTIONAL_CI_REVIEWS', 'secrets.'):
+        for denied in ('actions/setup-python@', 'pull_request_target', 'contents: write', 'git push', 'DMA_OPTIONAL_CI_REVIEWS', 'secrets.'):
             self.assertNotIn(denied, config)

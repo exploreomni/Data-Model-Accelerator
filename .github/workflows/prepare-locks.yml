@@ -42,14 +42,18 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain)"
           bash .github/scripts/prepare_runner.sh
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.12'
       - name: Generate proposed locks without installing packages
         env:
           WHEEL_SHA256: ${{ inputs.wheel_sha256 }}
           PACKAGE: ${{ inputs.package }}
         run: |
+          set -euo pipefail
+          shopt -s nullglob
+          runtimes=("$RUNNER_TOOL_CACHE"/Python/3.12.*/x64/bin/python)
+          (( ${#runtimes[@]} )) || { echo 'Missing hosted CPython 3.12 x64.' >&2; exit 1; }
+          python=$(printf '%s\n' "${runtimes[@]}" | sort -V | tail -1)
+          "$python" -I -S -B -c 'import platform, sys; sys.exit(0 if sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 12) and platform.machine() == "x86_64" else 1)'
+          "$python" --version
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             WHEEL_SHA256=$(git log -1 --format='%(trailers:key=Reviewed-Wheel-SHA256,valueonly)')
           fi
@@ -58,10 +62,10 @@ jobs:
             [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
             args+=("--wheel-sha256=$digest")
           done <<< "$WHEEL_SHA256"
-          python -I -S -B .github/scripts/refresh_locks.py --update="$PACKAGE" "${args[@]}" --proposal
+          "$python" -I -S -B .github/scripts/refresh_locks.py --update="$PACKAGE" "${args[@]}" --proposal
           git diff --check
-          python -I -S -B scripts/check_dependency_changes.py
-          python -I -S -B .github/scripts/update_locks.py --check
-          python -I -S -B -m unittest discover -s tests -p 'test_lock*.py'
-          python -I -S -B .github/scripts/optional_ci.py
+          "$python" -I -S -B scripts/check_dependency_changes.py
+          "$python" -I -S -B .github/scripts/update_locks.py --check
+          "$python" -I -S -B -m unittest discover -s tests -p 'test_lock*.py'
+          "$python" -I -S -B .github/scripts/optional_ci.py
           git diff --stat >> "$GITHUB_STEP_SUMMARY"
