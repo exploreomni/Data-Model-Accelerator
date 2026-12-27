@@ -122,11 +122,29 @@ def refresh(request, pip_wheel, wheel_sha256):
     gen.check()
 
 
+def review_smoke_locks(locks):
+    """Surface desktop changes without rewriting independently reviewed pins."""
+    changes = {}
+    for path, expected in locks.items():
+        actual = hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+        if actual != expected:
+            changes[path] = actual
+    return changes
+
+
 def proposal():
     # Keep workflow permissions read-only. The review patch never contains approval records.
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     diff = subprocess.check_output(['git', 'diff', '--no-color', '--no-ext-diff', '--', guard.INVENTORY,
                                     '.github/requirements', *sorted(sources())])
+    profile = runpy.run_path(str(gen.ROOT / 'tests/windows_smoke_profile.py'))
+    changed = review_smoke_locks(profile['LOCKS'])
+    if changed:
+        print('::warning::Review desktop wheel hashes, markers and smoke profile pins before release.')
+        for path, checksum in changed.items():
+            print('Desktop review', path.relative_to(gen.ROOT).as_posix(), checksum)
+    else:
+        profile['locks']()
     print('DMA-BASE ' + head)
     for line in diff.decode('utf-8').splitlines():
         print('DMA-PATCH ' + line)

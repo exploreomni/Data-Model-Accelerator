@@ -86,6 +86,15 @@ truncation and revision mix-ups. It does not authenticate the operator or approv
 the diff. The job cannot commit, change review records or merge. Verify the
 updated inventory and locks, renew affected optional reviews independently and
 require passing advisory audits and regression checks on the final revision.
+If the log reports a desktop review, independently check the changed requirements,
+platform wheels and dependency markers for CPython 3.12 before updating the matching
+pins in [the smoke profile](tests/windows_smoke_profile.py). The proposal leaves
+these pins untouched. Run the offline checks before pushing the release branch.
+
+~~~sh
+python3.12 -I -S -B -m unittest discover -s tests -p 'test_windows_smoke*.py'
+~~~
+
 For an approved Linux worker, the equivalent command is
 `python3.12 -I -S -B .github/scripts/refresh_locks.py --update package==version --wheel-sha256 "$DIGEST"`.
 Omit `--update` for prepared source edits. Use a disposable checkout.
