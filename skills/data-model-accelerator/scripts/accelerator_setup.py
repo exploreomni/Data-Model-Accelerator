@@ -257,7 +257,7 @@ FIXTURES = {
     'hex-omni-e2e/test-plan.json': 'ecdff275f89e47772974c87d920f8f9b33046a468979f3384bbc7b95ff78f148',
     'pbi/test-plan.json': '670c227999dd4e52dd3ffaf12def2dba9483e0b5a941336722415f5e93bb353b',
     'tableau-omni-e2e/test-plan.json': '6e57e2bf402cb362aee406977f9634f93cb3ebd2835a458ebc55265024a4451b',
-    'dbt-rental-trial/fixture-pins.json': 'fc02a395ec24d6476efcde12fe9357dc34aceba948c75202db377de53b8422aa',
+    'dbt-rental-trial/fixture-pins.json': '949da545e29bee2fcc6bbc37449a4f8746d6fdcf0065d37edb4ebe7014ebdeb6',
     'dbt-retail-holdout/holdout-pins.json': '25b64ec2ec9a4fbf33aef4dcbeb1b5d9e30ba7303198c390a76e377ad29ce384',
     'dbt-retail-holdout/expected/oracle-manifest.json': '10b1d921bd16490a000d1dbede1464b7152151f01e0f599c223e1ee3e3c548b1',
 }
