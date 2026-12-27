@@ -35,7 +35,7 @@ PARSERS = SCRIPTS / 'requirements-migration-parsers.txt'
 LOCKS = {
     DEPLOY: 'dfc673abbe246297e1976f7afc2eacd891d8490fed2fdcb9322ce5de41683604',
     CLOSURE: '9336c2146d40f3ea6ee7bc5810d7d1dc261fe58f8705fb226a78eb1f8804dd8e',
-    PARSERS: '67785a3f49da1a18b9bbcea321356c8ced7ec218977a71dcf8d79d8560cab10b',
+    PARSERS: 'fe71d6f0a7d6916337456aaaeec056e116c295c158de8901b6eb0fd01256d695',
 }
 # Ubuntu CI pins the Linux x64 wheel only. Keep the other reviewed cp311-abi3
 # wheels local to this profile, with the same version, tag and consent checks.
