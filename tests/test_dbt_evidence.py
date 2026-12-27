@@ -189,7 +189,7 @@ class DbtEvidenceTests(unittest.TestCase):
         self.assert_incomplete('version mismatch')
 
     def test_patched_core_receipt_requires_exact_local_artifacts(self):
-        for version in ('1.12.6', '1.12.7'):
+        for version in ('1.12.6', '1.12.7', '1.12.8'):
             with self.subTest(version=version):
                 self.receipt.update(expected_dbt_version=version, expected_adapter_type='duckdb', validation_scope='local')
                 for name in ('preflight_manifest', 'manifest', 'run_results'):
@@ -295,9 +295,9 @@ class DbtEvidenceTests(unittest.TestCase):
         self.assert_incomplete('symlink')
 
     def test_credentials_are_not_read_or_copied_into_snapshot(self):
-        (self.root / 'project/profiles.yml').write_text('password: synthetic-canary')
+        (self.root / 'project/profiles.yml').write_text('excluded-fixture-marker')
         report = self.assert_incomplete('Credential/profile')
-        self.assertNotIn('synthetic-canary', json.dumps(report))
+        self.assertNotIn('excluded-fixture-marker', json.dumps(report))
 
     def test_duplicate_json_and_invalid_shapes_fail_without_crashing(self):
         self.path.write_text('{"schema_version":1,"schema_version":1}')
