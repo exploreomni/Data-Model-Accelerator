@@ -1,3 +1,5 @@
 pip-audit==2.10.1
 # CacheControl file caching requires the patched filelock release.
 filelock==4.3.0
+# Keep the HTTP client patched in both audit and qualification environments.
+urllib3==2.8.1

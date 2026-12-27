@@ -56,8 +56,8 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/dma-chromium
         run: |
           python -m venv "$RUNNER_TEMP/browser-runtime"
-          "$RUNNER_TEMP/browser-runtime/bin/python" -m pip install --require-hashes --only-binary=:all: -r .github/requirements/bootstrap.txt
-          "$RUNNER_TEMP/browser-runtime/bin/python" -m pip install --require-hashes --only-binary=:all: -r .github/requirements/browser.txt
+          "$RUNNER_TEMP/browser-runtime/bin/python" -I -S -B .github/scripts/offline_wheels.py .github/requirements/bootstrap.txt
+          "$RUNNER_TEMP/browser-runtime/bin/python" -I -S -B .github/scripts/offline_wheels.py .github/requirements/browser.txt
           "$RUNNER_TEMP/browser-runtime/bin/python" -m pip check
           "$RUNNER_TEMP/browser-runtime/bin/python" -m playwright install --with-deps --no-shell chromium
       - name: Require offline Chromium review and security checks
@@ -97,8 +97,8 @@ jobs:
           REQUIREMENTS: ${{ matrix.requirements }}
         run: |
           python -m venv "$RUNNER_TEMP/runtime"
-          "$RUNNER_TEMP/runtime/bin/python" -m pip install --require-hashes --only-binary=:all: -r .github/requirements/bootstrap.txt
-          "$RUNNER_TEMP/runtime/bin/python" -m pip install --require-hashes --only-binary=:all: -r ".github/requirements/$REQUIREMENTS.txt"
+          "$RUNNER_TEMP/runtime/bin/python" -I -S -B .github/scripts/offline_wheels.py .github/requirements/bootstrap.txt
+          "$RUNNER_TEMP/runtime/bin/python" -I -S -B .github/scripts/offline_wheels.py ".github/requirements/$REQUIREMENTS.txt"
           "$RUNNER_TEMP/runtime/bin/python" -m pip check
       - name: Explicitly provision the checksum-pinned public local driver
         run: |

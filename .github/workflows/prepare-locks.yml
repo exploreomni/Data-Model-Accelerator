@@ -1,0 +1,63 @@
+name: Prepare dependency review
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Full approved revision to prepare
+        type: string
+        required: true
+      wheel_sha256:
+        description: Reviewed SHA-256 of the Linux target wheel
+        type: string
+        required: true
+      package:
+        description: Exact package==version, or leave empty for reviewed source edits
+        type: string
+        required: false
+  push:
+    branches: ['codex/lock-refresh/**']
+
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Bind preparation to the selected revision
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$GITHUB_SHA" = "$REVIEWED_SHA"
+          else
+            test "$GITHUB_REF_NAME" = "codex/lock-refresh/$GITHUB_SHA"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Verify checkout and patch the runner
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          bash .github/scripts/prepare_runner.sh
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Generate proposed locks without installing packages
+        env:
+          WHEEL_SHA256: ${{ inputs.wheel_sha256 }}
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            WHEEL_SHA256=$(git log -1 --format='%(trailers:key=Reviewed-Wheel-SHA256,valueonly)')
+          fi
+          [[ "$WHEEL_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          python -I -S -B .github/scripts/refresh_locks.py --update="$PACKAGE" --wheel-sha256="$WHEEL_SHA256" --proposal
+          git diff --check
+          python -I -S -B scripts/check_dependency_changes.py
+          python -I -S -B .github/scripts/update_locks.py --check
+          python -I -S -B -m unittest discover -s tests -p 'test_lock*.py'
+          python -I -S -B .github/scripts/optional_ci.py
+          git diff --stat >> "$GITHUB_STEP_SUMMARY"

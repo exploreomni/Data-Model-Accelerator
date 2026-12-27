@@ -140,7 +140,7 @@ class HostedApprovals(unittest.TestCase):
         grant = json.dumps({lane: self.record(lane)})
         original = CI['fingerprint']
         for changed in ('qualification.txt', 'bootstrap.txt', 'browser.txt', 'action.yml', 'dependency_review.py',
-                        'native-wheels.json', 'dbt-qualification.yml', 'optional_ci.py'):
+                        'native-wheels.json', 'dbt-qualification.yml', 'optional_ci.py', 'offline_wheels.py'):
             def fingerprint(path):
                 return pin('changed') if path.name == changed else original(path)
             with self.subTest(file=changed), patch.dict(CI['scope'].__globals__, fingerprint=fingerprint):
@@ -193,7 +193,11 @@ class HostedApprovals(unittest.TestCase):
             self.assertIn("if: needs.approval-source.result != 'success'", content)
             self.assertEqual(content.count('optional-reviews: ${{ vars.DMA_OPTIONAL_CI_REVIEWS }}'), 1)
         self.assertLess(action.index('update_locks.py --check'), action.index('optional_ci.py --check'))
-        self.assertLess(action.index('optional_ci.py --check'), action.index('pip install'))
+        self.assertLess(action.index('optional_ci.py --check'), action.index('offline_wheels.py'))
+        self.assertEqual(action.count('offline_wheels.py'), 2)
+        dbt = (WORKFLOWS / 'dbt-qualification.yml').read_text(encoding='utf-8')
+        self.assertEqual(dbt.count('offline_wheels.py'), 4)
+        self.assertNotIn('-m pip install', action + dbt)
 
 
 if __name__ == '__main__':

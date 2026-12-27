@@ -52,11 +52,19 @@ class LockGenerator(unittest.TestCase):
             root = Path(folder)
             inputs = GEN['LANES']['bootstrap']
             version = (ROOT / inputs[0]).read_text(encoding='utf-8').strip().split('==')[1]
-            (root / 'report.json').write_text(json.dumps(report('pip', version)), encoding='utf-8')
+            sample = report('pip', version)
+            origin = sample['install'][0]['download_info']['url']
+            local = (root / 'wheels/pip.whl').as_uri()
+            sample['install'][0]['download_info']['url'] = local
+            (root / 'report.json').write_text(json.dumps(sample), encoding='utf-8')
+            staged = {local: ('pip', origin, HASH)}
+            self.enterContext(patch.object(GEN['wheels'], 'stage', return_value=staged))
+            self.enterContext(patch.object(GEN['wheels'], 'supported_tags', return_value={}))
             with patch.dict(os.environ, {'PIP_TRUSTED_HOST': 'other.invalid', 'PYTHONPATH': 'untrusted'}):
                 GEN['resolve'](root / 'resolver.whl', root, GEN['LANES']['bootstrap'], {}, '')
             command = run.call_args.args[0]
-            for flag in ('-I', '-S', '--isolated', '--dry-run', '--ignore-installed', '--only-binary=:all:',
+            self.assertNotIn('--index-url=https://pypi.org/simple', command)
+            for flag in ('-I', '-S', '--no-index', '--find-links', '--isolated', '--dry-run', '--ignore-installed', '--only-binary=:all:',
                          '--disable-pip-version-check', '--no-cache-dir', '--keyring-provider=disabled'):
                 self.assertIn(flag, command)
             env = run.call_args.kwargs['env']
@@ -84,6 +92,8 @@ class LockGenerator(unittest.TestCase):
                 patch.object(namespace['sys'], 'platform', 'linux'), \
                 patch('urllib.request.urlopen') as download, patch.object(subprocess, 'run') as run, \
                 patch.object(Path, 'write_bytes') as write:
+            self.enterContext(patch.object(GEN['wheels'], 'stage', return_value={}))
+            self.enterContext(patch.object(GEN['wheels'], 'supported_tags', return_value={}))
             run.side_effect = subprocess.CalledProcessError(1, 'synthetic')
             with self.assertRaises(subprocess.CalledProcessError):
                 GEN['generate'](None, None, ['training'])
