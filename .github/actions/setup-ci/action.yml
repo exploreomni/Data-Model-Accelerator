@@ -35,12 +35,12 @@ runs:
     - name: Install the reviewed package installer
       shell: bash
       run: |
-        python -m pip install --require-hashes --only-binary=:all: -r .github/requirements/bootstrap.txt
+        python -I -S -B .github/scripts/offline_wheels.py .github/requirements/bootstrap.txt
     - name: Install the selected locked environment
       if: inputs.requirements != ''
       shell: bash
       env:
         CI_REQUIREMENTS: ${{ inputs.requirements }}
       run: |
-        python -m pip install --require-hashes --only-binary=:all: -r "$CI_REQUIREMENTS"
+        python -I -S -B .github/scripts/offline_wheels.py "$CI_REQUIREMENTS"
         python -m pip check

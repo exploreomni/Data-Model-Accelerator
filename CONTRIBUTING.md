@@ -42,8 +42,8 @@ CI uses Ubuntu 24.04 x86_64 and Python 3.12. After approval of the installer and
 ```sh
 python -I -S -B scripts/check_dependency_changes.py
 python -I -S -B .github/scripts/update_locks.py --check
-python -m pip install --require-hashes --only-binary=:all: -r .github/requirements/bootstrap.txt
-python -m pip install --require-hashes --only-binary=:all: -r .github/requirements/development.txt
+python -I -S -B .github/scripts/offline_wheels.py .github/requirements/bootstrap.txt
+python -I -S -B .github/scripts/offline_wheels.py .github/requirements/development.txt
 python -m pip check
 ```
 
@@ -51,6 +51,42 @@ The complete locks include transitive dependencies. Native dbt wheels use exact
 publisher URLs and hashes instead of executing downloader source distributions.
 Keep the `dbt-v2` and `dbt-oss` locks in separate virtual environments from Core.
 The locks target Linux x86_64, not macOS or customer deployment platforms.
+
+## Prepare a dependency update
+
+Prepare one Python package at a time across directories.
+Use **Actions → Prepare dependency review** after reviewing the proposed
+version and approving the resolver. Select a trusted clean revision, enter its
+full commit SHA, reviewed Linux wheel SHA-256 and one exact `package==version`. The Ubuntu job finds the
+matching source pins, updates any pinned release hashes and follows nested
+requirements to regenerate just the affected environments. Conflicting versions,
+native packages, installer changes and missing direct pins require a separate
+source review. Keep bot-generated lock edits out of the starting revision.
+
+For a transitive fix, add an exact pin to the owning inputs, review the source
+inventory entries and include the target wheel digest in a
+`Reviewed-Wheel-SHA256: <digest>` commit trailer. Push the reviewed commit to
+`codex/lock-refresh/<full-commit-sha>` to start the same read-only job. Normal CI remains active and may report stale locks
+on the input-only commit. Use the completed proposal for the release PR.
+
+On the same clean revision, check the job succeeded and extract its patch from
+the log. Use a new file outside the checkout. Inspect the displayed changes,
+including package origins, version changes and every new digest, before applying.
+
+~~~sh
+gh run view "$RUN_ID" --log | python3.12 -I -S -B .github/scripts/refresh_locks.py --extract > ../review.patch
+git apply --stat ../review.patch
+git apply --check ../review.patch
+~~~
+
+After review, apply with `git apply ../review.patch`. The log checksum detects
+truncation and revision mix-ups. It does not authenticate the operator or approve
+the diff. The job cannot commit, change review records or merge. Verify the
+updated inventory and locks, renew affected optional reviews independently and
+require passing advisory audits and regression checks on the final revision.
+For an approved Linux worker, the equivalent command is
+`python3.12 -I -S -B .github/scripts/refresh_locks.py --update package==version --wheel-sha256 "$DIGEST"`.
+Omit `--update` for prepared source edits. Use a disposable checkout.
 
 To update dependencies, change the owning source requirements. Resolve on an
 isolated Ubuntu 24.04 x86_64 worker with CPython 3.12 so environment markers
@@ -65,11 +101,12 @@ Use a credential-free worker with network access limited to reviewed publishers.
 After scoped approval, provide the local wheel explicitly.
 
 ~~~sh
-python3.12 -I -S -B .github/scripts/update_locks.py --pip-wheel /approved/pip-26.3.1-py3-none-any.whl
+python3.12 -I -S -B .github/scripts/update_locks.py --pip-wheel /approved/pip-26.3.1-py3-none-any.whl --wheel-sha256 "$DIGEST"
 ~~~
 
-The generator verifies a private copy before use. The dry run can fetch metadata
-and wheels. It installs nothing. Use one or more `--lane NAME` options for a
+The generator verifies a private copy before use. The standard-library downloader fetches the pinned
+artifacts. Pip resolves local wheels offline and installs nothing during generation.
+Pin new transitive versions explicitly and supply one reviewed wheel digest per change. Use one or more `--lane NAME` options for a
 scoped change. Existing transitive pins constrain resolution. If they conflict,
 review and explicitly pin the required changes in the owning inputs. Unchanged
 locks retain their original generator comments and exact approved bytes. New

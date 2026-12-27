@@ -9,3 +9,5 @@
 -r skills/data-model-accelerator/scripts/requirements-documents.txt
 # Generic OOXML image fixtures only; not required by the disclosure scanner.
 python-docx==1.2.0
+# Keep the HTTP client patched in both audit and qualification environments.
+urllib3==2.8.1

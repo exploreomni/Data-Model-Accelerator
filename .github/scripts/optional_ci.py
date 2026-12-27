@@ -39,6 +39,7 @@ def scope(lane, repository):
                 installer_sha256=fingerprint(LOCKS / 'bootstrap.txt'),
                 browser_lock_sha256=fingerprint(LOCKS / 'browser.txt') if lane == 'qualification' else None,
                 workflow_sha256=fingerprint(ROOT / '.github/workflows' / (workflow + '.yml')),
+                wheels_sha256=fingerprint(ROOT / '.github/scripts/offline_wheels.py'),
                 setup_sha256=fingerprint(ROOT / '.github/actions/setup-ci/action.yml'),
                 provenance_sha256=fingerprint(LOCKS / 'native-wheels.json'),
                 runner_sha256=fingerprint(ROOT / '.github/scripts/prepare_runner.sh'),

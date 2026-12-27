@@ -36,6 +36,10 @@ proposals do not auto-merge.
 
 - Jobs use an explicit Ubuntu 24.04 baseline, supported Python 3.12, a reviewed
   hash-pinned pip and complete, hash-locked wheel-only dependency environments.
+  The preparation workflow generates review patches with read-only permissions.
+  The standard-library downloader checks publisher origins and digests before
+  pip sees local wheels. Pip runs with its index disabled and socket access
+  denied during resolution and installation. Advisory lookups run separately.
   Direct native dbt wheels retain publisher provenance and are included in the
   advisory audit rather than silently skipped as URL requirements.
 - Checkout credentials are not persisted. Jobs use read-only repository tokens,
