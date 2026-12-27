@@ -54,7 +54,7 @@ The locks target Linux x86_64, not macOS or customer deployment platforms.
 
 ## Prepare a dependency update
 
-Prepare one Python package at a time across directories.
+Dependabot groups routine Python updates by dependency across directories.
 Use **Actions → Prepare dependency review** after reviewing the proposed
 version and approving the resolver. Select a trusted clean revision, enter its
 full commit SHA, reviewed Linux wheel SHA-256 and one exact `package==version`. The Ubuntu job finds the
@@ -65,7 +65,9 @@ source review. Keep bot-generated lock edits out of the starting revision.
 
 For a transitive fix, add an exact pin to the owning inputs, review the source
 inventory entries and include the target wheel digest in a
-`Reviewed-Wheel-SHA256: <digest>` commit trailer. Push the reviewed commit to
+`Reviewed-Wheel-SHA256: <digest>` commit trailer. For an already reviewed batch, repeat the trailer once per
+distinct Linux wheel. Each new wheel must still match an approved digest,
+the canonical package name and the exact requested version. Push the reviewed commit to
 `codex/lock-refresh/<full-commit-sha>` to start the same read-only job. Normal CI remains active and may report stale locks
 on the input-only commit. Use the completed proposal for the release PR.
 

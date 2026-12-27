@@ -53,8 +53,12 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             WHEEL_SHA256=$(git log -1 --format='%(trailers:key=Reviewed-Wheel-SHA256,valueonly)')
           fi
-          [[ "$WHEEL_SHA256" =~ ^[a-f0-9]{64}$ ]]
-          python -I -S -B .github/scripts/refresh_locks.py --update="$PACKAGE" --wheel-sha256="$WHEEL_SHA256" --proposal
+          args=()
+          while IFS= read -r digest; do
+            [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
+            args+=("--wheel-sha256=$digest")
+          done <<< "$WHEEL_SHA256"
+          python -I -S -B .github/scripts/refresh_locks.py --update="$PACKAGE" "${args[@]}" --proposal
           git diff --check
           python -I -S -B scripts/check_dependency_changes.py
           python -I -S -B .github/scripts/update_locks.py --check

@@ -90,6 +90,17 @@ class TableauSourceTests(unittest.TestCase):
         self.assertEqual(r['mirrors'][0]['authority'],'consistency_mirror_only')
         self.assertTrue(r['mirrors'][0]['matches_embedded'])
         self.assertEqual(len(r['datasources'][0]['sql_analysis']['physical_refs']),4)
+    def test_outer_join_preserves_optional_side_and_lineage(self):
+        from tableau_source import _sql
+        result = _sql('SELECT f.id, d.region AS region FROM orders f '
+                      'LEFT JOIN customers d ON f.customer_id = d.id AND d.active = 1')
+        self.assertEqual(result['physical_refs'], ['customers', 'orders'])
+        self.assertEqual(result['filters'], [])
+        self.assertEqual(len(result['joins']), 1)
+        self.assertIn('LEFT JOIN', result['joins'][0])
+        self.assertIn('d.active = 1', result['joins'][0])
+        self.assertEqual(result['projections'][1]['name'], 'region')
+
     def test_native_context_table_scope_and_defaults_preserved(self):
         r=inspect_repo(self.repo)
         for sheet in r['worksheets']:

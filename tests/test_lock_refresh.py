@@ -91,6 +91,13 @@ class LockRefresh(unittest.TestCase):
             with self.assertRaises(ValueError):
                 GEN.restore_origin(item, staged)
 
+    def test_batch_keeps_distinct_reviewed_digests(self):
+        check = REFRESH['reviewed_wheels']
+        self.assertEqual(check([SHA, 'b' * 64]), [SHA, 'b' * 64])
+        for values in (None, [], [SHA, SHA], [SHA, ''], [SHA, 'unreviewed']):
+            with self.assertRaises(ValueError):
+                check(values)
+
     def test_missing_approval_holds_before_package_access(self):
         with patch.dict(WHEELS.select.__globals__, release=lambda *args: self.fail('unexpected lookup')):
             with self.assertRaisesRegex(ValueError, 'reviewed wheel'):
