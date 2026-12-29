@@ -60,6 +60,24 @@ class InterviewDecisions(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.update(item)
         self.assertEqual(original, self.read(self.run))
+        delivery = dict(self.goal, id='dashboard_delivery', value='pdf')
+        with self.assertRaises(ValueError):
+            self.update(delivery)
+        draft = dict(kind=summary.DRAFT_KIND, id='draft', interview_log=[])
+        def revise(*items):
+            summary.revise(draft, dict(revision=summary.context(draft)['revision'], items=list(items)))
+        with self.assertRaises(ValueError):
+            revise(delivery)
+        source = dict(self.goal, id='source_platform', value='tableau')
+        destination = dict(self.goal, id='destination', value='both')
+        revise(dict(self.goal, id='work_type', value='migration'), source, destination, delivery)
+        self.assertEqual(summary.dashboard_delivery(draft), ['pdf'])
+        revise(dict(source, value='looker', ref='turn-2'))
+        self.assertIsNone(summary.dashboard_delivery(draft))
+        revise(dict(delivery, value='scheduled_png', ref='turn-3'))
+        revise(dict(destination, value='app', ref='turn-4'))
+        revise(dict(destination, value='dashboard', ref='turn-5'))
+        self.assertIsNone(summary.dashboard_delivery(draft))
 
     def test_only_applicable_answers_reach_workers_and_other_coordinator(self):
         self.update(self.goal, dict(id='brief', status='confirmed', value='Original request only', ref='turn-1'),
@@ -80,6 +98,18 @@ class InterviewDecisions(unittest.TestCase):
         shared['items'][0]['value'] = 'Forged'
         with self.assertRaises(ValueError):
             summary.check_handoff(shared, shared['origin'])
+        migrated = dict(state, answers={'engagement_type': 'migration'}, interview_log=[],
+                        migration_route={'coordinator': 'dma', 'destination': 'dashboard'})
+        delivery = dict(id='dashboard_delivery', value='pdf,png', status='confirmed', ref='turn-5')
+        summary.revise(migrated, dict(revision=summary.context(migrated)['revision'], items=[delivery]))
+        offered = summary.handoff(migrated)
+        summary.check_handoff(offered, migrated['engagement_id'])
+        artifact = dict(id='artifact', mode='migration', surfaces=['dashboard'], upstream_interview=offered)
+        self.assertEqual(summary.dashboard_delivery(artifact), ['pdf', 'png'])
+        self.assertIn('dashboard_delivery', json.dumps(summary.context(artifact, 'qa-analyst')))
+        self.assertNotIn('dashboard_delivery', json.dumps(summary.context(artifact, 'app-engineer')))
+        self.assertIsNone(summary.dashboard_delivery(dict(artifact, surfaces=['app'])))
+        self.assertNotIn('dashboard_delivery', json.dumps(summary.context(migrated, 'warehouse_architect')))
 
     def test_guided_answer_updates_and_resume_repair_missing_summary(self):
         self.update(self.goal)
