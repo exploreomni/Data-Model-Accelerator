@@ -17,7 +17,13 @@ TOPICS = {
     'connection_preference': 'Connection preference', 'browser_qa': 'Browser comparison',
     'tracker': 'Priority workbook', 'source_description': 'Source clarification',
     'destination_reason': 'Reason for the selected output',
+    'dashboard_delivery': 'Dashboard delivery',
 }
+DASHBOARD_CHANNELS = {
+    'interactive': 'On screen', 'png': 'PNG download', 'pdf': 'PDF download',
+    'scheduled_png': 'Scheduled PNG', 'scheduled_pdf': 'Scheduled PDF',
+}
+DASHBOARD_ROLES = {'dashboard-designer', 'bi-engineer', 'qa-analyst', 'product-owner', 'artifact-translator'}
 DRAFT_KIND = 'omni_interview_draft.v1'
 DRAFT_TOPICS = {'work_type': 'Work requested', 'source_platform': 'Source tool',
                 'treatment': 'Migration approach', 'destination': 'Output format'}
@@ -62,6 +68,47 @@ def _display(value):
     return value.strip()
 
 
+def _dashboard_scope(state, current):
+    if state.get('kind') == DRAFT_KIND:
+        selected = {key: row['value'] for key, row in current.items() if row['status'] == 'confirmed'}
+        return selected.get('work_type') == 'migration' and selected.get('destination') in ('dashboard', 'both')
+    if 'engagement_id' in state:
+        route = state.get('migration_route') or {}
+        return (state.get('answers', {}).get('engagement_type') == 'migration'
+                and route.get('coordinator') == 'dma' and route.get('destination') == 'dashboard')
+    return state.get('mode') == 'migration' and 'dashboard' in (state.get('surfaces') or [])
+
+
+def _channels(value):
+    parts = [part.strip() for part in value.split(',')]
+    _require(len(set(parts)) == len(parts) and all(part in DASHBOARD_CHANNELS for part in parts),
+             'Select each required dashboard delivery format once.')
+    return sorted(parts)
+
+
+def _answer(row):
+    if row['id'].split('.')[-1] == 'dashboard_delivery' and row['status'] in ('confirmed', 'recorded'):
+        return ', '.join(DASHBOARD_CHANNELS[code] for code in _channels(row['value']))
+    return row['value']
+
+
+def dashboard_delivery(state):
+    """Return None for no decision, [] for a pending choice, or the confirmed channels."""
+    current = {row['id']: row for row in state.get('interview_log', [])}
+    if not _dashboard_scope(state, current):
+        return None
+    route = state.get('migration_route') or state.get('coordinator_handoff') or {}
+    shared = route.get('interview') or state.get('upstream_interview')
+    if shared:
+        check_handoff(shared, route.get('coordinator_id', shared.get('origin')))
+        current.update({row['id']: row for row in shared['items']})
+    entry = current.get('dashboard_delivery')
+    if not entry or entry['status'] == 'superseded':
+        return None
+    _validate(entry)
+    return _channels(entry['value']) if entry['status'] == 'confirmed' else []
+
+
 def _validate(item, *, draft=False, history=False):
     # Retired answers are generated here and retained through transfer. A
     # caller may never supply a retirement as a chat answer or handoff item.
@@ -69,11 +116,13 @@ def _validate(item, *, draft=False, history=False):
              set(('id', 'status', 'value', 'ref', 'reason'))) and isinstance(item['id'], str)
              and (item['id'] in TOPICS or (draft and item['id'] in DRAFT_TOPICS))
              and (item['status'] in ('confirmed', 'proposed', 'open')
-                  or (history and item['status'] == 'superseded' and item['id'] in PRIVATE - {'brief'}
+                  or (history and item['status'] == 'superseded' and item['id'] in (PRIVATE - {'brief'}) | {'dashboard_delivery'}
                       and item['value'] == 'Previous context only'))
              and isinstance(item['ref'], str) and REF.fullmatch(item['ref']) and not SECRET.search(item['ref']),
              'Expected an interview topic, status, short value and nonsecret evidence reference.')
     _text(item['value'])
+    if item['id'] == 'dashboard_delivery' and item['status'] == 'confirmed':
+        _channels(item['value'])
     if 'reason' in item:
         _text(item['reason'])
 
@@ -97,15 +146,21 @@ def _retire_context(current, incoming, account_changed, platform_id):
             # Resolving an open source for the first time is not switching accounts.
             if before.get('status') == 'confirmed':
                 retiring.update(dict.fromkeys(SETUP, source['ref']))
+                retiring['dashboard_delivery'] = source['ref']
     if account_changed:
         note = incoming.get('source_description')
         _require(note and note['status'] == 'confirmed' and note != current.get('source_description'),
                  'Provide a new nonsecret source note for the account change.')
         retiring.update(dict.fromkeys(SETUP, note['ref']))
+        retiring['dashboard_delivery'] = note['ref']
+    work = incoming.get('work_type')
+    if work and (work['status'] != 'confirmed' or work['value'] != 'migration'):
+        retiring['dashboard_delivery'] = work['ref']
     destination = incoming.get('destination')
     if destination and current.get('destination', {}).get('status') == 'confirmed':
         if destination['status'] != 'confirmed' or destination['value'] != current['destination']['value']:
             retiring['destination_reason'] = destination['ref']
+            retiring['dashboard_delivery'] = destination['ref']
     result = []
     for key, ref in retiring.items():
         if key in incoming:
@@ -158,6 +213,9 @@ def revise(state, request, *, platform_id=None):
                          'Use a new turn reference for a corrected answer.')
             updates.append(dict(item))
     _require(set(reopen) <= incoming.keys(), 'Include a question for every reopened choice.')
+    if 'dashboard_delivery' in incoming:
+        _require(_dashboard_scope(state, {**current, **incoming}),
+                 'Confirm a migration dashboard before recording its delivery formats.')
     if draft and prior:
         updates.extend(_retire_context(current, incoming, request.get('account_changed'), platform_id))
     _require(len(prior) + len(updates) <= 512, 'Interview history is full. Retain this project for review.')
@@ -168,10 +226,18 @@ def handoff(state):
     """Send only current, cross-team decisions. No optional setup, approvals or proposals."""
     _require(state.get('kind') != DRAFT_KIND, 'Finish the interview before handing off work.')
     selected = {row['id']: row for row in state.get('interview_log', [])}
+    # Only the model coordinator passes delivery to OAA. Changing destinations
+    # through a successor must never carry the old dashboard requirement.
+    if 'engagement_id' not in state or not _dashboard_scope(state, selected):
+        selected.pop('dashboard_delivery', None)
+    return _shared(state.get('engagement_id') or state.get('id'), selected)
+
+
+def _shared(origin, selected):
     rows = [item for key, item in selected.items() if key not in PRIVATE | {'presentation'}
             and item['status'] == 'confirmed']
     if rows:
-        value = dict(origin=state.get('engagement_id') or state.get('id'), items=rows)
+        value = dict(origin=origin, items=rows)
         return dict(value, revision=_hash(value))
 
 
@@ -180,7 +246,7 @@ def check_handoff(value, origin):
              and 0 < len(value['items']) <= len(TOPICS), 'Invalid interview handoff.')
     for row in value['items']:
         _validate(row)
-    _require(value == handoff(dict(id=origin, interview_log=value['items'])),
+    _require(value == _shared(origin, {item['id']: item for item in value['items']}),
              'Recheck the interview handoff with its original coordinator.')
 
 
@@ -231,18 +297,23 @@ def context(state, role=None):
         if not role:
             put('audience', state.get('audience'), 'project.audience')
             put('decision', state.get('decision'), 'project.decision')
-    upstream = route.get('interview') or state.get('upstream_interview')
-    if upstream:
-        check_handoff(upstream, route.get('coordinator_id', upstream.get('origin')))
-        for item in upstream['items']:
-            rows.append({**item, 'id': 'upstream.' + item['id'], 'status': 'recorded',
-                         'label': 'Coordinator · ' + TOPICS[item['id']]})
     latest = {}
     for entry in state.get('interview_log', []):
         _validate(entry, draft=draft, history=True)
         latest[entry['id']] = entry
+    show_delivery = _dashboard_scope(state, latest) and (role is None or role in DASHBOARD_ROLES)
+    upstream = route.get('interview') or state.get('upstream_interview')
+    if upstream:
+        check_handoff(upstream, route.get('coordinator_id', upstream.get('origin')))
+        for item in upstream['items']:
+            if item['id'] == 'dashboard_delivery' and not show_delivery:
+                continue
+            rows.append({**item, 'id': 'upstream.' + item['id'], 'status': 'recorded',
+                         'label': 'Coordinator · ' + TOPICS[item['id']]})
     for key, entry in latest.items():
         if entry['status'] == 'superseded':
+            continue
+        if key == 'dashboard_delivery' and not show_delivery:
             continue
         if role and (key in PRIVATE or entry['status'] != 'confirmed'):
             continue
@@ -281,7 +352,7 @@ def recap(view):
         if row['status'] == 'open':
             questions.append(row['value'])
         elif row['status'] in ('confirmed', 'recorded'):
-            choices[key] = dict(label=row['label'], value=row['value'])
+            choices[key] = dict(label=row['label'], value=_answer(row))
     # The original request may repeat any number of superseded answers.
     # Use it only for a first, otherwise empty brief. A withdrawal must not
     # bring back old wording when there are no other confirmed answers.
@@ -330,7 +401,7 @@ def render(state, *, legacy=False):
             continue
         lines.extend(['', '## ' + title, ''])
         for row in subset:
-            lines.append('- **' + _escape(row['label']) + '** — ' + _escape(row['value']) +
+            lines.append('- **' + _escape(row['label']) + '** — ' + _escape(_answer(row)) +
                          ' (' + _escape(row['ref']) + ')')
             if row.get('reason'):
                 lines.append('  - ' + _escape(row['reason']))
