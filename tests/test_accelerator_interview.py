@@ -391,7 +391,7 @@ class InterviewTests(unittest.TestCase):
         for platform in S.BI_SOURCES:
             with self.subTest(platform=platform):
                 data = dict(self.accounts(), selection='selected', scope_sha256='a'*64)
-                if platform == 'sigma':
+                if platform in ('sigma', 'databricks_aibi'):
                     data['workflow'] = 'redesign'
                 data['source']['accounts'][0]['platform'] = platform
                 def ask():
@@ -466,6 +466,10 @@ class InterviewTests(unittest.TestCase):
                 del data['selection']
             if selection:
                 data['selection'] = selection
+            if platform == 'databricks_aibi':
+                data['workflow'] = 'redesign'
+                if selection == 'selected':
+                    data['scope_sha256'] = 'a'*64
             data['source']['accounts'][0]['platform'] = platform
             for side in (data['source'], data['omni']):
                 side['accounts'][0]['route'] = 'mcp' if route == 'auto' else route

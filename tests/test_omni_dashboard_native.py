@@ -1,5 +1,6 @@
 """Focused draft transport and independent readback-boundary checks; offline only."""
 import copy
+import secrets
 from pathlib import Path
 import sys
 import unittest
@@ -12,7 +13,8 @@ import omni_contract
 
 class DraftTransportTests(unittest.TestCase):
     def test_transport_has_no_publish_create_archive_or_existing_draft_write(self):
-        with patch.dict('os.environ', {'OMNI_API_TOKEN': 'synthetic-unit-token'}):
+        marker = secrets.token_hex(12)
+        with patch.dict('os.environ', {'OMNI_API_TOKEN': marker}):
             transport = draft.HTTPSOmniDraftTransport('https://synthetic-unit.omniapp.co')
         forbidden = [('POST','/api/v2/documents'), ('POST','/api/v2/documents/sample/draft/publish'),
                      ('PATCH','/api/v2/documents/sample/draft/publish'),

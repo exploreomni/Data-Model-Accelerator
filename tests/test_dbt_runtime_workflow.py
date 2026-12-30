@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import secrets
 from pathlib import Path
 import sys
 import tempfile
@@ -72,12 +73,13 @@ class RuntimeWorkflowTests(unittest.TestCase):
             self.assertFalse(value['platform_pairing']['native_qualified'])
 
     def test_public_runtime_card_does_not_turn_selection_into_test_success(self):
+        marker = secrets.token_hex(12)
         state = {'answers': {'framework': 'dbt', 'warehouse': 'snowflake', 'dbt_runtime': V2},
-                 'runtime_probe': {'password': 'DO_NOT_EXPORT'}}
+                 'runtime_probe': {'password': marker}}
         view = portal._dbt_runtime_summary(state)
         self.assertEqual(view['observed_runtime'], 'not_probed')
         self.assertEqual(view['native_validation'], 'not_run')
-        self.assertNotIn('DO_NOT_EXPORT', json.dumps(view))
+        self.assertNotIn(marker, json.dumps(view))
         readme = portal.package_readme({'engagement': {'target': state['answers'], 'dbt_runtime': view}}).decode()
         self.assertIn('dbt==2.0.8', readme)
         self.assertIn('not an installed-runtime', readme)

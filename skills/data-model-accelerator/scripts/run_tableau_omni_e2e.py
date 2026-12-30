@@ -135,7 +135,7 @@ def run(case,output):
     except Exception as error: report['fatal_error']=type(error).__name__+': '+str(error)
     finally:
         report['finished_at']=datetime.now(timezone.utc).isoformat()
-        report['case_hashes']={str(p.relative_to(case)):t.sha(p) for p in sorted(case.rglob('*')) if p.is_file() and '__pycache__' not in p.parts and p.suffix!='.pyc'}
+        report['case_hashes']={p.relative_to(case).as_posix():t.sha(p) for p in sorted(case.rglob('*')) if p.is_file() and '__pycache__' not in p.parts and p.suffix!='.pyc'}
         scripts=Path(__file__).parent
         report['implementation_hashes']={name:t.sha(scripts/name) for name in ['tableau_source.py','tableau_execution.py','tableau_catalogue.py','run_tableau_omni_e2e.py','requirements-tableau-e2e.txt','hex_execution.py','hex_catalogue.py','run_hex_omni_e2e.py','verify_catalogue.py','verify_model_documentation.py']}
         report['dependencies']={name:importlib.metadata.version(name) for name in ('duckdb','sqlglot','pandas','PyYAML','lxml')}

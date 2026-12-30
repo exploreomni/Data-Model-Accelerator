@@ -1,4 +1,5 @@
 """Independent declaration expectations and fail-closed Tableau adapter checks."""
+import secrets
 from collections import Counter
 from pathlib import Path
 import io
@@ -160,10 +161,12 @@ class TableauAdapterTests(unittest.TestCase):
                 self.assertEqual(result['expressions'], [])
 
     def test_credentials_excluded_before_raw_source_and_schema_diagnostics(self):
-        for detail in ('password="DMA_CREDENTIAL_CANARY"', 'access-token="DMA_CREDENTIAL_CANARY"'):
+        marker = secrets.token_hex(12)
+        for attribute in ('password', 'access-token'):
+            detail = f'{attribute}="{marker}"'
             result = parse({'unsafe.twb': workbook('<connection ' + detail + '/>')})
             self.assertIn('tableau.credential_content', self.codes(result))
-            self.assertNotIn('DMA_CREDENTIAL_CANARY', json.dumps(result))
+            self.assertNotIn(marker, json.dumps(result))
             self.assertEqual(result['expressions'], [])
 
     def test_deep_large_and_oversized_xml_fail_before_legacy_parser(self):

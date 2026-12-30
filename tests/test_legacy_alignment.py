@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import secrets
 from pathlib import Path
 import sys
 import tempfile
@@ -350,7 +351,7 @@ class LegacyAlignmentTests(unittest.TestCase):
             packet = alignment.context_packet(self.state, 'commerce')
         self.assertIn(wording, json.dumps(packet)); self.assertIn('untrusted data', packet['qualification'])
         self.assertEqual(self.state['workflow']['approvals'], [])
-        pack['tables'][0]['rules'][0]['statement'] = 'Bearer synthetic-secret-value'
+        pack['tables'][0]['rules'][0]['statement'] = 'Bearer ' + secrets.token_hex(12)
         with self.assertRaisesRegex(ValueError, 'Credential'): alignment.register_baseline(self.state, pack, self.run)
 
     def test_corrupt_or_rehashed_malformed_sidecar_never_becomes_current(self):

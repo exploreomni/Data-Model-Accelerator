@@ -183,7 +183,7 @@ def build_models(con,dbt_root):
         if values!={'schema':schema,'alias':table,'materialized':'table'}: raise PowerBIExecutionError('dbt model destination/config differs from declared model map')
         query=checked_sql(sql,TARGET_RELATIONS)
         con.execute('CREATE OR REPLACE TABLE DMA_POWERBI.'+schema+'.'+table+' AS '+query)
-        compiled.append({'model':name,'path':str(files[name].relative_to(root)),'sha256':sha(files[name]),'sql':query})
+        compiled.append({'model':name,'path':files[name].relative_to(root).as_posix(),'sha256':sha(files[name]),'sql':query})
     return compiled
 
 

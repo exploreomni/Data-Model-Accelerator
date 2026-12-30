@@ -349,13 +349,13 @@ def execute(plan, host, *, yaml_parser=None, sleep=time.sleep):
         if file is not None:
             cmd.update(file=file, yaml=raw)
         in_time()
-        token = operation_id(phase,operation,file)
+        operation_key = operation_id(phase,operation,file)
         try:
             # Reused intents must never be resubmitted after ambiguous responses.
-            host.perform_once(token,deepcopy(cmd))
-            step(operation,operation_id=token,attempt='submitted',file=file)
+            host.perform_once(operation_key,deepcopy(cmd))
+            step(operation,operation_id=operation_key,attempt='submitted',file=file)
         except (OSError,ValueError,RuntimeError):
-            step(operation,operation_id=token,attempt='outcome_unknown',file=file)
+            step(operation,operation_id=operation_key,attempt='outcome_unknown',file=file)
         # All paths continue with independent readback, even on an HTTP or Git sync error.
     def validate(branch):
         in_time()

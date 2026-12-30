@@ -166,7 +166,7 @@ def inspect_repo(repo):
     for directory,dirs,files in os.walk(root,followlinks=False):
         for name in list(dirs):
             path=Path(directory)/name
-            if path.is_symlink():gap('symlink_asset','Directory symlink is unsupported',str(path.relative_to(root)));dirs.remove(name)
+            if path.is_symlink():gap('symlink_asset','Directory symlink is unsupported',path.relative_to(root).as_posix());dirs.remove(name)
         for name in sorted(files):
             path=Path(directory)/name;relative=path.relative_to(root).as_posix()
             if path.is_symlink() or not path.is_file():gap('symlink_asset','Nonregular source asset is unsupported',relative);continue

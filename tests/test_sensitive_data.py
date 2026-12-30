@@ -3,6 +3,7 @@ import base64
 import hashlib
 import io
 import json
+import secrets
 from pathlib import Path
 import subprocess
 import sys
@@ -48,8 +49,9 @@ class SensitiveDataTests(unittest.TestCase):
         self.assertEqual(report['findings'][0]['location'], {'member_indices': [], 'line': 1})
 
     def test_secret_ssn_card_and_health_signals_are_candidates(self):
-        cases = [(b'password = SYNTHETIC_CREDENTIAL_ONLY', 'CREDENTIAL'),
-                 (b'-----BEGIN PRIVATE KEY-----', 'CREDENTIAL'),
+        marker = secrets.token_hex(12).encode()
+        cases = [(b'password = ' + marker, 'CREDENTIAL'),
+                 (b'Bearer ' + marker, 'CREDENTIAL'),
                  (b'123-45-6789', 'PII'),  # standard fictional test pattern
                  (b'4111 1111 1111 1111', 'PCI'),  # standard payment test number
                  (b'cvv: 999', 'PCI'),

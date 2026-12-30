@@ -148,9 +148,9 @@ def inspect_repo(repo):
         r['gaps'].append({'kind':kind,'severity':severity,'message':message,'path':path,'id':identity})
     files={};mirrors=[]
     for path in sorted(root.rglob('*')):
-        if path.is_symlink():gap('symlink','Symlink source is unsupported',str(path.relative_to(root)));continue
+        if path.is_symlink():gap('symlink','Symlink source is unsupported',path.relative_to(root).as_posix());continue
         if not path.is_file():continue
-        rel=str(path.relative_to(root))
+        rel=path.relative_to(root).as_posix()
         if path.stat().st_size>MAX_XML_BYTES:gap('oversized_asset','Asset exceeds bounded size limit',rel);continue
         data=path.read_bytes();r['assets'].append({'path':rel,'sha256':_sha(data),'bytes':len(data)})
         if path.suffix.lower() in ('.twb','.tds'):

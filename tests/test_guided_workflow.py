@@ -1,4 +1,5 @@
 """Durability, drift, interview and authority tests; no input code is executed."""
+import secrets
 from contextlib import redirect_stdout, redirect_stderr
 import copy
 import hashlib
@@ -436,7 +437,10 @@ class GuidedWorkflowTests(unittest.TestCase):
         self.assertEqual(next(e for e in state['evidence'] if e['id'] == evidence_id)['status'], 'stale')
 
     def test_credentials_and_unsafe_run_location_rejected(self):
-        for updates in ({'password': 'do-not-store'}, {'priority_domain': 'https://name:password@example.test'}, {'priority_domain': 'token=do-not-store'}):
+        marker = secrets.token_hex(12)
+        for updates in ({'password': marker},
+                        {'priority_domain': f'https://user:{marker}@example.test'},
+                        {'priority_domain': f'token={marker}'}):
             with self.subTest(updates=list(updates)):
                 with self.assertRaisesRegex(ValueError, 'Credential'):
                     self.start(updates)
@@ -539,7 +543,8 @@ class GuidedWorkflowTests(unittest.TestCase):
         from platform_readiness import assess_repository
         sentinel = self.root / 'must_not_exist'
         write_utf8(self.repo / 'unsafe.py', 'from pathlib import Path\nPath(' + repr(str(sentinel)) + ').write_text("executed")\n')
-        write_utf8(self.repo / '.env', 'password=ignored-secret-marker')
+        original, revised = secrets.token_hex(12), secrets.token_hex(12)
+        write_utf8(self.repo / '.env', f'password={original}')
         before = {p.name: p.read_bytes() for p in self.repo.iterdir()}
         with patch.object(workflow, '_assess_repository', assess_repository):
             state = self.start(BASE)
@@ -549,10 +554,12 @@ class GuidedWorkflowTests(unittest.TestCase):
             changed = workflow.update_answers(self.run, {'framework': 'native_sql', 'warehouse': 'bigquery'})
             self.assertEqual(changed['source_fingerprint'], first)
             self.assertEqual(changed['status'], 'candidate_preparation_ready')
-            write_utf8(self.repo / '.env', 'password=another-ignored-marker')
+            write_utf8(self.repo / '.env', f'password={revised}')
             resumed = workflow.resume_engagement(self.run)
             self.assertEqual(resumed['source_fingerprint'], first)
-            self.assertNotIn('ignored-secret-marker', read_utf8(self.run / 'state.json'))
+            saved = read_utf8(self.run / 'state.json')
+            self.assertNotIn(original, saved)
+            self.assertNotIn(revised, saved)
         self.assertFalse(sentinel.exists())
         for name, data in before.items():
             if name != '.env':

@@ -1,4 +1,4 @@
-"""Read-only Omni Accelerators entry. Both primary skills ship this same protocol.
+"""Omni Accelerators entry. Discovery is read-only. Both primary skills ship this same protocol.
 
 Resolve intent from the user's request in the host. Never infer authorization
 from text, available tools, installed files or a previous sample.
@@ -186,7 +186,7 @@ def _review_folder(parent, purpose, setup):
 
 def _setup(options, workspace, inspect_root, work_parent, need, observed, route, manifest,
            source_route, omni_route, operation_route, interview, required, new_artifact=False, model_parsers=False,
-           build=False):
+           build=False, draft=False, clarify_save=False):
     # Load only the first-party verifier next to this entry, never a script
     # discovered in a companion, reference, customer project or current directory.
     here = Path(__file__).absolute()
@@ -216,6 +216,16 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
         other = 'dma' if current == 'oaa' else 'oaa'
         options['companion_root'] = parent / CHECKOUTS[other] / 'skills'
     module = _verifier()
+    aibi = False
+    if interview is not None:
+        if not hasattr(module, 'aibi_request'):
+            raise SetupSelectionError('Select matching copies of both accelerators. Keep the original project intact.')
+        source, connections, guided, environment, intent = interview
+        aibi = module.aibi_request(source, connections, guided, intent)
+        if aibi and model_parsers:
+            raise SetupSelectionError('Keep this assessment offline. Review optional parser requirements separately.')
+        if aibi:
+            options['aibi'] = True
     result = module.inspect_setup(inspect_root if inspect_root is not None else here.parents[2],
                                   compare_stages=inspect_root is not None, **options)
     parent = work_parent if work_parent is not None else workspace
@@ -263,6 +273,9 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
         return result, None
     if result.get('windows_path_advice', {}).get('blocking'):
         return result, None
+    if aibi and result['pair'] == 'unavailable':
+        result['aibi_missing'] = True
+        return result, None
     if model_parsers:
         # Inspect the selected runtime before the connection interview. Never
         # load the candidate or a companion's migration module.
@@ -289,7 +302,6 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
             if any(not all(row) or row != hashes[0] for row in hashes):
                 result['profile_mismatch'] = True
                 return result, None
-            source, connections, guided, environment, intent = interview
             guidance, observed = module.migration_interview(source, connections, need, observed, route, overrides,
                                                            guided=guided, environment=environment, intent=intent)
             # Keep platform safeguards for every proposed read, even on a first
@@ -297,7 +309,8 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
             accounts = [key for key, step in guidance.get('operations', {}).items() if 'account' in step]
             need = tuple(dict.fromkeys([*need, *accounts]))
         result['task'] = module.check_task(result, parent, need, observed, route,
-                                           overrides=overrides, new_artifact=new_artifact,
+                                           overrides=overrides, new_artifact=new_artifact, draft=draft,
+                                           clarify_save=clarify_save,
                                            offer_methods=not (guidance and guidance.get('operations')))
     return result, guidance
 
@@ -428,7 +441,7 @@ def _guided_tour(answers):
                 navigation={'back': 'Back', 'restart': 'Start over', 'stop': 'Stop', 'own': own})
 
 
-BUILD_READS = ('omni-read', 'query', 'source-read', 'source-definition', 'source-sql', 'source-lineage')
+BUILD_READS = ('omni-read', 'omni-query', 'query', 'source-read', 'source-definition', 'source-sql', 'source-lineage')
 
 
 def build_checkpoint(entry, document):
@@ -453,12 +466,245 @@ def _drafts():
     return drafts
 
 
-def start(intent='welcome', *, continue_build=None, **options):
+_DRAFT_NEEDS = {'app-write': 'app', 'dashboard-write': 'dashboard'}
+_DRAFT_HELP = {
+    'profile': 'Check the private Omni user connection in setup, then resume this draft. Keep credentials out of chat.',
+    'verification': 'I couldn’t verify this action with Windows Hello. Keep working locally or retry on your signed-in desktop.',
+    'unavailable': 'I can’t save a draft from this connection yet. Your work stays here. '
+                   'We can check another approved connection or continue locally.',
+    'permission': 'I couldn’t confirm edit access for this document. Check the selected account with its owner.',
+    'conflict': 'There’s already a draft or the selected version changed. Review it with the owner before continuing.',
+    'changed': 'The saved work or destination changed. Review the current version before continuing.',
+    'review': 'This project needs a verified design choice. Keep the current version and review that choice with your lead.',
+    'recovered': 'The earlier draft was verified. Review it before making any further edits.',
+    'unknown': 'A previous attempt needs verification. Check its saved result before trying another change.',
+    'offline': 'Continue locally with the same work. Check access when you want to save a draft in Omni.',
+    'choose': 'Which connection should I check for this draft?',
+}
+
+
+def _draft_entry(result):
+    """Local discovery only. A route and an observed runner are never proof of access."""
+    setup = result.get('setup', {})
+    task = setup.get('task', {})
+    if (task.get('platform') != 'win32' or result.get('next_action') not in ('existing_workflow', 'resume_existing')
+            or result.get('intent') not in ('net-new', 'repair', 'resume') or result.get('coordinator') == 'dma'):
+        return result
+    keys = [key for key in task['operations'] if key in _DRAFT_NEEDS]
+    if not keys:
+        return result
+    result.update(authorizes_read=False, authorizes_write=False)
+    if any(k not in _DRAFT_NEEDS for k in task['operations']) or len(keys) != 1:
+        return dict(result, next_action='recover', message='Check one selected draft separately. Keep the other steps pending.')
+    key, = keys
+    hold = next((h for h in task['holds'] if h['step'] != key), None)
+    if hold:
+        return dict(result, next_action='recover', message=hold['recovery'])
+    if (setup['oaa']['status'] != 'ready' or setup.get('pair') == 'entry_mismatch'
+            or (Path(__file__).parents[1].name == NAMES['dma'] and setup['pair'] != 'compatible_entry')):
+        return dict(result, next_action='recover', message='Reopen this work with the matching reviewed Artifact Accelerator.')
+    operation = task['operations'][key]
+    route = operation['draft_route']
+    if operation['status'] == 'choose_save':
+        return dict(result, next_action='choose_save', message='Save a draft or publish?',
+                    choices=operation['choices'], surface=_DRAFT_NEEDS[key], selected_route=route)
+    reason = ('offline' if route == 'offline' else 'choose' if route == 'auto' else
+              'unavailable' if task['first_hold'] or not (operation.get('runner_observed') or operation.get('local_draft')) else None)
+    result.update(draft_step=dict(surface=_DRAFT_NEEDS[key], route=route, available=reason is None),
+                  next_action='recover_draft' if reason else 'check_draft_access',
+                  message=_DRAFT_HELP[reason] if reason else
+                  'May I check your edit access and the draft status in Omni? This won’t change anything.')
+    if operation.get('local_draft'):
+        result['draft_step']['delivery'] = 'artifact_accelerator'
+    if reason:
+        result['choices'] = (['Omni MCP', 'Omni CLI', 'Use my Omni API connection', 'Keep working locally'] if reason == 'choose'
+                             else ['Check again', 'Use my Omni API connection', 'Review connection choices', 'Show me how to edit in Omni',
+                                   'Keep working locally', 'Save and pause'])
+    return result
+
+
+def draft_access_step(entry, session, *, action, resume_sha256=None):
+    """An explicit consented read through the trusted session. No mutation or fallback."""
+    from hashlib import sha256
+    from secrets import token_hex
+
+    def hold(reason):
+        return dict(status='pending', reason=reason, message=_DRAFT_HELP[reason],
+                    choices=['Check again', 'Review connection choices', 'Show me how to edit in Omni',
+                             'Keep working locally', 'Save and pause'],
+                    authorizes_write=False, authorizes_read=False)
+
+    try:
+        step = entry['draft_step']
+        if step.get('action', action) != action:
+            return hold('changed')
+        setup = entry['setup']
+        request = dict(surface=step['surface'], route=step['route'], action=action, host=setup['host'],
+                       release_sha256=setup['oaa']['identity_sha256'], resume_sha256=resume_sha256,
+                       nonce=token_hex(32))
+        local = step.get('delivery') == 'artifact_accelerator' and step['route'] == 'api'
+        evidence = dict(local_draft=True) if local else dict(runner_observed=True)
+        if (entry['next_action'] != 'check_draft_access' or entry['authorizes_write'] is not False
+                or step['available'] is not True or step['surface'] not in ('app', 'dashboard')
+                or step['route'] not in ('mcp', 'cli', 'api') or action not in ('create', 'update')
+                or entry.get('authorizes_read') is not False or setup['oaa']['status'] != 'ready'
+                or setup['task']['platform'] != 'win32' or setup['task']['first_hold']
+                or setup['task']['operations'] != {step['surface'] + '-write': dict(
+                    route=step['route'], status='requires_verification', draft_route=step['route'], **evidence)}
+                or not re.fullmatch('[a-f0-9]{64}', request['release_sha256'])
+                or resume_sha256 is not None and not re.fullmatch('[a-f0-9]{64}', resume_sha256)):
+            return hold('unavailable')
+        binding = sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        reply = session.check_draft_access(dict(request))
+        if type(reply) is not dict or reply.get('binding_sha256') != binding:
+            return hold('unavailable')
+        if reply.get('status') in ('review', 'verification', 'profile'):
+            return hold(reply['status'])
+        pin = reply.get('resume_sha256')
+        if not isinstance(pin, str) or not re.fullmatch('[a-f0-9]{64}', pin):
+            return hold('unavailable')
+        if resume_sha256 and resume_sha256 != pin:
+            return hold('changed')
+        if reply.get('status') != 'checked':
+            reason = reply.get('status')
+            if reason in ('unknown', 'recovered', 'conflict'):
+                return dict(hold(reason), resume_sha256=pin,
+                            choices=['Review the draft', 'Keep working locally', 'Save and pause'])
+            return dict(hold(reason if reason in ('permission', 'review', 'changed') else 'unavailable'),
+                        resume_sha256=pin)
+        return dict(status='review_draft', resume_sha256=pin, authorizes_write=False, authorizes_read=False,
+                    message='Edit access checked. Review the exact draft change before approving it.')
+    except (Exception, KeyboardInterrupt):
+        return hold('unavailable')
+
+
+def draft_checkpoint(entry, document):
+    """Keep only private net-new interview answers in the original chat, never credentials or decisions to write."""
+    step = entry.get('draft_step', {})
+    if (entry.get('intent') != 'net-new' or entry.get('next_action') not in ('check_draft_access', 'recover_draft')
+            or entry.get('authorizes_write') is not False or entry.get('authorizes_read') is not False
+            or step.get('surface') not in ('app', 'dashboard') or step.get('action') not in ('create', 'update')):
+        raise SetupSelectionError('Keep the original saved project and use its own resume action.')
+    setup = entry['setup']
+    return dict(host=setup['host'], release=setup['oaa']['identity_sha256'], surface=step['surface'],
+                action=step['action'], route=step['route'], items=_drafts().build_items(document))
+
+
+def resume_draft(entry, checkpoint):
+    """Restore the same interview after fresh local discovery. Always pause before checking access."""
+    if type(checkpoint) is not dict or 'items' not in checkpoint:
+        raise SetupSelectionError('Recheck the original saved work and destination. Keep your answers in place.')
+    current = draft_checkpoint(entry, dict(items=checkpoint['items']))
+    saved_route = checkpoint.get('route')
+    if dict(checkpoint, route=current['route']) != current:
+        raise SetupSelectionError('Recheck the original saved work and destination. Keep your answers in place.')
+    resumed = dict(entry, build_context=dict(items=current['items']), authorizes_read=False, authorizes_write=False)
+    if saved_route not in ('auto', current['route']):
+        return dict(resumed, next_action='recover_draft', draft_step=dict(entry['draft_step'], available=False),
+                    message='The draft connection changed. Which connection should I check for this draft?',
+                    choices=['Review connection choices', 'Keep working locally', 'Save and pause'])
+    return resumed
+
+
+def start(intent='welcome', *, continue_build=None, draft=None, **options):
+    """Check just the requested draft operation before starting connected work."""
+    if draft is None:
+        return _query_entry(_start_work(intent, continue_build=continue_build, **options))
+    if (draft not in ('create-app', 'update-app', 'create-dashboard', 'update-dashboard')
+            or intent not in ('net-new', 'repair', 'resume') or options.get('focus') == 'models'
+            or continue_build is not None or any(options.get(k) for k in
+                ('save_only', 'resume_request', 'check_branch', 'review_branches', 'model_parsers'))):
+        raise SetupSelectionError('Check one draft in its existing project separately.')
+    action, surface = draft.split('-')
+    # A host may carry the original write need through the user's draft choice.
+    if options.get('need') and list(options['need']) != [surface + '-write']:
+        raise SetupSelectionError('Check only the selected draft in its existing project.')
+    result = _start_work(intent, **dict(options, focus=None if intent == 'resume' else 'artifacts',
+                                        need=[surface + '-write'], draft=True))
+    if 'draft_step' in result:
+        result['draft_step']['action'] = action
+    return result
+
+
+def _query_entry(entry):
+    """Separate ordinary connector reads from development-branch validation."""
+    task = entry.get('setup', {}).get('task', {})
+    operations = task.get('operations', {})
+    if (task.get('platform') == 'win32' and entry.get('intent') == 'net-new'
+            and entry.get('next_action') == 'recover' and 'build_retry' in entry
+            and entry.get('coordinator') != 'dma' and set(operations) == {'query'}
+            and (task.get('first_hold') or {}).get('step') == 'query'
+            and operations['query']['status'] == 'runner_required' and task['route'] != 'offline'
+            and operations['query']['route'] in ('mcp', 'api', 'cli')):
+        # Old callers may have supplied an ambiguous query. Never relabel a
+        # pending branch check or carry its access into a different operation.
+        entry['build_retry']['scope']['clarify_query'] = True
+        return dict(entry, message='Do you want to read published data or check a model change?',
+                    choices=['Read published data', 'Check a model change', 'Keep working locally'])
+    if (set(operations) != {'omni-query'} or entry.get('next_action') not in
+            ('verify_build_access', 'existing_workflow')):
+        return entry
+    step = operations['omni-query']
+    entry.update(authorizes_read=False, authorizes_write=False)
+    if task['first_hold']:
+        return dict(entry, next_action='recover', message=task['first_hold']['recovery'],
+                    choices=step.get('choices', []) if task['first_hold']['step'] == 'omni-query' else [])
+    return dict(entry, next_action='verify_connector_query',
+                message='Confirm the selected account and read scope for this question on the published model.')
+
+
+def connector_query_step(entry, connector, scope):
+    """One bounded semantic read through an existing trusted connector.
+
+    Like the other read adapters, the connector owns live identity, scope,
+    consent and result data. No provider, approvals or SQL come from stdin.
+    """
+    from copy import deepcopy
+    from hashlib import sha256
+    from secrets import token_hex
+
+    pending = dict(status='pending', authorizes_read=False, authorizes_write=False,
+                   message='Check the selected account and query permissions, or keep working locally.')
+    try:
+        setup = entry['setup']
+        task = setup['task']
+        step = task['operations']['omni-query']
+        route = step['route']
+        if (entry['next_action'] != 'verify_connector_query' or entry.get('authorizes_read') is not False
+                or entry.get('authorizes_write') is not False or task['holds'] or task['first_hold']
+                or set(task['operations']) != {'omni-query'} or step['status'] != 'requires_verification'
+                or route not in ('mcp', 'cli', 'api') or setup['host'] not in ('codex', 'claude_code', 'cursor')
+                or task['platform'] == 'win32' and route == 'cli' and step.get('runner_observed') is not True):
+            return pending
+        identifiers = ('organization', 'account', 'model', 'topic')
+        if (type(scope) is not dict or set(scope) != {*identifiers, 'fields', 'limit'}
+                or type(scope['limit']) is not int or not 1 <= scope['limit'] <= 1000
+                or type(scope['fields']) is not list or not 1 <= len(scope['fields']) <= 100
+                or any(type(v) is not str or not re.fullmatch(r'[\w.-]{1,160}', v)
+                       for v in [*(scope[k] for k in identifiers), *scope['fields']])):
+            return pending
+        request = dict(operation='omni-query', route=route, host=setup['host'], read_only=True,
+                       published_only=True, scope=deepcopy(scope), nonce=token_hex(32))
+        binding = sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        if connector.authorize_read(deepcopy(request)) is not True:
+            return pending
+        receipt = connector.read_query(request)
+        if (type(receipt) is dict and receipt.get('request_sha256') == binding
+                and receipt.get('complete') is True and receipt.get('published_only') is True
+                and type(receipt.get('row_count')) is int and 0 <= receipt['row_count'] <= scope['limit']):
+            return dict(status='read_complete', authorizes_read=False, authorizes_write=False,
+                        row_count=receipt['row_count'])
+    except Exception:
+        pass  # Private connector errors must not reach chat or trigger another read.
+    return pending
+
+
+def _start_work(intent='welcome', *, continue_build=None, **options):
     """Continue an interrupted build only in the original host's explicit net-new flow."""
     if intent != 'net-new' or options.get('save_only'):
         if continue_build is not None:
             raise SetupSelectionError('Continue a new build separately from other work.')
-        return _start(intent, **options)
+        return _draft_entry(_start(intent, **options))
 
     # The host retains the private answers in chat. Carry only the operation and
     # release constraints through setup. Never inherit observations or access.
@@ -469,7 +715,7 @@ def start(intent='welcome', *, continue_build=None, **options):
             or set(continue_build) != {'retry', 'items'} or type(continue_build['retry']) is not dict
             or any(key not in BUILD_READS for key in needs)):
         raise SetupSelectionError('Use the original build conversation and its pending read only.')
-    result = _start(intent, **options)
+    result = _draft_entry(_start(intent, **options))
     setup = result.get('setup', {})
     routes = setup.pop('build_routes', {})
     if not discovery and continue_build is None and result['next_action'] != 'recover':
@@ -538,10 +784,21 @@ def _build_retry(result, scope, required, continue_build):
         previous = continue_build['retry']
         saved = previous.get('scope')
         if type(saved) is dict and type(saved.get('routes')) is dict:
+            saved = dict(saved)
             routes = dict(saved['routes'])
-            for key in ('omni-read', 'query'):
+            win = setup.get('task', {}).get('platform') == 'win32'
+            if (win and saved.get('clarify_query') is True and saved.get('focus') != 'models'
+                    and saved.get('needs') == ['query'] and set(routes) == {'query'}):
+                # Only an ambiguous net-new question can become a published read.
+                # A fresh capability check and operation-specific consent still apply.
+                saved.pop('clarify_query')
+                if scope['needs'] == ['omni-query'] and scope['routes'].get('omni-query') in ('mcp', 'cli', 'api'):
+                    saved['needs'] = ['omni-query']
+                    routes = {'omni-query': routes['query']}
+            for key in ('omni-read', 'omni-query', 'query'):
                 selection = scope['routes'].get(key)
-                if routes.get(key) == 'auto' and selection in ('mcp', 'cli'):
+                allow_api = key == 'omni-query' or (win and key == 'omni-read')
+                if routes.get(key) == 'auto' and (selection in ('mcp', 'cli') or allow_api and selection == 'api'):
                     routes[key] = selection
             saved = dict(saved, routes=routes)
         if (set(previous) != {'scope', 'pins'} or saved != scope
@@ -573,7 +830,7 @@ def _start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
           saved_work=False, source=None, source_route=None, omni_route=None, operation_route=(),
           connections=None, environment='auto', tour_choices=(), refactor_next=None,
           report_needed=False, save_only=False, resume_request=None, check_branch=False,
-          review_branches=False, model_parsers=False, **options):
+          review_branches=False, model_parsers=False, draft=False, **options):
     """Return the next host instruction without opening a project or contacting a service."""
     if intent not in INTENTS or focus not in (None, 'models', 'artifacts'):
         raise ValueError('Unknown work choice.')
@@ -640,7 +897,8 @@ def _start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         setup, guidance = _setup(options, workspace, inspect_root, work_parent, need, observed, route,
                                  manifest=manifest, source_route=source_route, omni_route=omni_route,
                                  operation_route=operation_route, interview=interview, required=required,
-                                 new_artifact=new_artifact, model_parsers=model_parsers,
+                                 new_artifact=new_artifact, model_parsers=model_parsers, draft=draft,
+                                 clarify_save=intent in ('net-new', 'repair', 'resume') and focus != 'models',
                                  build=intent == 'net-new' and not save_only)
     except OSError as exc:
         # The path to the verifier or release manifest itself may be unavailable.
@@ -743,7 +1001,7 @@ def _start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         return dict(result, next_action='recover', pending_setup=list(NAMES),
                     message='These copies have missing or different connection guides. Open the matching '
                             'accelerator folders together. I’ll keep your saved work and can plan offline.')
-    if paired and setup['pair'] == 'entry_mismatch':
+    if paired and (setup['pair'] == 'entry_mismatch' or setup.get('aibi_missing')):
         return dict(result, next_action='recover', pending_setup=list(NAMES),
                     message='Select matching copies of both accelerators. Keep local edits and the original project intact.')
 
@@ -762,9 +1020,17 @@ def _start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
             return dict(result, next_action='recover', coordinator=owner, message=hold['recovery'])
         return dict(result, next_action='existing_workflow',
                     coordinator=owner, message='Keep the existing build or focused repair workflow. Use the stated goal.')
-    # The entry location never selects the owner. These are new runs only.
+    # Established workflows still route new work by the requested outcome.
     # Existing projects, explicit owner decisions and continuations use their native resume path.
     owner = {'models': 'dma', 'artifacts': 'oaa'}.get(focus, 'oaa' if intent == 'migration' else 'dma')
+    if guidance and guidance.get('offline_only'):
+        # This assessment stays with its initiating host, even if the other entry resumes it.
+        starter = next((key for key in NAMES if NAMES[key] == Path(__file__).parents[1].name), None)
+        if not starter:
+            raise SetupSelectionError('Use the verified accelerator entry for this assessment.')
+        if focus and guidance.get('coordinator', owner) != owner:
+            raise SetupSelectionError('Keep the original coordinator and reconcile the requested scope first.')
+        owner = guidance.get('coordinator', owner if focus else starter)
     review = assessment(intent, owner, scope=focus)
     unavailable = [key for key in review['actions'] if key not in ready]
     review['instructions'] = {
@@ -773,6 +1039,13 @@ def _start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
         for key in ready
     }
     review['pending_evidence'] = list(review['actions'])
+    if guidance and guidance.get('offline_only'):
+        review['authorizes_read'] = False
+        review['actions'] = {
+            'oaa': 'Wait for confirmed scope and a supplied draft. Inventory its pages and dependencies offline.',
+            'dma': 'Wait for the confirmed selection. Assess only its supplied model and access evidence offline.'}
+        guide = guidance.get('pilot', {}).get('guide', 'references/source-catalog.md')
+        review['instructions'] = {k: str(Path(setup[k]['root']) / NAMES[k] / guide) for k in ready}
     if focus == 'models':
         review['actions']['oaa'] += ' Review existing consumers only. Do not start artifact production.'
     elif focus == 'artifacts':
@@ -788,6 +1061,8 @@ def _start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                    if intent == 'refactor' else copy_help(owner))
     elif guidance is not None:
         result['interview'] = guidance
+        if guidance.get('offline_only'):
+            result['authorizes_read'] = False
         message = guidance['message']
         # Optional prompts do not replace the required workflow step or a setup recovery.
         config = guidance.get('configuration', {})
@@ -1026,6 +1301,35 @@ def diagnostic(result):
     return report
 
 
+def local_draft_step(entry, request):
+    """Run a single explicit draft request only in this verified artifact checkout."""
+    return next(_local_draft_steps(entry, request))
+
+
+def _local_draft_steps(entry, request, stream=None):
+    """Keep any scoped read decision inside a single foreground artifact process."""
+    step = entry.get('draft_step', {})
+    if (entry.get('next_action') != 'check_draft_access' or step.get('delivery') != 'artifact_accelerator'
+            or step.get('route') != 'api' or sys.platform != 'win32'):
+        yield dict(status='pending', authorizes_write=False, message=_DRAFT_HELP['unavailable'])
+        return
+    if Path(__file__).parents[1].name != NAMES['oaa']:
+        yield dict(status='pending', authorizes_write=False, next_action='artifact_accelerator',
+                   message='Continue this draft in the matching Artifact Accelerator with the same project and choices.')
+        return
+    try:
+        file = Path(__file__).resolve().parents[2] / 'omni-bi-engineer/scripts/windows_draft_host.py'
+        spec = importlib.util.spec_from_file_location('_start_local_draft', file)
+        host = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(host)
+        if stream is None:
+            yield host.local_step(entry, request)
+        else:
+            yield from host.local_session(entry, stream)
+    except (Exception, KeyboardInterrupt):
+        yield dict(status='pending', authorizes_write=False, message=_DRAFT_HELP['unknown'])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--intent', choices=INTENTS, default='welcome')
@@ -1060,6 +1364,12 @@ def main(argv=None):
     for side in ('source', 'omni'):
         parser.add_argument('--' + side + '-route', choices=('auto', 'mcp', 'cli', 'api', 'offline'))
     parser.add_argument('--operation-route', action='append', default=[], help='Override one OPERATION=ROUTE')
+    parser.add_argument('--draft-request-stdin', action='store_true',
+                        help='One selected Windows draft step. Requires separate interactive verification.')
+    parser.add_argument('--draft-session-stdin', action='store_true',
+                        help='One interactive Windows draft task. Send one private JSON line per turn.')
+    parser.add_argument('--draft', choices=('create-app', 'update-app', 'create-dashboard', 'update-dashboard'),
+                        help='Check setup for one draft in an existing Omni document without reading or writing it.')
     parser.add_argument('--need', action='append', default=[], help='One requested operation per flag, in order')
     parser.add_argument('--observed', action='append', default=[], help='One host-observed route:operation. Advisory only.')
     parser.add_argument('--inspect-root', type=Path, help='Inspect an existing skills directory as data only')
@@ -1074,14 +1384,19 @@ def main(argv=None):
         stdin = args.pop('connections_stdin')
         resume = args.pop('resume_stdin')
         build = args.pop('continue_build_stdin')
-        if resume or build:
+        local = args.pop('draft_request_stdin')
+        session = args.pop('draft_session_stdin')
+        if (local or session) and (not args['draft'] or args['route'] != 'api' or stdin or redacted
+                                   or resume or build or (local and session)):
+            raise SetupSelectionError('Use one draft with the selected API connection and no other request.')
+        if resume or build or local:
             if stdin or redacted or resume and build:
                 raise SetupSelectionError('Keep private interview answers separate from setup exports and connections.')
             if build and args['intent'] != 'net-new':
                 raise SetupSelectionError('Continue the original new build only.')
             if resume and args['intent'] != 'resume':
                 raise SetupSelectionError('Use named resume on its own without connections or diagnostics.')
-            limit = 65536 if build else 4096
+            limit = 65536 if build or local else 4096
             raw = sys.stdin.buffer.read(limit + 1)
             if len(raw) > limit:
                 raise SetupSelectionError('Shorten the build context.' if build else 'Use a short saved name.')
@@ -1092,7 +1407,8 @@ def main(argv=None):
             request = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique)
             if type(request) is not dict:
                 raise SetupSelectionError('Supply one interview request.')
-            args['continue_build' if build else 'resume_request'] = request
+            if not local:
+                args['continue_build' if build else 'resume_request'] = request
         if stdin and args['save_only']:
             raise SetupSelectionError('Keep a saved interview offline, without connection details.')
         if stdin and not args['tour_choices'] and args['intent'] in MIGRATIONS and args['source']:
@@ -1101,6 +1417,12 @@ def main(argv=None):
                 raise SetupSelectionError('Use a smaller nonsecret account summary.')
             args['connections'] = json.loads(raw.decode('utf-8-sig'))
         result = start(**args)
+        if session and result.get('next_action') == 'check_draft_access':
+            for reply in _local_draft_steps(result, None, sys.stdin.buffer):
+                print(json.dumps(reply, allow_nan=False), flush=True)
+            return 0
+        if local and result.get('next_action') == 'check_draft_access':
+            result = local_draft_step(result, request)
         if redacted:
             result = diagnostic(result)
     except (OSError, ValueError, ImportError, SyntaxError, RecursionError) as error:

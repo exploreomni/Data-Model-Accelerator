@@ -72,11 +72,13 @@ This is a **template**, not an operational account or signing configuration:
       "base_url": "https://example.snowflakecomputing.com",
       "role": "MODELER",
       "compute": "TEST_WH",
-      "auth_env": {"token": "SNOWFLAKE_TOKEN"}
+      "auth_env": {"token": "<APPROVED_ENV_NAME>"}
     }
   }
 }
 ```
+
+Replace `<APPROVED_ENV_NAME>` with the name of the environment variable supplied by the runner. Never put its value in the policy.
 
 The runner administrator supplies `DMA_JOURNAL_KEY` from its secret store (at least 32 bytes) and vendor credentials through the referenced environment names. Policy public keys are raw Ed25519 keys encoded as Base64; issuer IDs must have distinct keys. Private signing keys never belong in the candidate, policy, review ZIP or runner artifacts. `revoked_ids` and expiry constrain attestations; changing any policy content invalidates an existing plan's policy binding. Complete or recover outstanding runs under their original policy before rotating that policy. The coordinator does not migrate execution records to new trust or change simulated records into live evidence.
 
@@ -202,7 +204,7 @@ All rows are implemented request/receipt contracts with local fixtures, **not li
 | `dataform` | `project`, `location`, `repository`, `service_account`; optional `included_tags`; HTTP token | Compile exact commit, then invoke its exact compilation-result resource. No assumed idempotent create retry. [Dataform invocation API](https://cloud.google.com/dataform/reference/rest/v1/projects.locations.repositories.workflowInvocations) |
 | `redshift_sql` | `region`; exactly one of `cluster_identifier`/`workgroup_name`; optional `db_user` or `secret_arn`; `aws` | Data API statement UUIDs and client tokens; serverless identity derives from IAM. Token retention is bounded, not indefinite replay protection. [Redshift Data API](https://docs.aws.amazon.com/redshift/latest/mgmt/data-api.html) |
 | `clickhouse_sql` | `base_url`; database namespace; `auth_env.password`, username=`identity`; HTTP | Inspect full response and exact query ID; HTTP 200 alone is insufficient. Query-log follow-up covers the connected node only. [ClickHouse HTTP](https://clickhouse.com/docs/interfaces/http) |
-| `motherduck_sql` | Database namespace; `auth_env:{"token":"motherduck_token"}`; `duckdb` | Connect explicitly to `md:DATABASE`; observe current database in the same client connection. No durable remote job receipt is claimed. [MotherDuck connection](https://motherduck.com/docs/getting-started/connect-query-from-python/installation/) |
+| `motherduck_sql` | Database namespace and `duckdb`. Set `auth_env.token` to the environment variable name `motherduck_token`. | Connect explicitly to `md:DATABASE` and check the current database in the same client connection. No durable remote job receipt is claimed. [MotherDuck connection](https://motherduck.com/docs/getting-started/connect-query-from-python/installation/) |
 
 ## Static quality prerequisite
 

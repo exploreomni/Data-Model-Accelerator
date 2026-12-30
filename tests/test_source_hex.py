@@ -23,7 +23,8 @@ PYTHON = '019ca33f-6110-5123-8c28-0b8fbb312f3f'
 
 
 def fixture():
-    return {str(p.relative_to(FIXTURE)): p.read_text() for p in sorted(FIXTURE.rglob('*')) if p.is_file()}
+    return {p.relative_to(FIXTURE).as_posix(): p.read_text(encoding='utf-8')
+            for p in sorted(FIXTURE.rglob('*')) if p.is_file()}
 
 
 def modify(files, path, update):

@@ -1,5 +1,6 @@
 """Focused transport, recovery and receipt tests; no live network calls."""
 import copy
+import secrets
 from contextlib import closing
 from email.message import Message
 import io
@@ -33,7 +34,8 @@ class NativeTransportTests(unittest.TestCase):
         import api_setup
         import omni_dashboard_native as drafts
         origin = 'https://demo.omniapp.co'
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'OMNI_API_TOKEN': 'ambient'}):
+        ambient = secrets.token_hex(12)
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'OMNI_API_TOKEN': ambient}):
             root = Path(folder).resolve() / 'isolated'
             with patch.object(api_setup, '_directory', return_value=root):
                 with patch.object(api_setup, '_local'):
@@ -43,12 +45,13 @@ class NativeTransportTests(unittest.TestCase):
                 path = root / 'omni-retail.env'
                 template = path.read_bytes()
                 for client in (native.HTTPSOmniTransport, drafts.HTTPSOmniDraftTransport):
-                    path.write_bytes(template.replace(b'TOKEN=', b'TOKEN=fixture-first'))
+                    initial, updated = secrets.token_hex(12), secrets.token_hex(12)
+                    path.write_bytes(template.replace(b'TOKEN=', b'TOKEN=' + initial.encode()))
                     first = client(origin, api_profile='retail')
-                    path.write_bytes(template.replace(b'TOKEN=', b'TOKEN=fixture-second'))
-                    self.assertEqual(first._token, 'fixture-first')
-                    self.assertEqual(client(origin, api_profile='retail')._token, 'fixture-second')
-                    self.assertEqual(client(origin)._token, 'ambient')
+                    path.write_bytes(template.replace(b'TOKEN=', b'TOKEN=' + updated.encode()))
+                    self.assertEqual(first._token, initial)
+                    self.assertEqual(client(origin, api_profile='retail')._token, updated)
+                    self.assertEqual(client(origin)._token, ambient)
                     with self.assertRaisesRegex(ValueError, 'origin_mismatch'):
                         client('https://different.omniapp.co', api_profile='retail')
 
@@ -81,7 +84,8 @@ class NativeTransportTests(unittest.TestCase):
     def test_actual_http_408_retains_bounded_resume_body(self):
         headers = Message(); headers['Content-Type'] = 'application/json'
         data = b'{"remaining_job_ids":["a0000000-0000-4000-8000-000000000001"]}'
-        with patch.dict(os.environ, {'OMNI_API_TOKEN': 'synthetic-unit-token'}):
+        marker = secrets.token_hex(12)
+        with patch.dict(os.environ, {'OMNI_API_TOKEN': marker}):
             transport = native.HTTPSOmniTransport('https://synthetic-unit.omniapp.co')
         error = HTTPError('https://synthetic-unit.omniapp.co/api/v1/query/run', 408, 'sensitive-provider-text', headers, io.BytesIO(data))
         with patch.object(transport._opener, 'open', side_effect=error):
@@ -89,7 +93,8 @@ class NativeTransportTests(unittest.TestCase):
         self.assertEqual((reply.status, reply.body, reply.content_type), (408, data, 'application/json'))
 
     def test_http_errors_do_not_echo_provider_body_or_allow_redirects(self):
-        with patch.dict(os.environ, {'OMNI_API_TOKEN': 'synthetic-unit-token'}):
+        marker = secrets.token_hex(12)
+        with patch.dict(os.environ, {'OMNI_API_TOKEN': marker}):
             transport = native.HTTPSOmniTransport('https://synthetic-unit.omniapp.co')
         error = HTTPError('https://synthetic-unit.omniapp.co/api/v1/models', 401, 'sensitive-provider-text', Message(), io.BytesIO(b'sensitive-provider-body'))
         with patch.object(transport._opener, 'open', side_effect=error):
@@ -105,7 +110,8 @@ class NativeTransportTests(unittest.TestCase):
                     'https://user@synthetic.omniapp.co', 'https://127.0.0.1'):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 native.HTTPSOmniTransport(url)
-        with patch.dict(os.environ, {'OMNI_API_TOKEN': 'synthetic-unit-token'}):
+        marker = secrets.token_hex(12)
+        with patch.dict(os.environ, {'OMNI_API_TOKEN': marker}):
             transport = native.HTTPSOmniTransport('https://synthetic-unit.omniapp.co')
         with self.assertRaises(ValueError):
             transport.request('PATCH', '/api/v2/documents/example')

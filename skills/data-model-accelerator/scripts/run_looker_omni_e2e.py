@@ -387,7 +387,7 @@ def run(case, output):
             '-- Each statement must return violations = 0. Native execution remains unverified.\n\n' +
             ';\n\n'.join(assertions) + ';\n', encoding='utf-8', newline='\n')
         write_json(output / 'gold-rows.json', fact_rows(connection))
-        report['artifact_hashes'] = {str(p.relative_to(case)):sha(p) for folder in ('input','target','expected')
+        report['artifact_hashes'] = {p.relative_to(case).as_posix():sha(p) for folder in ('input','target','expected')
                                    for p in (case/folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts}
         report['dialect_adapter'] = 'Snowflake SQLGlot -> DuckDB, strict unsupported errors; one explicit TO_CHAR timestamp format -> STRFTIME adapter.'
         boundaries.extend([
