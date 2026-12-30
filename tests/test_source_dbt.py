@@ -3,6 +3,7 @@ import builtins
 import hashlib
 import importlib.util
 import json
+import secrets
 from pathlib import Path
 import sys
 import unittest
@@ -291,11 +292,12 @@ class PreservationAndSafetyTests(unittest.TestCase):
 
     def test_seed_rows_and_profile_credentials_are_not_copied_into_report(self):
         csv = 'id,email\n1,secret@example.invalid\n'
-        result = checked({'repo/seeds/a.csv': csv, 'profiles.yml': 'password: do-not-copy-secret\n',
+        marker = secrets.token_hex(12)
+        result = checked({'repo/seeds/a.csv': csv, 'profiles.yml': f'password: {marker}\n',
                           'partial_parse.msgpack': 'opaque'})
         serialized = json.dumps(result)
         self.assertNotIn('secret@example.invalid', serialized)
-        self.assertNotIn('do-not-copy-secret', serialized)
+        self.assertNotIn(marker, serialized)
         self.assertEqual(result['source_files'][2]['sha256'], hashlib.sha256(csv.encode()).hexdigest())
         self.assertIn('dbt.seed_data_uninterpreted', codes(result))
         self.assertIn('dbt.profiles_unsupported', codes(result))

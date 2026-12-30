@@ -318,10 +318,10 @@ def _markdown_links(content):
     for line in source.splitlines():
         marker = re.match(r'^ {0,3}(`{3,}|~{3,})', line)
         if marker:
-            token = marker.group(1)
+            delimiter = marker.group(1)
             if fence is None:
-                fence = token
-            elif token[0] == fence[0] and len(token) >= len(fence):
+                fence = delimiter
+            elif delimiter[0] == fence[0] and len(delimiter) >= len(fence):
                 fence = None
             lines.append(''); continue
         lines.append('' if fence or line.startswith(('    ', '\t')) else line)

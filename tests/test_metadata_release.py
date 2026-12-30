@@ -16,8 +16,13 @@ from deployment_adapters import validate_target
 from metadata_release import target_binding, candidate_binding, CHECKS
 from metadata_contract import build_contract
 from plan_warehouse_metadata import plan_metadata
+from test_deployment_adapters import auth_reference
 from test_warehouse_metadata_plan import observation
 from test_metadata_contract import dictionary, configuration
+
+
+# The adapter requires an environment variable name only.
+WAREHOUSE_ENV = 'DMA_TEST_SNOWFLAKE_TOKEN'
 
 
 @unittest.skipUnless(fixtures.Ed25519PrivateKey, 'Optional deployment cryptography unavailable')
@@ -37,7 +42,7 @@ class MetadataReleaseTests(unittest.TestCase):
         self.policy['destinations']['metadata'] = {'adapter':'snowflake_sql', 'framework':'native_sql', 'warehouse':'snowflake',
             'environment':'development', 'namespace':{'database':'TEST_DB','schema':'GOLD'},
             'identity':'synthetic-service','runtime_version':'synthetic-1','base_url':'https://fixture.snowflakecomputing.com',
-            'role':'FIXTURE_ROLE','compute':'FIXTURE_WH','auth_env':{'token':'DMA_TEST_SNOWFLAKE_TOKEN'},
+            'role':'FIXTURE_ROLE','compute':'FIXTURE_WH','auth_env':auth_reference(WAREHOUSE_ENV),
             'physical_destination':'snowflake:synthetic-org:fixture'}
         self.write_policy()
         config = configuration(); target = validate_target(self.policy['destinations']['metadata'])

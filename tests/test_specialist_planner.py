@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import secrets
 from pathlib import Path
 import shutil
 import subprocess
@@ -250,8 +251,9 @@ class SpecialistPlannerTests(unittest.TestCase):
 
     def test_credentials_dependencies_and_symlinks_are_not_read(self):
         self.write("query.sql", "select 1")
+        marker = secrets.token_hex(12)
         self.write(".env", "NEVER_DISCLOSE=top-secret-sentinel")
-        self.write("profiles.yml", "password: top-secret-sentinel")
+        self.write("profiles.yml", f'password: {marker}')
         self.write("service-account.json", '{"private_key":"top-secret-sentinel"}')
         self.write("node_modules/private/query.sql", "top-secret-sentinel")
         external = self.base / "external"
@@ -263,6 +265,7 @@ class SpecialistPlannerTests(unittest.TestCase):
         self.assertEqual([a["path"] for a in inventory["assets"]], ["query.sql"])
         self.assertEqual(len(inventory["exclusions"]), 6)
         serialized = "".join(p.read_text() for p in output.rglob("*") if p.is_file())
+        self.assertNotIn(marker, serialized)
         self.assertNotIn("top-secret-sentinel", serialized)
         self.assertEqual(plan["coverage"]["read_bytes"], len("select 1"))
 

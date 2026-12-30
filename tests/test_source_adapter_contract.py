@@ -4,7 +4,7 @@ import copy
 import contextlib
 import io
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import sys
 import tempfile
 import unittest
@@ -20,6 +20,30 @@ from run_source_adapter import collect
 
 
 class ContractTests(unittest.TestCase):
+    def test_nested_source_evidence_is_portable_between_windows_and_posix(self):
+        import hex_source
+        import powerbi_source
+        import tableau_source
+
+        class WindowsRelativePath(type(Path())):
+            def relative_to(self, *args, **kwargs):
+                return PureWindowsPath(super().relative_to(*args, **kwargs))
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'nested' / 'orders.csv'
+            source.parent.mkdir()
+            source.write_bytes(b'orders\n12\n')
+            # File inventory is independent of optional vendor schema validation.
+            with patch.object(hex_source, '_schema_validator', return_value=None), \
+                    patch.object(powerbi_source, 'schema_registry', side_effect=ImportError):
+                for module in (hex_source, tableau_source, powerbi_source):
+                    with self.subTest(source=module.__name__):
+                        native = module.inspect_repo(directory)['assets']
+                        with patch.object(module, 'Path', WindowsRelativePath):
+                            simulated = module.inspect_repo(directory)['assets']
+                        self.assertEqual(native, simulated)
+                        self.assertEqual([item['path'] for item in simulated], ['nested/orders.csv'])
+
     def test_duplicate_json_and_nonfinite_rejected(self):
         for text in ('{"id":1,"id":2}', '{"value":NaN}', '{"value":Infinity}'):
             with self.assertRaises(ValueError):

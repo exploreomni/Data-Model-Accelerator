@@ -276,12 +276,12 @@ def component_versions():
     classified = {path for paths in COMPONENT_FILES.values() for path in paths}
     # Unknown impact (parser, generator, security policy or prompt changes) is
     # conservative. Explicit presentation-only files stay in packaging's pin.
-    remaining = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+    remaining = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                  for folder in ('scripts', 'references', 'agents', 'assets')
                  for p in (root / folder).rglob('*')
                  if p.is_file() and not p.is_symlink() and '__pycache__' not in p.parts
                  and p.suffix != '.pyc' and p.name != '.DS_Store'
-                 and str(p.relative_to(root)) not in classified}
+                 and p.relative_to(root).as_posix() not in classified}
     remaining['SKILL.md'] = hashlib.sha256((root / 'SKILL.md').read_bytes()).hexdigest()
     result['workflow'] = hash_json({'core': result['workflow'], 'unclassified': remaining})
     for stage, suffix in zip(STAGES, ('design', 'implement', 'semantic', 'validate', 'package', 'deploy')):

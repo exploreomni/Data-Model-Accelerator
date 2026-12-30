@@ -10,10 +10,14 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'skills/data-model-accelerator/scripts'))
 import deployment_adapters as adapters
-from test_deployment_adapters import target as existing_target
+from test_deployment_adapters import auth_reference, target as existing_target
 
 STATEMENT = '01ee48eb-5124-1922-bb90-f98c82f024fe'
 OTHER_STATEMENT = '01ee48eb-5124-1922-bb90-f98c82f024ff'
+
+
+# The adapter requires an environment variable name only.
+WAREHOUSE_ENV = 'DATABRICKS_TOKEN'
 
 
 def target():
@@ -21,7 +25,7 @@ def target():
             'environment': 'test', 'namespace': {'catalog': 'analytics', 'schema': 'gold'},
             'identity': 'synthetic-service-principal', 'runtime_version': 'qualified-synthetic-runtime',
             'base_url': 'https://example.cloud.databricks.com', 'warehouse_id': 'abcdef0123456789',
-            'auth_env': {'token': 'DATABRICKS_TOKEN'}}
+            'auth_env': auth_reference(WAREHOUSE_ENV)}
 
 
 def artifact(content='COMMENT ON TABLE `analytics`.`gold`.`orders` IS \'Reviewed\';', role='model_sql', name='statement.sql'):
@@ -77,7 +81,7 @@ class DatabricksMetadataAdapterTests(unittest.TestCase):
         self.assertEqual(operation['url'], 'https://example.cloud.databricks.com/api/2.0/sql/statements')
         self.assertEqual(operation['body'], {'statement': content, 'warehouse_id': 'abcdef0123456789',
                           'catalog': 'analytics', 'schema': 'gold', 'disposition': 'INLINE', 'format': 'JSON_ARRAY', 'wait_timeout': '0s'})
-        self.assertEqual(operation['auth'], {'scheme': 'bearer', 'env': 'DATABRICKS_TOKEN'})
+        self.assertEqual(operation['auth'], {'scheme': 'bearer', 'env': WAREHOUSE_ENV})
         self.assertNotIn('row_limit', operation['body'])
         self.assertNotIn('idempotency_token', operation['body'])
         self.assertIn('never', operation['resubmission_policy'])

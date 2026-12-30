@@ -67,7 +67,7 @@ def catalogue(root, warehouse, tables):
             export = [{'name':t['name'], 'columns':t['columns'], 'status':t['status']} for t in scoped]
             path=js(root,'exports/'+s+'-'+component+'.json',{'origin':'synthetic','records':export})
             cat['extractions'].append({'extraction_id':s+'-'+component,'scope_id':s,'component':component,'status':'complete',
-                'artifact_path':str(path.relative_to(root)),'sha256':sha(path.read_bytes()),'query_id':None,'pagination_complete':True})
+                'artifact_path':path.relative_to(root).as_posix(),'sha256':sha(path.read_bytes()),'query_id':None,'pagination_complete':True})
         for t in scoped:
             cat['objects'].append({'object_id':s+'.'+t['name'],'scope_id':s,'identity':{'catalog':catname,'schema':s,'name':t['name']},
                 'object_type':'TABLE','columns':[{'path':[n],'data_type':typ,'nullable':None} for n,typ in t['columns'].items()],

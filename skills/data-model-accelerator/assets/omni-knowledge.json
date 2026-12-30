@@ -1640,7 +1640,7 @@
     "migration_wave": {
       "description": "Scoped migration-wave planning, readback and adapter protocol; simulated host qualification.",
       "path": "scripts/omni_migration_wave.py",
-      "sha256": "a73b6e7fa7bab75f3468477453b056ea939b08fe769191ec35f3b837591da88e"
+      "sha256": "8468a3e35b0fc555dca849fe33d6d92ed67849f9f7cdcf835f65646404d29403"
     },
     "modeler": {
       "description": "Pinned presanitized task callback and installation comparison; no SDK adapter or external-host qualification.",

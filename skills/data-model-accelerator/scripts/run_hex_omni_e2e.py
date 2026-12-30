@@ -253,7 +253,7 @@ def run(case,output):
         report['fatal_error']=type(error).__name__+': '+str(error)
     finally:
         report['finished_at']=datetime.now(timezone.utc).isoformat()
-        report['case_hashes']={str(p.relative_to(case)):h.sha(p) for p in sorted(case.rglob('*')) if p.is_file() and '__pycache__' not in p.parts and p.suffix!='.pyc'}
+        report['case_hashes']={p.relative_to(case).as_posix():h.sha(p) for p in sorted(case.rglob('*')) if p.is_file() and '__pycache__' not in p.parts and p.suffix!='.pyc'}
         scripts=Path(__file__).parent
         report['implementation_hashes']={name:h.sha(scripts/name) for name in ['hex_source.py','hex_execution.py','hex_catalogue.py','run_hex_omni_e2e.py','requirements-hex-e2e.txt','requirements-e2e.txt','verify_catalogue.py','verify_model_documentation.py'] if (scripts/name).exists()}
         report['dependencies']={name:importlib.metadata.version(name) for name in ('duckdb','sqlglot','pandas','numpy','PyYAML','jsonschema')}

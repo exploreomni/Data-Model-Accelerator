@@ -293,7 +293,7 @@ class SmokeProfile(unittest.TestCase):
                                  executable=str(self.root / 'Scripts' / 'python.exe'))
         with patch.object(profile, 'sys', worker):
             self.assertEqual(self.visibility('pyyaml'), 'absent_from_checked_locations')
-            metadata = self.root / 'Lib' / 'site-packages' / 'PyYAML-6.0.3.dist-info'
+            metadata = self.root / 'Lib' / 'site-packages' / 'PyYAML-6.0.5.dist-info'
             metadata.mkdir(parents=True)
             self.assertEqual(self.visibility('pyyaml'), 'hidden_by_isolation')
             self.assertEqual(self.visibility('cryptography'), 'absent_from_checked_locations')

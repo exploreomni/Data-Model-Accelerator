@@ -409,7 +409,7 @@ def _stage_comparison(roots, references):
     return result
 
 
-def _inspect(main, supplied, references, *, compare_stages=False):
+def _inspect(main, supplied, references, *, compare_stages=False, aibi=False):
     result = dict(skill=main, root=None, revision=None, version=None, start_protocol=None, identity_sha256=None,
                   missing=[], changed=[], extra=[], invalid=[], optional_skills={}, duplicates=[],
                   comparison='unknown', status='missing')
@@ -432,6 +432,25 @@ def _inspect(main, supplied, references, *, compare_stages=False):
         # pinned projects don't acquire a new credential prerequisite.
         result['profile_hashes'] = [files.get(main + '/' + name)
                                     for name in ('scripts/api_setup.py', 'references/api-setup.md')]
+        if aibi:
+            result['aibi_hashes'] = [files.get(main + '/' + name)
+                                     for name in ('references/source-catalog.md', AIBI_GUIDE,
+                                                  'scripts/databricks_aibi_migration.py', 'scripts/databricks_aibi_review.py',
+                                                  'scripts/databricks_aibi_reader.py', 'scripts/databricks_aibi_access.py',
+                                                  'scripts/databricks_aibi_cases.py', 'scripts/databricks_aibi_results.py',
+                                                  'scripts/databricks_aibi_visual.py', 'scripts/databricks_aibi_validation.py',
+                                                  'scripts/databricks_aibi_readback.py', 'scripts/databricks_aibi_build.py',
+                                                  'scripts/migration_chat_review.py')]
+            readers = (('omni-artifact-translator/scripts/databricks_aibi_capture.py',
+                        'omni-artifact-translator/scripts/databricks_aibi_content.py',
+                        main + '/scripts/databricks_aibi_proposal.py', main + '/scripts/databricks_aibi_drift.py',
+                        main + '/scripts/databricks_aibi_source.py', main + '/scripts/databricks_aibi_exports.py',
+                        main + '/scripts/databricks_aibi_candidate.py', main + '/scripts/databricks_aibi_authoring.py')
+                       if main == OAA else
+                       (main + '/scripts/databricks_aibi_model.py', main + '/scripts/databricks_aibi_branch.py',
+                        main + '/scripts/source_adapters/databricks.py'))
+            result['aibi_available'] = all(files.get(key) not in (None, hashlib.sha256(b'').hexdigest())
+                                           for key in readers)
         for root in roots[1:]:
             other, alternate = _snapshot(root, main)
             conflict = (files != alternate or _version_differs(info, other)
@@ -523,7 +542,7 @@ def _version_differs(left, right):
 
 
 def inspect_setup(skills_root, *, companion_root=None, reference_root=None, companion_reference_root=None,
-                  host='unknown', compare_stages=False):
+                  host='unknown', compare_stages=False, aibi=False):
     """Report local availability only. A supplied reference is a comparison, never an update."""
     roots = [skills_root] + ([companion_root] if companion_root is not None else [])
     references = [path for path in (reference_root, companion_reference_root) if path is not None]
@@ -532,7 +551,7 @@ def inspect_setup(skills_root, *, companion_root=None, reference_root=None, comp
                   dependency_policy=dict(rule=DEPENDENCY_RULE, review='required_before_use',
                                          execution_authorized=False, install_authorized=False))
     for key, main in (('oaa', OAA), ('dma', DMA)):
-        row = _inspect(main, roots, references, compare_stages=compare_stages)
+        row = _inspect(main, roots, references, compare_stages=compare_stages, aibi=aibi)
         row['integrity'] = ('changed' if row['status'] == 'drift' else
                             'reference_match' if row['comparison'] == 'match' else 'unverified')
         row['recovery'] = CHECKOUT_HELP if row['status'] == 'drift' else RECOVERY[row['status']]
@@ -545,21 +564,28 @@ def inspect_setup(skills_root, *, companion_root=None, reference_root=None, comp
                           else 'entry_mismatch')
     elif all(result[k]['status'] in ('ready', 'drift') for k in ('oaa', 'dma')):
         result['pair'] = 'entry_mismatch'
+    if aibi and result['pair'] == 'compatible_entry':
+        shared = result['oaa']['aibi_hashes']
+        if (not all(shared) or hashlib.sha256(b'').hexdigest() in shared or shared != result['dma']['aibi_hashes']
+                or not all(result[k]['aibi_available'] for k in ('dma', 'oaa'))):
+            result['pair'] = 'entry_mismatch'
     return result
 
 
 # Evidence about tools is advisory. Do not run executables, read credentials,
 # contact a service or dispatch work while determining the next step.
 SOURCE_READS = ('source-read', 'source-definition', 'source-sql', 'source-lineage')
-NEEDS = (*SOURCE_READS, 'omni-read', 'query', 'model-update', 'dashboard-write',
+NEEDS = (*SOURCE_READS, 'omni-read', 'omni-query', 'query', 'model-update', 'dashboard-write',
          'app-write', 'publish', 'engineering-release', 'render')
 ROUTES = ('auto', 'offline', 'mcp', 'cli', 'api')
 OBSERVED = [route + ':' + key for key in NEEDS for route in ('mcp', 'cli', 'api', 'runner')]
 WINDOWS_RUNNER = {'model-update', 'dashboard-write', 'app-write', 'publish', 'query', 'engineering-release'}
 
 # Platforms are independent of connectors, product availability and delivery surfaces.
+AIBI_GUIDE = 'references/databricks-aibi-migration.md'
 BI_SOURCES = {
     'businessobjects':'SAP BusinessObjects', 'cognos':'IBM Cognos Analytics', 'crystal':'Crystal Reports',
+    'databricks_aibi':'Databricks AI/BI',
     'domo':'Domo', 'hex':'Hex', 'lightdash':'Lightdash', 'looker':'Looker', 'metabase':'Metabase',
     'microstrategy':'MicroStrategy / Strategy', 'periscope':'Periscope / Sisense CDT',
     'powerbi':'Power BI', 'powerbi_paginated':'Power BI paginated', 'qlik':'Qlik Cloud / Sense',
@@ -581,12 +607,25 @@ def platform_id(value):
         raise ValueError('expected a source platform')
     def token(text):
         return re.sub(r'[\s_./-]+', '', text.casefold())
-    aliases = {'strategy':'microstrategy', 'sisensecdt':'periscope', 'qliksense':'qlik',
+    aliases = {'databrickslakeview':'databricks_aibi',
+               'strategy':'microstrategy', 'sisensecdt':'periscope', 'qliksense':'qlik',
                'qlikcloud':'qlik', 'ibmcognos':'cognos', 'pbix':'powerbi', 'tsql':'sqlserver'}
     for key, label in SOURCES.items():
         if token(value) in (token(label), token(key)):
             return key
     return aliases.get(token(value), 'other')
+
+
+def draft_platform_id(value):
+    """An unlisted name saved before this pilot must not select it on transfer."""
+    key = platform_id(value)
+    return 'other' if key == 'databricks_aibi' and value != key else key
+
+
+def aibi_request(source, connections, guided, intent):
+    """Redesign and an explicitly chosen importer retain the regular workflow."""
+    return (guided and intent == 'migration' and source is not None and platform_id(source) == 'databricks_aibi'
+            and not (isinstance(connections, dict) and 'workflow' in connections))
 
 
 def operation_routes(route, source_route=None, omni_route=None, operation_route=()):
@@ -678,11 +717,13 @@ def _read_choice(key, route, platform, side, report, accounts, scope=None, *, ob
     # Never change a selected account or default to a new API integration.
     if requested is not None:
         available = [a for a in available if a['id'] == requested]
-    # A CLI listing alone is insufficient on Windows. Exclude unavailable
-    # operations before selecting an account or generating a consent key.
+    # Keep a detected Omni CLI visible, but never ask for consent to use an
+    # unqualified operation. Source-tool selection retains its own priority.
     blocked_cli = (_windows() is not None and 'runner:' + key not in observed
                    and any(a['route'] == 'cli' for a in available))
-    if blocked_cli:
+    show_cli = (blocked_cli and side == 'omni' and route == 'auto' and requested is None
+                and any(a['route'] == 'mcp' for a in available))
+    if blocked_cli and not show_cli:
         available = [a for a in available if a['route'] != 'cli']
         if route == 'cli' or (route == 'auto' and requested is not None):
             return {'status':'connection_unavailable'}
@@ -716,11 +757,14 @@ def _read_choice(key, route, platform, side, report, accounts, scope=None, *, ob
             # Discovery of another method must not invalidate a confirmed account.
             if report.get('consent', {}).get(key):
                 for account in matches:
+                    if show_cli and account['route'] == 'cli':
+                        continue
                     row = _account_choice(account, key, platform, side, report, scope, environment)
                     if row['status'] in ('reported_match', 'verify_identity'):
                         return row
             return {'status':'select_account', 'methods':sorted({a['route'] for a in matches}), 'choices':{
                 a['id']: 'Omni ' + a['route'].upper() + ' · ' + (a.get('label') or 'Unlabelled account')
+                         + (' (setup needed for this step)' if show_cli and a['route'] == 'cli' else '')
                 for a in matches}}
         return {'status':'select_account', 'choices':{a['id']:a.get('label') or 'Unlabelled account' for a in matches}}
     return _account_choice(matches[0], key, platform, side, report, scope, environment)
@@ -757,6 +801,34 @@ def _api_helper():
 
 def migration_review_actions(context, host):
     """Opt-in host surface after scope confirmation. Never register tools during discovery."""
+    if (type(context) is dict and context.get('source_platform') == 'databricks_aibi'
+            and context.get('mode') == 'migration' and context.get('method') == 'accelerator'
+            and context.get('treatment') == 'preserve'):
+        if context.get('schema') == 'databricks-aibi-inspection.v1':
+            path = Path(__file__).with_name('databricks_aibi_access.py')
+            spec = importlib.util.spec_from_file_location('_entry_databricks_aibi_access', path)
+            access = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(access)
+            return access.actions(context, host)
+        if 'review_checkpoint' not in context:
+            if (Path(__file__).resolve().parents[1].name == DMA and 'wave_sha256' in context
+                    and 'report_sha256' in context and callable(getattr(host, 'read_databricks_aibi_branch', None))):
+                path = Path(__file__).with_name('databricks_aibi_branch.py')
+                spec = importlib.util.spec_from_file_location('_entry_databricks_aibi_branch', path)
+                branch = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(branch)
+                return branch.actions(context, host)
+            return {}
+        path = Path(__file__).with_name('databricks_aibi_review.py')
+        spec = importlib.util.spec_from_file_location('_entry_databricks_aibi', path)
+        review = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(review)
+        actions = review.actions(context, host)
+        if actions and callable(getattr(host, 'describe_databricks_aibi_validation', None)):
+            actions.update(review.pilot._local('databricks_aibi_validation').actions(context, host))
+        if actions and callable(getattr(host, 'describe_databricks_aibi_build', None)):
+            actions.update(review.pilot._local('databricks_aibi_build').actions(context, host))
+        return actions
     if (type(context) is not dict or context.get('mode') != 'migration' or context.get('method') != 'accelerator'
             or context.get('source_platform') != 'lightdash'):
         return {}
@@ -1024,9 +1096,66 @@ def _source_question(value):
     words = re.findall(r'\w+', value)
     matches = {platform_id(' '.join(words[i:i+n])) for i in range(len(words))
                for n in (1, 2, 3) if i + n <= len(words)}
+    if 'databricks' in matches:
+        matches.discard('databricks_aibi')  # One BI label may also contain the data platform.
     if len(matches - {'other'}) > 1 or re.search(r'\b(and|vs|versus)\b|[,;&+|/]', text):
         return 'Which report or source should we focus on first?'
     return None
+
+
+def _aibi_interview(result, answers, needs, route, overrides):
+    """Ask only for confirmed offline choices. The host keeps the private source and revision."""
+    allowed = {'selection', 'scope_sha256', 'method', 'treatment', 'source_version', 'coordinator'}
+    if (not isinstance(answers, dict) or answers.keys() - allowed or needs
+            or any(r not in ('auto', 'offline') for r in (route, *overrides.values()))):
+        raise ValueError('offline assessment requires only confirmed interview choices')
+    for key, choices in (('selection', ('single', 'batch', 'later', 'selected')),
+                         ('method', ('accelerator',)), ('treatment', ('preserve',)),
+                         ('source_version', ('draft', 'published')), ('coordinator', ('oaa', 'dma'))):
+        if key in answers and answers[key] not in choices:
+            raise ValueError('invalid offline assessment choice')
+    selection = answers.get('selection')
+    scope = answers.get('scope_sha256')
+    if 'scope_sha256' in answers and (selection not in ('selected', 'batch') or not isinstance(scope, str)
+                                     or not re.fullmatch('[0-9a-f]{64}', scope)):
+        raise ValueError('invalid migration scope')
+    result.update(source='databricks_aibi', offline_only=True)
+    if 'coordinator' in answers:
+        result['coordinator'] = answers['coordinator']
+    if selection == 'single':
+        return dict(result, step='choose_report',
+                    message='Which Databricks AI/BI dashboard would you like to move? A name is enough.')
+    if 'method' not in answers:
+        return dict(result, step='choose_method',
+                    message='Would you like to use the accelerator to assess this dashboard? We can start with an export.')
+    if 'treatment' not in answers:
+        return dict(result, step='choose_treatment',
+                    message='Should we preserve the existing behavior or redesign the experience?')
+    result['pilot'] = dict(source='databricks_aibi', guide=AIBI_GUIDE, method='accelerator', treatment='preserve',
+                           stages=['inventory', 'confirmed_scope', 'model_review', 'private_review'], offline_only=True,
+                           read_only=True, target_write_authority=False)
+    if selection not in ('batch', 'selected'):
+        return dict(result, step='scope',
+                    message='Which Databricks AI/BI dashboard should we assess?')
+    result['pilot']['selection'] = selection
+    if 'source_version' not in answers:
+        return dict(result, step='choose_source_version',
+                    message='Which version do people use? An exported draft cannot establish published behavior.')
+    result['pilot']['source_version'] = answers['source_version']
+    if answers['source_version'] == 'published':
+        return dict(result, step='published_evidence_required',
+                    message='Keep the published version in scope. A draft export cannot verify it. '
+                            'Hold the comparison until separate evidence is available.')
+    if not scope:
+        return dict(result, step='capture_inventory',
+                    message=('For the migration register, would you like to supply the approved drafts or '
+                              'check for an approved read-only connection?'
+                             if selection == 'batch' else
+                             'Would you like to supply a draft export or check for an approved read-only connection?'))
+    result['pilot']['scope_sha256'] = scope
+    return dict(result, step='offline_inventory',
+                message='Reuse the verified inventory for the selected version and scope. '
+                        'After private review, you can request a separate read-only comparison.')
 
 
 def migration_interview(source, connections, needs, observed, route, overrides, *, guided=False, environment='auto',
@@ -1039,6 +1168,10 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
         return dict(result, step='choose_report',
                     message='Which report would you like to move? Share its name or link.'), observed
     question = _source_question(source) if platform == 'other' else None
+    if guided and intent == 'migration' and platform == 'other' and re.fullmatch(
+            r'(?:(?:we use |(?:our |the )?)(?:databricks(?: dashboards?)?|(?:ai[ /_-]*bi|lakeview)(?: dashboards?)?)'
+            r'|databricks (?:ai[ /_-]*bi|lakeview) dashboards?)[.?]?', ' '.join(source.casefold().split())):
+        question = 'Are you moving a dashboard, working on the data behind it, or doing both?'
     if platform is None or question:
         # A detected connection is never a tie-breaker. Do not process account
         # observations until the user identifies the source for this review.
@@ -1050,6 +1183,8 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
     guided = guided and intent == 'migration'
     if connections is None:
         connections = {}
+    if aibi_request(source, connections, guided, intent):
+        return _aibi_interview(result, connections, needs, route, overrides), []
     configuration = guided and platform in BI_SOURCES
     selectable = configuration or (guided and platform == 'other')
     # Only an explicit choice can opt out of the source's preservation
@@ -1170,7 +1305,7 @@ def migration_interview(source, connections, needs, observed, route, overrides, 
                                'When you’re ready, share the name or link of the Sigma report you want to move.')
     elif selection == 'selected' and question['step'] == 'scope':
         question['message'] = 'Keep the review to the selected report and its dependencies.'
-    if 'pilot' in result and question['step'] == 'scope' and selection != 'selected':
+    if result.get('pilot', {}).get('source') == 'lightdash' and question['step'] == 'scope' and selection != 'selected':
         question['message'] = 'Which Lightdash project, space or reports should I include in the read-only inventory?'
     if question['step'] == 'prepare_api':
         question['message'] += ' ' + result['execution']['message']
@@ -1363,10 +1498,13 @@ def _work_parent(path, setup):
     return str(parent)
 
 
-def check_task(setup, parent, needs, observed, route, *, overrides=None, new_artifact=False, offer_methods=True):
+def check_task(setup, parent, needs, observed, route, *, overrides=None, new_artifact=False,
+               offer_methods=True, draft=False, clarify_save=False):
     overrides = operation_routes(route, operation_route=overrides or {})
     if route not in ROUTES or any(n not in NEEDS for n in needs) or any(o not in OBSERVED for o in observed):
         raise ValueError('unknown operation or route')
+    if 'omni-query' in needs and len(needs) != 1:
+        raise ValueError('Check the published query separately from other operations.')
     holds = []
     def hold(step, message):
         holds.append({'step': step, 'recovery': message})
@@ -1406,23 +1544,39 @@ def check_task(setup, parent, needs, observed, route, *, overrides=None, new_art
             choices = (selected_policy,)
         matches = [r for r in choices if r + ':' + key in observed]
         selected_route = next(iter(matches), None)
-        if win and selected_policy == 'auto' and selected_route == 'cli' and 'api' in matches:
+        auto_read = selected_policy == 'auto' and key in ('omni-read', 'omni-query', 'query')
+        if win and not auto_read and selected_policy == 'auto' and selected_route == 'cli' and 'api' in matches:
             selected_route = 'api'
         # A verified runner can carry an explicitly selected connection, but
         # runner discovery must never substitute for a missing selected tool.
         has_runner = 'runner:' + key in observed and selected_policy != 'offline'
         if win and key in WINDOWS_RUNNER and 'runner' in matches:
             selected_route = 'runner'
-        auto_read = selected_policy == 'auto' and key in ('omni-read', 'query')
-        ask_method = auto_read and 'mcp' in matches and 'cli' in matches and (not win or has_runner)
-        if ask_method:
+        ask_method = auto_read and 'cli' in matches and ('mcp' in matches or win and 'api' in matches)
+        connector_query = key == 'omni-query'
+        local_draft = (win and draft and key in ('app-write', 'dashboard-write')
+                       and selected_policy == selected_route == 'api')
+        if local_draft:
+            # The built-in path checks the selected user profile and permissions separately.
+            status = 'requires_verification'
+        elif ask_method or (connector_query and selected_policy == 'auto'):
             selected_route = None
             status = 'choose_connection'
-            hold(key, 'Both Omni MCP and Omni CLI were found. Which should I check for this step?')
+            hold(key, 'Both Omni MCP and Omni CLI were found. Which should I check for this step?'
+                 if 'mcp' in matches and 'cli' in matches else 'Which Omni connection should I check for this step?')
+        elif connector_query and (selected_policy == 'offline' or not matches):
+            selected_route = None
+            status = 'unobserved'
+            hold(key, 'Keep working locally or check access to a read-only query on the published model.')
+        elif (win and key in ('app-write', 'dashboard-write') and clarify_save and not draft
+              and len(needs) == 1 and selected_policy != 'offline'):
+            status = 'choose_save'
+            hold(key, 'Save a draft or publish?')
         elif win and key in WINDOWS_RUNNER and (not has_runner or not matches):
             status = 'runner_required'
-            hold(key, 'Check the approved signed model runner and existing development branch.'
-                 if key in ('model-update', 'query') else
+            hold(key, 'Use a read-only connection for published data. To verify model changes, check the approved runner and branch.'
+                 if key == 'query' else 'Check the approved signed model runner and existing development branch.'
+                 if key == 'model-update' else
                  'Keep the local candidate. Check the approved host for this exact operation.')
         elif not matches:
             status = 'unobserved'
@@ -1438,13 +1592,24 @@ def check_task(setup, parent, needs, observed, route, *, overrides=None, new_art
         else:
             status = 'requires_verification'
         steps[key] = {'route': selected_route, 'status': status}
-        if (offer_methods and auto_read and status != 'runner_required'
-                and (not matches or ask_method or selected_route in ('mcp', 'cli'))):
+        if status == 'choose_save':
+            steps[key]['choices'] = ['Create a draft', 'Update a draft', 'Publish separately', 'Keep working locally']
+        if ((offer_methods or connector_query) and auto_read and status != 'runner_required'
+                and (not matches or status == 'choose_connection' or selected_route in ('mcp', 'cli'))):
             options = _omni_options(matches)
             if win and not has_runner:
-                options[1] = 'Check Omni CLI setup and host support'
+                options[1] = 'Omni CLI (check support for this step)'
+            if (win or connector_query) and 'api' in matches:
+                options.append('Use my Omni API connection')
             steps[key]['choices'] = [*options, 'Plan without connecting']
-        if win and has_runner and matches:
+        if win and key in ('app-write', 'dashboard-write'):
+            steps[key]['draft_route'] = selected_policy
+            if status == 'runner_required':
+                holds[-1]['recovery'] = ('Keep this work in its original project. Check the selected connection for '
+                                         'draft access or continue locally.')
+        if local_draft:
+            steps[key]['local_draft'] = True
+        elif win and has_runner and matches:
             steps[key]['runner_observed'] = True
     return {'platform': sys.platform, 'python': '.'.join(map(str, sys.version_info[:3])),
             'work_parent': selected, 'operations': steps, 'route': route,

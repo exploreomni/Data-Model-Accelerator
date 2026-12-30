@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'skills/data-model-accelerator/scripts'
 sys.path.insert(0, str(SCRIPTS))
+from test_deployment_adapters import auth_reference
 import deployment_workflow as deploy
 import guided_workflow as guided
 import delivery_portal as portal
@@ -28,6 +29,11 @@ try:
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 except ImportError:
     Ed25519PrivateKey = None
+
+# The adapter requires an environment variable name only.
+DBT_ENV = 'DMA_TEST_DBT_TOKEN'
+WAREHOUSE_ENV = 'DATABRICKS_TOKEN'
+
 
 COMMIT = 'a' * 40
 CHECKS = ['access', 'fanout', 'grain', 'metrics', 'physical_schema', 'principal_namespace', 'source_reconciliation']
@@ -88,7 +94,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 'environment': 'development', 'namespace': {'database': 'TEST_DB', 'schema': 'GOLD'},
                 'identity': 'synthetic-service', 'runtime_version': 'qualified-fixture-1',
                 'base_url': 'https://cloud.getdbt.com', 'account_id': 11, 'project_id': 22,
-                'environment_id': 33, 'job_id': 44, 'auth_env': {'token': 'DMA_TEST_DBT_TOKEN'},
+                'environment_id': 33, 'job_id': 44, 'auth_env': auth_reference(DBT_ENV),
             }},
         }
         for issuer, key in self.keys.items():
@@ -731,7 +737,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
             'identity': 'synthetic-service', 'runtime_version': 'qualified-fixture-1',
             'base_url': 'https://example.cloud.databricks.com', 'profile': 'test',
             'bundle_name': 'models', 'bundle_target': 'test', 'workspace_root': '/Workspace/models/test',
-            'auth_env': {'token': 'DATABRICKS_TOKEN'}}
+            'auth_env': auth_reference(WAREHOUSE_ENV)}
         self.write_policy()
         self.plan_path = self.root / 'bundle-plan.json'
         self.plan = self.make_plan(dict(self.request, artifacts=[{'path': 'databricks.yml', 'role': 'project_file'}]))

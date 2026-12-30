@@ -37,6 +37,8 @@ class ChatSetup(unittest.TestCase):
         for platform in S.BI_SOURCES:
             with self.subTest(platform=platform):
                 data = accounts(platform, routes=('mcp',))
+                if platform == 'databricks_aibi':
+                    data['workflow'] = 'redesign'
                 data['omni']['accounts'] = []
                 q = self.interview(data, platform)
                 self.assertEqual(q['operation'], 'omni-read')
@@ -76,6 +78,26 @@ class ChatSetup(unittest.TestCase):
         self.assertEqual(ready['operations']['source-read']['route'], 'mcp')
         self.assertEqual(ready['step'], 'confirm_read')
         self.assertFalse(any('MCP' in c for c in ready['choices']))
+
+    def test_windows_detected_cli_remains_visible_without_granting_access(self):
+        for platform in S.BI_SOURCES:
+            with self.subTest(platform=platform):
+                data = accounts(platform, routes=('mcp',))
+                if platform == 'databricks_aibi':
+                    data['workflow'] = 'redesign'
+                target = data['omni']
+                target['accounts'].append(dict(target['accounts'][0], route='cli', id='desktop'))
+                prompt = self.interview(data, platform)
+                self.assertEqual(prompt['step'], 'select_account')
+                self.assertIn('Omni MCP', prompt['choices']['target'])
+                self.assertIn('setup needed', prompt['choices']['desktop'])
+                self.assertNotIn('consent_key', prompt['operations']['omni-read'])
+                target['selected'] = {'omni-read': 'desktop'}
+                self.assertEqual(self.interview(data, platform)['step'], 'connection_unavailable')
+                ready = self.interview(data, platform, observed=['runner:omni-read'])
+                self.assertEqual(ready['operations']['omni-read']['route'], 'cli')
+                self.assertEqual(ready['step'], 'confirm_read')
+                self.assertFalse(ready['authorizes_read'])
 
     def test_new_method_does_not_replace_confirmed_account_or_reuse_stale_consent(self):
         data = accounts(routes=('mcp',))

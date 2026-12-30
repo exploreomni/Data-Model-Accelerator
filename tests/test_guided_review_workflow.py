@@ -2,6 +2,7 @@
 import base64
 import copy
 import json
+import secrets
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,6 +19,7 @@ from test_delivery_portal import fixture
 
 
 def workflow_view():
+    marker = secrets.token_hex(12)
     return {'schema_version': 1, 'engagement_id': 'synthetic-pilot', 'design_id': 'design-1',
             'design_revision': 2, 'design_sha256': 'a' * 64, 'current_stage': 'design',
             'next_action': 'Review the proposed grain.',
@@ -46,7 +48,7 @@ def workflow_view():
                 'qualification': 'Static evidence only.', 'receipt': 'PRIVATE_AUTHORING_RECEIPT',
                 'findings': [{'code': 'assumption_unresolved:catalogue', 'status': 'not_run',
                               'model_id': 'gold.orders', 'path': 'PRIVATE_SOURCE_PATH', 'field': 'PRIVATE_FIELD'}]}],
-            'runner': {'secret': 'PRIVATE_RUNNER_MARKER'}}
+            'runner': {'secret': marker}}
 
 
 class GuidedReviewProjectionTests(unittest.TestCase):
@@ -65,7 +67,8 @@ class GuidedReviewProjectionTests(unittest.TestCase):
 
     def test_design_status_renders_before_code_exists_and_allowlists_state(self):
         path = self.root / 'START_HERE.html'
-        with patch.object(engagement_stages, 'public_view', return_value=workflow_view()):
+        view = workflow_view()
+        with patch.object(engagement_stages, 'public_view', return_value=view):
             portal.render_engagement(self.state, path)
         data = self.payload(path)
         self.assertEqual(data['workflow']['current_stage'], 'design')
@@ -73,6 +76,7 @@ class GuidedReviewProjectionTests(unittest.TestCase):
         self.assertEqual(data['review']['assets'][0]['id'], 'report')
         self.assertEqual(data['files'], [])
         self.assertEqual(len(data['diagrams']), 1)
+        self.assertNotIn(view['runner']['secret'], path.read_text(encoding='utf-8'))
         self.assertNotIn('PRIVATE_', path.read_text())
         self.assertNotIn('approval_receipt', data['workflow']['stages'][0])
         self.assertEqual(data['workflow']['authoring_checks'][0]['status'], 'not_run')

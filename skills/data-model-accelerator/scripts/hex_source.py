@@ -151,10 +151,10 @@ def inspect_repo(repo):
     paths = sorted(root.rglob('*')) if root.is_dir() else []
     for p in paths:
         if p.is_symlink():
-            gap('symlink','Symlink is not followed',str(p.relative_to(root)))
+            gap('symlink','Symlink is not followed',p.relative_to(root).as_posix())
             continue
         if not p.is_file(): continue
-        rel = str(p.relative_to(root))
+        rel = p.relative_to(root).as_posix()
         if p.stat().st_size > MAX_BYTES:
             gap('oversized_asset','Asset exceeds bounded reader size',rel)
             continue
@@ -224,7 +224,7 @@ def inspect_repo(repo):
                         if not file.is_relative_to(root) or not file.is_file() or (p.parent/name).is_symlink():
                             gap('missing_file','File unavailable or outside repository: '+name,rel,scoped)
                         else:
-                            result['edges'].append({'from':'file:'+str(file.relative_to(root)),'to':scoped,'kind':'file_read','evidence':name,'sha256':hashlib.sha256(file.read_bytes()).hexdigest()})
+                            result['edges'].append({'from':'file:'+file.relative_to(root).as_posix(),'to':scoped,'kind':'file_read','evidence':name,'sha256':hashlib.sha256(file.read_bytes()).hexdigest()})
                 elif kind == 'INPUT':
                     cell['writes']=[config['name']];cell['analysis']={'parameter':config}
                     if 'defaultValue' not in config: gap('missing_default','Input has no exported default',rel,scoped,'review')

@@ -1,5 +1,6 @@
 """Real local review export with synthetic plans; no execution or approval."""
 import base64
+import secrets
 from contextlib import redirect_stderr, redirect_stdout
 import copy
 import hashlib
@@ -18,8 +19,13 @@ import delivery_portal as portal
 import deployment_review as review_export
 import deployment_workflow as deployment
 import guided_workflow as workflow
+from test_deployment_adapters import auth_reference
 from test_guided_workflow import collector
 from disclosure_fixtures import synthetic_disclosure
+
+
+# The adapter requires an environment variable name only.
+WAREHOUSE_ENV = 'PRIVATE_RUNNER_TOKEN_REFERENCE'
 
 
 class DeploymentReviewTests(unittest.TestCase):
@@ -61,7 +67,7 @@ class DeploymentReviewTests(unittest.TestCase):
             'destinations':{'dev':{'adapter':'snowflake_sql','framework':'native_sql','warehouse':'snowflake',
                 'environment':'development','namespace':{'database':'TEST_DB','schema':'GOLD'},'identity':'service_principal',
                 'runtime_version':'fixture-1','base_url':'https://private-host.example.snowflakecomputing.com',
-                'role':'MODELER','compute':'TEST_WH','auth_env':{'token':'PRIVATE_RUNNER_TOKEN_REFERENCE'}}},
+                'role':'MODELER','compute':'TEST_WH','auth_env':auth_reference(WAREHOUSE_ENV)}},
             'issuers':{'test':{'public_key':base64.b64encode(b'p'*32).decode(),'purposes':['deployment_approval'], 'actors':['fixture']}},
             'journal_key_env':'TEST_DEPLOYMENT_REVIEW_JOURNAL','state_root':str(self.root/'private-runner-state')}
         self.policy_path.write_text(json.dumps(self.policy));self.policy_path.chmod(0o600)
@@ -101,7 +107,7 @@ class DeploymentReviewTests(unittest.TestCase):
             self.assertEqual(z.read('START_HERE.html'),(self.output/'START_HERE.html').read_bytes())
             self.assertIn('03_Validation/deployment/deployment-plan-review.json',z.namelist())
             contents=b'\n'.join(z.read(name) for name in z.namelist())
-        for private in [str(self.root).encode(),b'private-host.example',b'PRIVATE_RUNNER_TOKEN_REFERENCE',b'DO_NOT_COPY']:
+        for private in [str(self.root).encode(),b'private-host.example',WAREHOUSE_ENV.encode(),b'DO_NOT_COPY']:
             self.assertNotIn(private,contents)
         extended=json.loads((self.output/'review.json').read_text())
         self.assertNotIn('private_state',extended)
@@ -123,7 +129,9 @@ class DeploymentReviewTests(unittest.TestCase):
             'operation_id': record['operation_id'], 'state': record['state'],
             'revision': 1, 'record_sha256': deployment.digest(sealed)}, self.policy))
         locator=self.root/'receipt-locator.json'
-        locator.write_text(json.dumps({'operation_id':record['operation_id'],'state':'FAKE_DEPLOYED','password':'DO_NOT_COPY_LOCATOR'}))
+        marker = secrets.token_hex(12)
+        self.locator_marker = marker.encode()
+        locator.write_text(json.dumps({'operation_id':record['operation_id'],'state':'FAKE_DEPLOYED','password':marker}))
         return locator,root/'operations'/record['operation_id']/'state.json'
 
     def test_receipt_uses_authenticated_current_status_not_supplied_claims(self):
@@ -139,7 +147,7 @@ class DeploymentReviewTests(unittest.TestCase):
         with zipfile.ZipFile(self.output/'deployment-review.zip') as z:
             self.assertIn('03_Validation/deployment/deployment-receipt-review.json',z.namelist())
             body=b'\n'.join(z.read(name) for name in z.namelist())
-        for value in [b'FAKE_DEPLOYED',b'DO_NOT_COPY',b'PRIVATE_SNAPSHOT',b'journal_hmac']:
+        for value in [self.locator_marker, b'FAKE_DEPLOYED',b'DO_NOT_COPY',b'PRIVATE_SNAPSHOT',b'journal_hmac']:
             self.assertNotIn(value,body)
 
     def test_forged_or_other_plan_receipt_is_rejected(self):

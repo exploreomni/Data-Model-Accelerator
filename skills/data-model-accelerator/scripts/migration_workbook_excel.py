@@ -26,6 +26,8 @@ MAX_PART = 32 * 1024 * 1024
 MAX_ROWS = 100_000
 MAX_COLUMNS = 512
 MAX_CELLS = 2_000_000
+# The stored template needs one style row. Reserve the same entry space on export.
+MIN_ENTRY_ROWS = 200
 ADDRESS = re.compile(r'([A-Z]{1,3})([1-9][0-9]{0,6})')
 INVALID_TEXT = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
 INSTANCE_LABEL = 'Source instance / workspace'
@@ -360,7 +362,6 @@ def _filled_sheet(src, rows):
     header, sample = data[:2]
     _need(len(sample) == len(HEADERS), 'invalid_builtin_workbook_template')
     styles = [cell.attrib['s'] for cell in sample]
-    original_rows = len(data)
     data.clear()
     # Stream one row at a time into a bounded buffer, retaining the template's sheet
     # settings around sheetData. Large notes must not allocate a whole expanded tree.
@@ -370,13 +371,15 @@ def _filled_sheet(src, rows):
     result.write(prefix)
     result.write(ET.tostring(header, encoding='utf-8'))
     fields = set(HEADERS)
-    for index in range(max(len(rows), original_rows - 1)):
+    for index in range(max(len(rows), MIN_ENTRY_ROWS)):
         number = index + 2
         record = rows[index] if index < len(rows) else {}
         _need(isinstance(record, dict) and not (record.keys() - fields), 'unrecognized_workbook_fields')
         row = ET.Element(NS + 'row', dict(sample.attrib, r=str(number)))
+        # SpreadsheetML assigns successive columns to contiguous cells. Emit
+        # every field, including blanks, so the styles and positions stay aligned.
         for col, field in enumerate(HEADERS):
-            cell = ET.SubElement(row, NS + 'c', {'r': f'{chr(65 + col)}{number}', 's': styles[col]})
+            cell = ET.SubElement(row, NS + 'c', s=styles[col])
             _put(cell, field, record.get(field))
         encoded = ET.tostring(row, encoding='utf-8')
         _need(result.tell() + len(encoded) + len(suffix) <= MAX_PART, 'workbook_sheet_size_limit')
@@ -496,13 +499,18 @@ def _report_sheet(report, key, fields):
     for row_num, item in enumerate(chain((header,), _report_values(report, key)), 1):
         _need(row_num <= MAX_ROWS + 1, 'workbook_row_limit')
         row = ET.Element(NS + 'row', r=str(row_num))
+        previous = -1
         for col, (field, _) in enumerate(fields):
             value = item.get(field)
             if value is None or value == '':
                 continue
             _need(type(value) in (int, str), 'invalid_report_cell')
             style = '11' if row_num == 1 else '31' if header[field] in wide else '2'
-            cell = ET.SubElement(row, NS + 'c', r=f'{chr(65 + col)}{row_num}', s=style)
+            cell = ET.SubElement(row, NS + 'c', s=style)
+            # Sparse report rows need an explicit position after each gap.
+            if col != previous + 1:
+                cell.set('r', f'{chr(65 + col)}{row_num}')
+            previous = col
             _inline(cell, _text(str(value)))
         raw = ET.tostring(row, encoding='utf-8')
         _need(out.tell() + len(raw) + len(after) <= MAX_PART, 'workbook_sheet_size_limit')

@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import os
+import secrets
 from pathlib import Path
 import sys
 import tempfile
@@ -29,7 +30,8 @@ class TransportTests(unittest.TestCase):
         self.transport = d.NativeTransport(self.policy, self.root)
 
     def test_real_process_does_not_inherit_unselected_secrets_or_journal(self):
-        with patch.dict(os.environ, {'DMA_JOURNAL': 'private-journal', 'UNSELECTED_SECRET': 'private', 'FIXTURE_TOKEN': 'selected-secret'}):
+        marker = secrets.token_hex(12)
+        with patch.dict(os.environ, {'DMA_JOURNAL': 'private-journal', 'UNSELECTED_SECRET': 'private', 'FIXTURE_TOKEN': marker}):
             response = self.transport({'transport': 'process', 'argv': ['fixture', '-c',
                 'import os,json; print(json.dumps(dict(os.environ)))'], 'auth_env': ['FIXTURE_TOKEN']})
         env = json.loads(response['stdout'])
@@ -49,12 +51,13 @@ class TransportTests(unittest.TestCase):
 
     def test_token_bearer_basic_and_text_are_encoded_and_redacted(self):
         for scheme, prefix in [('token', 'Token '), ('bearer', 'Bearer '), ('basic', 'Basic ')]:
-            with self.subTest(scheme=scheme), patch.dict(os.environ, {'FIXTURE_TOKEN': 'secret-value'}), patch('urllib.request.build_opener') as opener:
-                opener.return_value.open.return_value = Response(b'{"echo":"secret-value"}')
+            marker = secrets.token_hex(12)
+            with self.subTest(scheme=scheme), patch.dict(os.environ, {'FIXTURE_TOKEN': marker}), patch('urllib.request.build_opener') as opener:
+                opener.return_value.open.return_value = Response(json.dumps({'echo': marker}).encode())
                 response = self.transport({'transport': 'http', 'url': 'https://example.test', 'method': 'POST',
                     'text': 'select 1', 'auth': {'scheme': scheme, 'env': 'FIXTURE_TOKEN', 'username': 'fixture'}})
                 request = opener.return_value.open.call_args.args[0]
-                expected = base64.b64encode(b'fixture:secret-value').decode() if scheme == 'basic' else 'secret-value'
+                expected = base64.b64encode(('fixture:' + marker).encode()).decode() if scheme == 'basic' else marker
                 self.assertEqual(request.headers['Authorization'], prefix + expected)
                 self.assertEqual(request.data, b'select 1')
                 self.assertEqual(response['body']['echo'], '[REDACTED]')

@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import re
+import secrets
 import subprocess
 from pathlib import Path
 from runpy import run_path
@@ -229,15 +230,16 @@ assert.equal(concreteDeploymentPlan('promote'), null);
 
     def test_deployment_projection_retains_target_and_excludes_runner_secrets(self):
         self.deployment();raw=self.state['deployment_review']
-        raw.update(private_key='DO_NOT_EXPORT',runner={'command':'DO_NOT_EXPORT','token':'DO_NOT_EXPORT'})
-        raw['target']['credentials']='DO_NOT_EXPORT';raw['plan']['source_root']='/private/DO_NOT_EXPORT'
-        raw['receipts'][0]['signature']='DO_NOT_EXPORT'
+        marker = secrets.token_hex(12)
+        raw.update(private_key=marker,runner={'command':marker,'token':marker})
+        raw['target']['credentials']=marker;raw['plan']['source_root']='/private/DO_NOT_EXPORT'
+        raw['receipts'][0]['signature']=marker
         path=self.package(audience='engineer')
         payload=self.payload(path);deployment=payload['deployment']
         self.assertTrue(deployment['current'])
         self.assertEqual(deployment['target']['warehouse'],'snowflake')
         self.assertIn('does not authenticate',deployment['assurance'])
-        with zipfile.ZipFile(path) as z:self.assertNotIn(b'DO_NOT_EXPORT',z.read('START_HERE.html'))
+        with zipfile.ZipFile(path) as z:self.assertNotIn(marker.encode(),z.read('START_HERE.html'))
         self.assertEqual(portal.verify_delivery(path)['status'],'integrity_verified')
 
     def test_deployment_detail_obeys_selected_evidence_and_audience(self):
@@ -527,13 +529,14 @@ Footnote[^1].
 
     def test_prepared_handoff_summary_does_not_embed_private_delivery_record(self):
         self.state['status']='handoff_prepared'
+        marker = secrets.token_hex(12)
         self.state['delivery']={'status':'prepared','artifact_count':4,'assurance':'file_integrity_only',
                                 'qualification':'Native acceptance pending','review_path':'/private/customer/review.json',
-                                'artifacts':[{'secret':'PRIVATE_DELIVERY_MARKER'}]}
+                                'artifacts':[{'secret':marker}]}
         summary=portal._summary(self.state)
         self.assertEqual(summary['delivery']['status'],'prepared')
         self.assertNotIn('review_path',summary['delivery'])
-        self.assertNotIn('PRIVATE_DELIVERY_MARKER',json.dumps(summary))
+        self.assertNotIn(marker,json.dumps(summary))
 
     def test_html_escapes_untrusted_review(self):
         self.review['title']='</script><script>alert("XSS")</script>'

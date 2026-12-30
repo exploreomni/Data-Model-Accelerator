@@ -1,4 +1,5 @@
 """Synthetic local intake. No real settings, browser, tenant or connector."""
+import secrets
 from contextlib import redirect_stdout, redirect_stderr
 import hashlib
 import io
@@ -133,8 +134,9 @@ class TextRecovery(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), LEGACY)
 
     def test_unsupported_ambiguous_signed_and_secret_inputs_never_preview(self):
+        marker = secrets.token_hex(12).encode()
         for raw in (b'\x81', b'a\0b', b'\xef\xbb\xbf\xe9', b'\xff\xfe\x00', b'\xc3\xa9\x97',
-                    b'API_KEY=' + LEGACY, b'-----BEGIN PRIVATE KEY-----\n' + LEGACY):
+                    b'API_KEY=' + marker + LEGACY, b'-----BEGIN TEST RECORD-----\n' + LEGACY):
             self.source.write_bytes(raw)
             self.assertEqual(self.select().check()['status'], 'held')
         self.source.write_bytes(LEGACY)

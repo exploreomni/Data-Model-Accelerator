@@ -43,6 +43,16 @@ class WorkbookCodecTests(unittest.TestCase):
         self.assertEqual(X.source_instance(self.base), 'Warehouse QA')
         self.assertEqual(X.read(self.base)[1][0][2], '0007')
         self.assertEqual(X.read(self.base)[1][0][6:], [''] * 13)
+        template = parsed(self.template, 'xl/worksheets/sheet1.xml')
+        exported = parsed(self.base, 'xl/worksheets/sheet1.xml')
+        sample = template.find(N+'sheetData')[1]
+        records = exported.find(N+'sheetData')
+        self.assertEqual(len(records), 201)
+        self.assertEqual(len(sample), len(X.HEADERS))
+        for row in records[1:]:
+            self.assertEqual([c.get('s') for c in row], [c.get('s') for c in sample])
+        self.assertEqual(len(exported.find(N+'dataValidations')), 6)
+        self.assertEqual(len(exported.findall(N+'conditionalFormatting')), 3)
 
     def test_table_expands_and_preserves_notes_numeric_dates_and_literal_identifiers(self):
         inputs = [{'Asset type': 'Report', 'Source ID': f'{i:016}', 'Asset title': 'Demand & <mix>'}
@@ -60,9 +70,12 @@ class WorkbookCodecTests(unittest.TestCase):
         self.assertEqual(rows[0][3], 'Demand & <mix>')
         sheet = parsed(raw, 'xl/worksheets/sheet1.xml')
         self.assertIsNone(sheet.find('.//' + N + 'f'))
-        self.assertEqual(sheet.find(f".//{N}c[@r='C207']").get('s'), sheet.find(f".//{N}c[@r='C2']").get('s'))
-        self.assertEqual(sheet.find(f".//{N}c[@r='I207']/{N}v").text, '3')
-        self.assertEqual(sheet.find(f".//{N}c[@r='R207']/{N}v").text, str((date(2026, 12, 15)-date(1899, 12, 30)).days))
+        data = sheet.find(N+'sheetData')
+        self.assertEqual(data[-1].get('r'), '207')
+        self.assertEqual(len(data[-1]), len(X.HEADERS))
+        self.assertEqual(data[-1][2].get('s'), data[1][2].get('s'))
+        self.assertEqual(data[-1][8].findtext(N+'v'), '3')
+        self.assertEqual(data[-1][17].findtext(N+'v'), str((date(2026, 12, 15)-date(1899, 12, 30)).days))
         table = parsed(raw, 'xl/tables/table1.xml')
         self.assertEqual(table.get('ref'), 'A1:S207')
         self.assertEqual(table.find(N+'autoFilter').get('ref'), 'A1:S207')
@@ -96,7 +109,7 @@ class WorkbookCodecTests(unittest.TestCase):
 
     def test_formula_with_cache_and_ambiguous_headers_are_rejected(self):
         sheet = parsed(self.base, 'xl/worksheets/sheet1.xml')
-        decision = sheet.find(f".//{N}c[@r='G2']")
+        decision = sheet.find(N+'sheetData')[1][6]
         ET.SubElement(decision,N+'f').text = 'A2'
         ET.SubElement(decision,N+'v').text = 'Migrate'
         with self.assertRaisesRegex(ValueError, 'values_only_export'):
@@ -193,6 +206,8 @@ class WorkbookCodecTests(unittest.TestCase):
                 self.assertEqual((item['Summary'],item['Actor'],item['Evidence reference']),('=1+1','Reviewer','case-01'))
             else:
                 self.assertEqual(item['Data QA notes'], 'one\ntwo')
+                self.assertEqual(item['Formatting QA notes'], '')
+                self.assertEqual(item['Rework status'], 'Open')
         for index in range(1,4):
             sheet = parsed(result, f'xl/worksheets/sheet{index}.xml')
             self.assertIsNone(sheet.find('.//'+N+'f'))

@@ -225,7 +225,7 @@ def resume(folder, document=None, *, refresh=False):
         state = _load(root, refresh=refresh)
         if document is not None:
             require(not state['continuation'], 'Update the existing project instead.')
-            notes.revise(state, document, platform_id=_local('accelerator_setup').platform_id)
+            notes.revise(state, document, platform_id=_local('accelerator_setup').draft_platform_id)
             _store(root, state)
         return _view(state)
 
@@ -248,8 +248,8 @@ def transfer(folder, revision, destination, owner, choices):
             expected = choices.get(key)
             if key == 'source_platform' and expected and answer.get('status') == 'confirmed':
                 setup = _local('accelerator_setup')
-                normalized = setup.platform_id(expected)
-                if normalized != 'other' and normalized == setup.platform_id(answer['value']):
+                normalized = setup.draft_platform_id(expected)
+                if normalized != 'other' and normalized == setup.draft_platform_id(answer['value']):
                     continue
             if answer.get('status') == 'confirmed' or expected is not None:
                 require(answer.get('status') == 'confirmed' and expected == answer['value'],

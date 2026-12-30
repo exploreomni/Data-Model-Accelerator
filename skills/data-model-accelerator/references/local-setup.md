@@ -21,7 +21,9 @@ Open the folder that contains the approved accelerator checkout in your coding a
 
 For an Omni development model change, resume the same engagement, complete the design review, and use the [Windows development-branch workflow](omni-native-validation.md#windows-development-branch-workflow). The workspace check lists this operation as requiring an approved runner. It verifies local filesystem capability only. The model helper checks the exact destination, remote state and approval separately. Optional validation engines, live transports and release helpers each have their own requirements.
 
-For a managed Windows project, use the [paired guide](start-omni.md) to check the selected release and recover the original pair on resume. Query plans, execution and mutations have separate runner permissions. Preserve the signed evidence with its original branch and destination. Use [migration parity](migration-parity.md), [linting](linting.md) and [deployment](deployment.md) for their individual execution requirements.
+After the workspace check passes, continue in the original project or start intake. Use [Start Omni](start-omni.md#choose-the-right-read) for published-data questions through the chosen read-only connector. Keep App and dashboard drafts with the verified Artifact Accelerator and reuse the existing draft choice.
+
+For a managed Windows project, use the [paired guide](start-omni.md) to check the selected release and recover the original pair on resume. Development-branch query plans, execution and mutations have separate runner permissions. Preserve the signed evidence with its original branch and destination. Use [migration parity](migration-parity.md), [linting](linting.md) and [deployment](deployment.md) for their individual execution requirements.
 
 ## Maintainer verification
 

@@ -18,6 +18,9 @@ def sql(*statements):
     return dict(statements=list(statements), parameters=[{} for s in statements])
 
 
+SAMPLE_TOPICS = ('inventory', 'shipments', 'returns')
+
+
 class Predicates(unittest.TestCase):
     def test_multiple_jobs_nested_select_union_and_derived_output(self):
         raw = sql('SELECT val FROM (SELECT val FROM t WHERE (property_id IN (10, 20)) AND amount=5) AS p '
@@ -120,7 +123,7 @@ class Predicates(unittest.TestCase):
             data['prior'][key] = digest(key)
         plan['looker_regression'] = H.F.scope(plan['portfolio'])
         for n,case in enumerate(cases):
-            topic = ('contracts','maintenance_requests','lead_contracts')[n//2]
+            topic = SAMPLE_TOPICS[n // 2]
             key = case['case_id']
             req = data['requests'][key]
             query = req['binding']['query']
@@ -136,7 +139,7 @@ class Predicates(unittest.TestCase):
     def test_all_six_cases_replay_delegation_for_both_identities_and_revisions(self):
         plan, data = self._six_cases()
         changes = {}
-        topics = ('contracts','maintenance_requests','lead_contracts')
+        topics = SAMPLE_TOPICS
         for topic in topics:
             key = topic + '.topic'
             definition = dict(base_view='base', joins={})

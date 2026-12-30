@@ -158,7 +158,7 @@ def validate_target(target):
     if adapter == 'clickhouse_sql':
         _require(set(auth) == {'password'}, 'ClickHouse requires auth_env.password; user is identity')
     if adapter == 'motherduck_sql':
-        _require(auth == {'token': 'motherduck_token'}, 'MotherDuck uses the motherduck_token environment variable')
+        _require(set(auth) == {'token'} and auth['token'] == 'motherduck_token', 'MotherDuck uses the motherduck_token environment variable')
     if adapter in SQL_ADAPTERS:
         _require(out['framework'] == 'native_sql', 'SQL route requires native_sql framework')
         expected = adapter.replace('_sql', '')

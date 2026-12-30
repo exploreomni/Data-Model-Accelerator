@@ -95,7 +95,7 @@ watermarks, outputs and report-interaction checks.
 | Component | License and decision |
 | --- | --- |
 | Existing `hex_source.inspect_repo` | Reuse this repository's implementation and pinned schema contract unchanged. The wrapper adds shared evidence binding and explicit capability gaps; no second Hex grammar or execution engine is introduced. |
-| [PyYAML](https://github.com/yaml/pyyaml/blob/main/LICENSE) | MIT; reuse pinned `PyYAML==6.0.3`. The shared safe reader rejects duplicate keys, aliases, executable tags and excessive structure before the legacy reader runs. |
+| [PyYAML](https://github.com/yaml/pyyaml/blob/main/LICENSE) | MIT; reuse pinned `PyYAML==6.0.5`. The shared safe reader rejects duplicate keys, aliases, executable tags and excessive structure before the legacy reader runs. |
 | [jsonschema](https://github.com/python-jsonschema/jsonschema/blob/main/COPYING) | MIT; reuse pinned `jsonschema==4.26.0` with the existing Draft 7 schema and UUID format checks. |
 | [SQLGlot](https://github.com/tobymao/sqlglot/blob/main/LICENSE) | MIT; reuse pinned `sqlglot==30.41.0` for the legacy bounded SQL analysis. Dialect parsing is candidate evidence, not query execution or proven lineage. |
 | [Hex hextoolkit](https://learn.hex.tech/tutorials/connect-to-data/using-the-hextoolkit) | Vendor-documented package usable within Hex projects. No open-source license is established by that documentation; not installed, vendored or invoked. Its runtime access to connections is outside offline extraction. |

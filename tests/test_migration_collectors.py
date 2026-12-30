@@ -1,6 +1,7 @@
 """Mocked official response shapes and real local signing; no live qualification."""
 import base64
 import copy
+import secrets
 from datetime import datetime, timedelta, timezone
 import hashlib
 import io
@@ -169,7 +170,8 @@ class MigrationCollectorTests(unittest.TestCase):
 
     def test_actual_bigquery_http_adapter_uses_fixed_tls_endpoint_and_bounds(self):
         class Response(io.BytesIO): status=200
-        with patch.dict(os.environ,{'BIGQUERY_ACCESS_TOKEN':'synthetic-token'}):client=collectors.HTTPSBigQueryTransport(timeout=2)
+        marker = secrets.token_hex(12)
+        with patch.dict(os.environ,{'BIGQUERY_ACCESS_TOKEN':marker}):client=collectors.HTTPSBigQueryTransport(timeout=2)
         with patch.object(client.opener,'open',return_value=Response(b'{"jobComplete":false}')) as opened:
             raw=client.query('fixture-project',collectors.bigquery_body(self.bq))
         call=opened.call_args

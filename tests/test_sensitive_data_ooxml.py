@@ -1,5 +1,6 @@
 """OOXML relationship parts retain ordinary bounded disclosure scanning."""
 import io
+import secrets
 from pathlib import Path
 import sys
 import unittest
@@ -54,7 +55,7 @@ class SensitiveOOXMLTests(unittest.TestCase):
         for extension, member in (('.xlsx', '_rels/.rels'), ('.xlsx', 'xl/_rels/workbook.xml.rels'),
                                   ('.docx', 'word/_rels/document.xml.rels')):
             for target, rule in (('mailto:fictional&#64;example.org', 'pii.email'),
-                                 ('Bearer synthetic-token-123', 'credential.bearer')):
+                                 ('Bearer ' + secrets.token_hex(12), 'credential.bearer')):
                 with self.subTest(member=member, rule=rule):
                     content = replace_member(self.files[extension], member, relationship(target))
                     report = scanner.scan_bytes(archive([('plan' + extension, content)]), 'delivery.zip')

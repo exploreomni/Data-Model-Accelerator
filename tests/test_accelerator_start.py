@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 def load(path):
@@ -448,8 +448,10 @@ class StartTests(unittest.TestCase):
         with patch.object(verifier, '_windows') as windows:
             windows.return_value.no_links.side_effect = lambda path: path
             result = task(self.folder)
-            self.assertEqual(result['operations']['omni-read']['route'], 'api')
-            self.assertEqual(result['first_hold']['step'], 'dashboard-write')
+            self.assertIsNone(result['operations']['omni-read']['route'])
+            self.assertEqual(result['operations']['omni-read']['status'], 'choose_connection')
+            self.assertTrue(any('API' in item for item in result['operations']['omni-read']['choices']))
+            self.assertEqual([h['step'] for h in result['holds']], ['omni-read', 'dashboard-write'])
             self.assertEqual(task(self.folder, 'cli')['operations']['omni-read']['status'], 'windows_cli_preview')
             self.assertEqual(task(self.folder, 'mcp')['operations']['model-update']['status'], 'runner_required')
             self.assertEqual(task(self.folder, 'offline')['operations']['model-update']['route'], None)
@@ -532,6 +534,121 @@ class BuildResumeTests(unittest.TestCase):
                           ('destination', 'How will teams use it?', 'open')))]
         self.options = dict(host='claude_code', focus='artifacts', workspace=self.folder,
                             need=['omni-read'], route='mcp')
+
+    def windows_start(self, entry, need, observed, *, intent='net-new', **kwargs):
+        verifier = entry._verifier()
+        task = verifier.check_task
+
+        def windows(*args, **options):
+            with patch.object(verifier, '_windows'), patch.object(verifier, '_work_parent', return_value=str(self.folder)):
+                return dict(task(*args, **options), platform='win32')
+
+        options = dict(self.options, need=need, observed=observed)
+        if intent == 'resume':
+            options.pop('focus')
+        with patch.object(entry, '_verifier', return_value=verifier), patch.object(verifier, 'check_task', windows):
+            return entry.start(intent, **dict(options, **kwargs))
+
+    def test_windows_save_intent_precedes_connection_and_survives_handoff(self):
+        for path in self.entries.values():
+            entry = load(path)
+            for surface in ('dashboard', 'app'):
+                need = [surface + '-write']
+                observed = ['api:' + need[0]]
+                ask = self.windows_start(entry, need, observed, route='api')
+                self.assertEqual(ask['next_action'], 'choose_save')
+                self.assertEqual(ask['selected_route'], 'api')
+                self.assertNotIn('draft_step', ask)
+                self.assertNotIn('runner_required', json.dumps(ask))
+                for action in ('create', 'update'):
+                    for intent in ('net-new', 'resume', 'repair'):
+                        step = self.windows_start(entry, need, observed, intent=intent, route=ask['selected_route'],
+                                                  draft=action + '-' + surface)
+                        self.assertEqual(step['next_action'], 'check_draft_access')
+                        self.assertEqual(step['draft_step']['delivery'], 'artifact_accelerator')
+                        self.assertEqual(step['draft_step']['action'], action)
+                        self.assertFalse(step['authorizes_read'] or step['authorizes_write'])
+                with self.assertRaises(entry.SetupSelectionError):
+                    self.windows_start(entry, need + ['publish'], observed, draft='update-' + surface)
+                held = self.windows_start(entry, need, observed, route='cli', draft='update-' + surface)
+                self.assertEqual(held['next_action'], 'recover_draft')
+                self.assertEqual(held['draft_step']['route'], 'cli')
+                self.assertFalse(held['draft_step']['available'])
+
+    def test_published_query_requires_a_selected_capable_connector(self):
+        for path in self.entries.values():
+            entry = load(path)
+            for key in ('omni-read', 'omni-query', 'query'):
+                choose = self.windows_start(entry, [key], ['mcp:' + key, 'cli:' + key], route='auto')
+                self.assertEqual(choose['setup']['task']['first_hold']['step'], key)
+                self.assertEqual(choose['setup']['task']['operations'][key]['status'], 'choose_connection')
+                self.assertIn('MCP', choose['choices'][0])
+                self.assertIn('CLI', choose['choices'][1])
+            for route, observed in [('offline', ['mcp:omni-query']), ('mcp', ['mcp:omni-read']),
+                                    ('mcp', ['api:omni-query']), ('cli', ['cli:omni-query']),
+                                    ('auto', ['api:omni-query']), ('api', ['api:query'])]:
+                blocked = self.windows_start(entry, ['omni-query'], observed, route=route)
+                self.assertEqual(blocked['next_action'], 'recover')
+                self.assertFalse(blocked['authorizes_read'] or blocked['authorizes_write'])
+                if route == 'auto':
+                    self.assertIn('Use my Omni API connection', blocked['choices'])
+            with self.assertRaises(ValueError):
+                self.windows_start(entry, ['omni-query', 'query'], ['mcp:omni-query', 'runner:query'])
+            legacy = self.windows_start(entry, ['query'], ['mcp:query'])
+            self.assertIn('Read published data', legacy['choices'])
+            packet = entry.build_checkpoint(legacy, dict(items=self.items))
+            with self.assertRaises(entry.SetupSelectionError):
+                self.windows_start(entry, ['omni-query'], ['api:omni-query'], route='api', continue_build=packet)
+            resumed = self.windows_start(entry, ['omni-query'], ['mcp:omni-query'], continue_build=packet)
+            self.assertEqual(resumed['build_context']['items'], self.items)
+            self.assertEqual(resumed['next_action'], 'verify_connector_query')
+            self.assertFalse(resumed['authorizes_read'])
+            for route in ('mcp', 'api', 'cli'):
+                observed = [route + ':omni-query'] + (['runner:omni-query'] if route == 'cli' else [])
+                ready = self.windows_start(entry, ['omni-query'], observed, route=route)
+                self.assertEqual(ready['next_action'], 'verify_connector_query')
+                self.assertFalse(ready['authorizes_read'] or ready['authorizes_write'])
+            held = self.windows_start(entry, ['query'], ['mcp:omni-query'], focus='models')
+            self.assertEqual(held['setup']['task']['operations']['query']['status'], 'runner_required')
+            self.assertEqual(held['next_action'], 'recover')
+            self.assertNotIn('clarify_query', held['build_retry']['scope'])
+
+    def test_one_connector_read_is_bound_to_the_published_query(self):
+        from hashlib import sha256
+
+        def read(request):
+            self.assertTrue(request['read_only'] and request['published_only'])
+            self.assertEqual(request['scope'], scope)
+            self.assertEqual(request['route'], 'mcp')
+            digest = sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+            return dict(request_sha256=digest, published_only=True, complete=True, row_count=3, detail='private')
+
+        scope = dict(organization='sample', account='analyst', model='inventory', topic='stock',
+                     fields=['stock.count'], limit=5)
+        for path in self.entries.values():
+            entry = load(path)
+            ready = self.windows_start(entry, ['omni-query'], ['mcp:omni-query'])
+            connector = Mock()
+            for invalid in (dict(scope, limit=0), dict(scope, limit=True), dict(scope, limit=1001),
+                            dict(scope, branch='development'), dict(scope, sql=''), dict(scope, fields=[])):
+                self.assertEqual(entry.connector_query_step(ready, connector, invalid)['status'], 'pending')
+            connector.authorize_read.assert_not_called()
+            connector.authorize_read.return_value = False
+            self.assertEqual(entry.connector_query_step(ready, connector, scope)['status'], 'pending')
+            connector.read_query.assert_not_called()
+            connector.authorize_read.return_value = True
+            connector.read_query.side_effect = read
+            outcome = entry.connector_query_step(ready, connector, scope)
+            self.assertEqual(outcome, dict(status='read_complete', authorizes_read=False,
+                                           authorizes_write=False, row_count=3))
+            connector.read_query.assert_called_once_with(connector.authorize_read.call_args.args[0])
+            old = read(connector.read_query.call_args.args[0])
+            connector.read_query.side_effect = [old, RuntimeError('private')]
+            for _ in range(2):
+                held = entry.connector_query_step(ready, connector, scope)
+                self.assertEqual(held['status'], 'pending')
+                self.assertNotIn('private', json.dumps(held))
+            self.assertEqual(connector.read_query.call_count, 3)
 
     def test_clean_copy_keeps_the_interview_and_open_choices_in_both_entries(self):
         clean = shutil.copytree(self.folder, self.folder.parent / 'Clean')

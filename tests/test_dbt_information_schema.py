@@ -1,8 +1,10 @@
 """Synthetic offline format tests, not qualification of a native dbt v2 build."""
+import base64
 import contextlib
 import hashlib
 import io
 import json
+import secrets
 from pathlib import Path
 import stat
 import struct
@@ -65,6 +67,11 @@ class InformationSchemaTests(unittest.TestCase):
         self.snapshot.mkdir(parents=True)
         self.connection = duckdb.connect()
         self.addCleanup(self.connection.close)
+        marker = secrets.token_hex(12)
+        self.config_marker = marker
+        self.config_json = json.dumps({'password': marker})
+        self.query_marker = secrets.token_hex(12)
+        self.argument_marker = secrets.token_hex(12)
         self.models()
 
     def table(self, name, columns, rows):
@@ -82,7 +89,7 @@ class InformationSchemaTests(unittest.TestCase):
             'unique_id', 'name', 'resource_type', 'original_file_path', 'database_name',
             'schema_name', 'description', 'materialized', 'raw_code', 'config')], rows or [
                 ('model.demo.customers', 'customers', 'model', 'models/customers.sql', 'analytics',
-                 'mart', 'Customer records', 'table', 'select raw_secret from source', '{"password":"hidden-value"}'),
+                 'mart', 'Customer records', 'table', "select field_" + self.query_marker + " from orders", self.config_json),
                 ('model.demo.orders', 'orders', 'model', 'models/orders.sql', 'analytics',
                  'mart', 'Order records', 'view', '{{ unsafe_macro() }}', '{}'),
             ])
@@ -102,10 +109,10 @@ class InformationSchemaTests(unittest.TestCase):
     def runtime(self, command='build', invocation='invocation-a'):
         self.table('dbt_rt.invocations', [('invocation_id', 'VARCHAR'), ('command', 'VARCHAR'),
                                          ('dbt_version', 'VARCHAR'), ('args', 'VARCHAR'), ('vars_override', 'VARCHAR')], [
-            (invocation, command, '2.0.0', '--vars hidden-secret', '{"password":"hidden-value"}')])
+            (invocation, command, '2.0.0', json.dumps({'args': self.argument_marker}), self.config_json)])
         self.table('dbt_rt.run_results', [('unique_id', 'VARCHAR'), ('invocation_id', 'VARCHAR'),
                                          ('status', 'VARCHAR'), ('execution_time', 'DOUBLE'), ('message', 'VARCHAR')], [
-            ('model.demo.orders', invocation, 'success', 1.25, 'password: hidden-value')])
+            ('model.demo.orders', invocation, 'success', 1.25, f'password: {self.config_marker}')])
 
     def read(self, stage='unknown'):
         return reader.read_information_schema(self.snapshot, source_root=self.project, stage=stage)
@@ -217,31 +224,34 @@ class InformationSchemaTests(unittest.TestCase):
     def test_missing_and_unknown_files_explicit_and_secret_fields_excluded(self):
         self.runtime()
         for table in ('dbt.project_vars', 'dbt.project_env_vars', 'dbt_rt.adapter_queries'):
-            self.table(table, [('secret', 'VARCHAR')], [('password: hidden-value',)])
+            self.table(table, [('secret', 'VARCHAR')], [(f'password: {self.config_marker}',)])
         (self.snapshot / 'views.sql').write_text("COPY (SELECT 1) TO '/tmp/must-not-run'")
         report = self.read()
         serialized = json.dumps(report)
-        for secret in ('hidden-value', 'hidden-secret', 'raw_secret', 'unsafe_macro', 'must-not-run'):
+        for secret in (self.config_marker, self.argument_marker, self.query_marker, 'unsafe_macro', 'must-not-run'):
             self.assertNotIn(secret, serialized)
         self.assertEqual(sum(f['status'] == 'excluded_not_allowlisted' for f in report['source_files']), 4)
         self.assertIn('dbt.node_columns', report['coverage']['missing_tables'])
 
     def test_sensitive_allowed_description_rejected_without_echo(self):
+        marker = secrets.token_hex(12)
         self.table('dbt.models', [('unique_id', 'VARCHAR'), ('name', 'VARCHAR'), ('description', 'VARCHAR')], [
-            ('model.demo.customers', 'customers', 'api_key: VERY_PRIVATE_VALUE')])
+            ('model.demo.customers', 'customers', f'api_key: {marker}')])
         with self.assertRaisesRegex(reader.InformationSchemaError, 'sensitive_or_unscannable_metadata') as caught:
             self.read()
-        self.assertNotIn('VERY_PRIVATE_VALUE', str(caught.exception))
+        self.assertNotIn(marker, str(caught.exception))
 
     def test_allowed_description_encoded_secret_is_detected(self):
+        encoded = base64.b64encode(self.config_json.encode()).decode('ascii')
         self.table('dbt.models', [('unique_id', 'VARCHAR'), ('name', 'VARCHAR'), ('description', 'VARCHAR')], [
-            ('model.demo.customers', 'customers', 'data:text/plain;base64,cGFzc3dvcmQ6IHByaXZhdGUtdmFsdWU=')])
+            ('model.demo.customers', 'customers', 'data:text/plain;base64,' + encoded)])
         self.reject('sensitive_or_unscannable_metadata')
 
     def test_unrecognized_command_line_never_leaks_vars(self):
-        self.runtime(command='build --vars password: PRIVATE_VALUE')
+        marker = secrets.token_hex(12)
+        self.runtime(command=f'build --vars password: {marker}')
         report = self.read()
-        self.assertNotIn('PRIVATE_VALUE', json.dumps(report))
+        self.assertNotIn(marker, json.dumps(report))
         self.assertNotIn('command', report['runtime']['invocations'][0])
 
     def test_empty_tables_are_distinct_from_missing(self):
@@ -346,12 +356,13 @@ class InformationSchemaTests(unittest.TestCase):
 
     def test_malformed_and_forged_parquet_rejected_with_safe_errors(self):
         path = self.snapshot / 'dbt.models.parquet'
-        for raw in (b'password: NEVER_ECHO_THIS', b'PAR1bad!' + struct.pack('<I', 4) + b'PAR1',
+        marker = secrets.token_hex(12).encode()
+        for raw in (b'password: ' + marker, b'PAR1bad!' + struct.pack('<I', 4) + b'PAR1',
                     b'PAR1bad!' + struct.pack('<I', reader.MAX_FOOTER_BYTES + 1) + b'PAR1'):
             path.write_bytes(raw)
             with self.assertRaises(reader.InformationSchemaError) as caught:
                 self.read()
-            self.assertNotIn('NEVER_ECHO_THIS', str(caught.exception))
+            self.assertNotIn(marker.decode(), str(caught.exception))
 
     def test_row_file_byte_and_expanded_bounds(self):
         with patch.object(reader, 'MAX_ROWS', 1):

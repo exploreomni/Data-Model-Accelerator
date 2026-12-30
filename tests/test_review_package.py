@@ -85,7 +85,7 @@ class ReviewPackageTests(unittest.TestCase):
         ids = {item[0] for item in new_artifacts}
         self.package["artifacts"] = [a for a in self.package["artifacts"] if a["id"] not in ids]
         for aid, role, path in new_artifacts:
-            self.package["artifacts"].append({"id": aid, "role": role, "path": str(path.relative_to(self.root)),
+            self.package["artifacts"].append({"id": aid, "role": role, "path": path.relative_to(self.root).as_posix(),
                                                "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
 
     def verify(self, stage="local"):

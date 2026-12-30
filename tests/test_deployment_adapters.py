@@ -16,25 +16,35 @@ WORKFLOW_COMMIT = 'b' * 40
 COMMON = {'framework': 'native_sql', 'warehouse': 'snowflake', 'environment': 'test',
           'namespace': {'database': 'TEST_DB', 'schema': 'GOLD'}, 'identity': 'service_principal',
           'runtime_version': 'pinned-runtime-1'}
+
+
+def auth_reference(variable, *, field='token'):
+    # Adapter declarations identify an environment variable, never a value.
+    if not variable.isidentifier() or not variable.isascii():
+        raise ValueError('Expected a synthetic environment variable name')
+    return {field: variable}
+
+
+
 # These are synthetic configuration examples, not discovered accounts or IDs.
 TARGET_EXAMPLES = {
     'github_workflow': {'framework': 'github', 'owner': 'example', 'repo': 'models', 'workflow_id': 123,
-                        'workflow_ref': 'approved-release', 'workflow_sha': WORKFLOW_COMMIT, 'auth_env': {'token': 'GITHUB_TOKEN'}},
+                        'workflow_ref': 'approved-release', 'workflow_sha': WORKFLOW_COMMIT, 'auth_env': auth_reference('GITHUB_TOKEN')},
     'dbt_platform': {'framework': 'dbt', 'base_url': 'https://cloud.getdbt.com', 'account_id': 1, 'project_id': 2,
-                     'environment_id': 3, 'job_id': 4, 'auth_env': {'token': 'DBT_TOKEN'}},
+                     'environment_id': 3, 'job_id': 4, 'auth_env': auth_reference('DBT_TOKEN')},
     'coalesce': {'framework': 'coalesce', 'base_url': 'https://app.coalescesoftware.io', 'environment_id': 3,
                  'job_id': 4, 'profile': 'test', 'auth_env': {'config': 'COA_CONFIG'}},
-    'snowflake_sql': {'base_url': 'https://example.snowflakecomputing.com', 'role': 'MODELER', 'compute': 'TEST_WH', 'auth_env': {'token': 'SNOWFLAKE_TOKEN'}},
+    'snowflake_sql': {'base_url': 'https://example.snowflakecomputing.com', 'role': 'MODELER', 'compute': 'TEST_WH', 'auth_env': auth_reference('SNOWFLAKE_TOKEN')},
     'databricks_bundle': {'framework': 'bundle', 'warehouse': 'databricks', 'base_url': 'https://example.cloud.databricks.com',
                           'profile': 'test', 'bundle_name': 'models', 'bundle_target': 'test', 'workspace_root': '/Workspace/models/test',
-                          'auth_env': {'token': 'DATABRICKS_TOKEN'}},
-    'databricks_job': {'warehouse': 'databricks', 'base_url': 'https://example.cloud.databricks.com', 'job_id': 42, 'auth_env': {'token': 'DATABRICKS_TOKEN'}},
-    'bigquery_sql': {'warehouse': 'bigquery', 'namespace': {'dataset': 'gold'}, 'project': 'example-project', 'location': 'US', 'auth_env': {'token': 'GCP_TOKEN'}},
+                          'auth_env': auth_reference('DATABRICKS_TOKEN')},
+    'databricks_job': {'warehouse': 'databricks', 'base_url': 'https://example.cloud.databricks.com', 'job_id': 42, 'auth_env': auth_reference('DATABRICKS_TOKEN')},
+    'bigquery_sql': {'warehouse': 'bigquery', 'namespace': {'dataset': 'gold'}, 'project': 'example-project', 'location': 'US', 'auth_env': auth_reference('GCP_TOKEN')},
     'dataform': {'framework': 'dataform', 'warehouse': 'bigquery', 'namespace': {'dataset': 'gold'}, 'project': 'example-project', 'location': 'us-central1',
-                 'repository': 'models', 'service_account': 'modeler@example-project.iam.gserviceaccount.com', 'auth_env': {'token': 'GCP_TOKEN'}},
+                 'repository': 'models', 'service_account': 'modeler@example-project.iam.gserviceaccount.com', 'auth_env': auth_reference('GCP_TOKEN')},
     'redshift_sql': {'warehouse': 'redshift', 'region': 'us-east-1', 'workgroup_name': 'test-workgroup', 'auth_env': {'credentials': 'AWS_SHARED_CREDENTIALS_FILE'}},
-    'clickhouse_sql': {'warehouse': 'clickhouse', 'base_url': 'https://example.clickhouse.cloud:8443', 'auth_env': {'password': 'CLICKHOUSE_PASSWORD'}},
-    'motherduck_sql': {'warehouse': 'motherduck', 'namespace': {'database': 'test_db'}, 'auth_env': {'token': 'motherduck_token'}},
+    'clickhouse_sql': {'warehouse': 'clickhouse', 'base_url': 'https://example.clickhouse.cloud:8443', 'auth_env': auth_reference('CLICKHOUSE_PASSWORD', field='password')},
+    'motherduck_sql': {'warehouse': 'motherduck', 'namespace': {'database': 'test_db'}, 'auth_env': auth_reference('motherduck_token')},
 }
 
 
