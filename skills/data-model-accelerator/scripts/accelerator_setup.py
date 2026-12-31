@@ -1499,7 +1499,9 @@ def _work_parent(path, setup):
 
 
 def check_task(setup, parent, needs, observed, route, *, overrides=None, new_artifact=False,
-               offer_methods=True, draft=False, clarify_save=False):
+               offer_methods=True, draft=False, clarify_save=False, app_publish=False):
+    if type(app_publish) is not bool or app_publish and (draft or list(needs) != ['publish']):
+        raise ValueError('Check publishing one App draft separately.')
     overrides = operation_routes(route, operation_route=overrides or {})
     if route not in ROUTES or any(n not in NEEDS for n in needs) or any(o not in OBSERVED for o in observed):
         raise ValueError('unknown operation or route')
@@ -1556,7 +1558,8 @@ def check_task(setup, parent, needs, observed, route, *, overrides=None, new_art
         connector_query = key == 'omni-query'
         local_draft = (win and draft and key in ('app-write', 'dashboard-write')
                        and selected_policy == selected_route == 'api')
-        if local_draft:
+        local_app_publish = (win and app_publish and key == 'publish' and selected_policy == selected_route == 'api')
+        if local_draft or local_app_publish:
             # The built-in path checks the selected user profile and permissions separately.
             status = 'requires_verification'
         elif ask_method or (connector_query and selected_policy == 'auto'):
@@ -1572,11 +1575,24 @@ def check_task(setup, parent, needs, observed, route, *, overrides=None, new_art
               and len(needs) == 1 and selected_policy != 'offline'):
             status = 'choose_save'
             hold(key, 'Save a draft or publish?')
+        elif win and draft and key == 'app-write' and selected_policy == 'api' and not matches:
+            status = 'unavailable'
+            hold(key, 'Check the selected Omni user connection and Windows Hello before saving this draft.')
+        elif win and app_publish and (selected_policy == 'auto' or not has_runner or not matches):
+            if selected_policy == 'auto':
+                selected_route = None
+            status = ('choose_connection' if selected_policy == 'auto' else
+                      'offline' if selected_policy == 'offline' else 'unavailable')
+            hold(key, 'Keep this draft. You can check App publishing with your Omni API connection '
+                 'and Windows Hello or publish manually in Omni.')
         elif win and key in WINDOWS_RUNNER and (not has_runner or not matches):
             status = 'runner_required'
             hold(key, 'Use a read-only connection for published data. To verify model changes, check the approved runner and branch.'
                  if key == 'query' else 'Check the approved signed model runner and existing development branch.'
                  if key == 'model-update' else
+                 'Keep your work. For an App draft, ask Start Omni to check publishing separately using '
+                 'your Omni API connection and Windows Hello. You can also publish manually in Omni.'
+                 if key == 'publish' else
                  'Keep the local candidate. Check the approved host for this exact operation.')
         elif not matches:
             status = 'unobserved'
@@ -1609,7 +1625,9 @@ def check_task(setup, parent, needs, observed, route, *, overrides=None, new_art
                                          'draft access or continue locally.')
         if local_draft:
             steps[key]['local_draft'] = True
-        elif win and has_runner and matches:
+        elif local_app_publish:
+            steps[key]['local_app_publish'] = True
+        elif win and has_runner and matches and (not app_publish or selected_route):
             steps[key]['runner_observed'] = True
     return {'platform': sys.platform, 'python': '.'.join(map(str, sys.version_info[:3])),
             'work_parent': selected, 'operations': steps, 'route': route,
