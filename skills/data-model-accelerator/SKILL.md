@@ -11,7 +11,7 @@ For all migrations, refactors and new builds, vet direct, transitive and bundled
 
 Use [Start Omni](references/start-omni.md) for first contact, setup and routing. Preserve existing runs, scoped requests and focused fixes. For migrations and refactors check model reuse and downstream effects together. Use `guided_workflow.py joint-assessment --run RUN` for the saved review context. Return artifact-led work to its owner. Never initialize a modeling run for a tour or verified reuse.
 
-For a new build, follow **Continue a new build** in Start Omni before live discovery. Keep the brief and pending task in chat. A setup hold pauses live reads, including scripts. After clean copies, recheck the same task and continue without repeating the welcome or interview.
+For a new build, follow **Continue a new build** in Start Omni before live discovery. Keep the brief and pending task in chat. A setup hold pauses live reads, including scripts. After clean copies, recheck the same task and continue without repeating the welcome or interview. For an existing build, resume the verified next action once. Keep App, dashboard and report delivery separate.
 
 For “Show me around” or a sample, follow the interactive tour in Start Omni. Show one fictional step, wait for a choice, and keep the tour in chat. Leave the tour on request. Discard sample choices before real setup.
 
