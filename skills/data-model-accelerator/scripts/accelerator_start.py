@@ -186,7 +186,7 @@ def _review_folder(parent, purpose, setup):
 
 def _setup(options, workspace, inspect_root, work_parent, need, observed, route, manifest,
            source_route, omni_route, operation_route, interview, required, new_artifact=False, model_parsers=False,
-           build=False, draft=False, clarify_save=False):
+           build=False, draft=False, clarify_save=False, app_publish=False, app_build=False):
     # Load only the first-party verifier next to this entry, never a script
     # discovered in a companion, reference, customer project or current directory.
     here = Path(__file__).absolute()
@@ -310,8 +310,11 @@ def _setup(options, workspace, inspect_root, work_parent, need, observed, route,
             need = tuple(dict.fromkeys([*need, *accounts]))
         result['task'] = module.check_task(result, parent, need, observed, route,
                                            overrides=overrides, new_artifact=new_artifact, draft=draft,
-                                           clarify_save=clarify_save,
+                                           clarify_save=clarify_save, app_publish=app_publish,
                                            offer_methods=not (guidance and guidance.get('operations')))
+        if (result['task']['platform'] == 'win32' and clarify_save
+                and (app_build or app_publish or list(need) == ['app-write'])):
+            result['app_delivery'] = _app_delivery(route, overrides, observed)
     return result, guidance
 
 
@@ -484,6 +487,66 @@ _DRAFT_HELP = {
 }
 
 
+def _app_delivery(route, overrides, observed):
+    """Describe two independent Windows options. Never select a connection or add a task."""
+    def capability(key):
+        policy = overrides.get(key, route)
+        if policy == 'offline':
+            status = 'offline'
+        elif policy == 'auto':
+            status = 'choose_connection'
+        elif policy + ':' + key in observed and (policy == 'api' or 'runner:' + key in observed):
+            status = 'requires_verification'
+        else:
+            status = 'unavailable'
+        return dict(route=policy, status=status)
+
+    return dict(draft=capability('app-write'), publish=capability('publish'),
+                message='Save a draft and publish it in separate steps. I can check each one using your '
+                        'Omni API connection and Windows Hello. You can also publish manually in Omni.',
+                choices=['Check draft access', 'Check App publishing', 'Publish manually in Omni', 'Keep working locally'],
+                authorizes_read=False, authorizes_write=False)
+
+
+def _app_publish_entry(result):
+    """Only an explicit existing App draft can use built-in publishing."""
+    setup = result.get('setup', {})
+    task = setup.get('task', {})
+    result.update(authorizes_read=False, authorizes_write=False)
+    if task.get('platform') != 'win32' or result['next_action'] not in ('existing_workflow', 'resume_existing'):
+        return result
+    hold = next((h for h in task['holds'] if h['step'] != 'publish'), None)
+    if hold:
+        return dict(result, next_action='recover', message=hold['recovery'])
+    here = Path(__file__).parents[1].name
+    if (setup['oaa']['status'] != 'ready' or setup['pair'] == 'entry_mismatch'
+            or (here != NAMES['oaa'] and setup['pair'] != 'compatible_entry')):
+        return dict(result, next_action='recover', message='Reopen this work with the matching reviewed Artifact Accelerator.')
+    operation = task['operations']['publish']
+    option = result['app_delivery']['publish']
+    if task['first_hold'] or option['status'] != 'requires_verification':
+        reason = {'offline': 'You chose to work offline.',
+                  'unavailable': 'I couldn’t confirm App publishing for the selected connection.',
+                  'choose_connection': 'Choose a connection for App publishing.'}.get(
+                      option['status'], 'Recheck the selected connection.')
+        return dict(result, next_action='recover_app_publish',
+                    message=reason + ' Your work stays in place. You can check App publishing separately '
+                                     'using your Omni API connection and Windows Hello.',
+                    choices=['Use my Omni API connection', 'Review connection choices', 'Check draft access',
+                             'Publish manually in Omni', 'Keep working locally'])
+    if here != NAMES['oaa']:
+        return dict(result, next_action='artifact_accelerator',
+                    message='Continue the App publishing check in the matching Artifact Accelerator. '
+                            'Keep the same project, draft and selected connection.')
+    if operation.get('local_app_publish') is not True:
+        return result  # Keep existing runner-backed connections on their original path.
+    return dict(result, next_action='check_app_publish_access',
+                publish_step=dict(surface='app', action='publish', route='api', available=True,
+                                  delivery='artifact_accelerator'),
+                message='May I check publishing access and the reviewed App draft on main? '
+                        'Publishing requires a separate confirmation.')
+
+
 def _draft_entry(result):
     """Local discovery only. A route and an observed runner are never proof of access."""
     setup = result.get('setup', {})
@@ -642,9 +705,20 @@ def _build_handoff(entry, surfaces, expected):
         host_activation=setup['host_activation'], authorizes_read=False, authorizes_write=False)
 
 
-def start(intent='welcome', *, continue_build=None, draft=None, build_surfaces=(),
+def start(intent='welcome', *, continue_build=None, draft=None, app_publish=False, build_surfaces=(),
           build_package_sha256=None, **options):
-    """Check just the requested draft operation before starting connected work."""
+    """Check just the requested operation before starting connected work."""
+    if type(app_publish) is not bool or app_publish and (
+            intent not in ('net-new', 'repair', 'resume') or options.get('focus') == 'models'
+            or draft is not None or build_surfaces or build_package_sha256 is not None or continue_build is not None
+            or options.get('resume_request') is not None or options.get('connections') is not None
+            or any(options.get(k) for k in ('save_only', 'check_branch', 'review_branches', 'model_parsers',
+                                           'source', 'source_route', 'report_needed', 'refactor_next'))
+            or options.get('need') and list(options['need']) != ['publish']):
+        raise SetupSelectionError('Check publishing one existing App draft separately.')
+    if app_publish:
+        return _app_publish_entry(_start_work(
+            intent, **dict(options, focus=None if intent == 'resume' else 'artifacts', need=['publish'], app_publish=True)))
     if build_surfaces or build_package_sha256 is not None:
         if (intent != 'net-new' or options.get('focus') == 'models' or options.get('save_only')
                 or options.get('host', 'unknown') not in ('codex', 'claude_code', 'cursor', 'unknown')
@@ -662,6 +736,8 @@ def start(intent='welcome', *, continue_build=None, draft=None, build_surfaces=(
         if 'build_handoff' in result:
             task = result['setup'].get('task', {})
             hold = task.get('first_hold') or {}
+            if 'app_delivery' in result:
+                result['build_handoff']['app_delivery'] = result['app_delivery']
             result['build_handoff'].update(next_action=result['next_action'], message=result['message'],
                 hold='setup' if result.get('pending_setup') else hold.get('step'))
             if 'choices' in result:
@@ -772,7 +848,7 @@ def _start_work(intent='welcome', *, continue_build=None, build_surfaces=(), bui
             or set(continue_build) != {'retry', 'items'} or type(continue_build['retry']) is not dict
             or any(key not in BUILD_READS for key in needs)):
         raise SetupSelectionError('Use the original build conversation and its pending read only.')
-    result = _draft_entry(_start(intent, **options))
+    result = _draft_entry(_start(intent, app_build='app' in build_surfaces, **options))
     setup = result.get('setup', {})
     routes = setup.pop('build_routes', {})
     if build_surfaces or build_package_sha256 is not None:
@@ -896,7 +972,7 @@ def _start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
           saved_work=False, source=None, source_route=None, omni_route=None, operation_route=(),
           connections=None, environment='auto', tour_choices=(), refactor_next=None,
           report_needed=False, save_only=False, resume_request=None, check_branch=False,
-          review_branches=False, model_parsers=False, draft=False, **options):
+          review_branches=False, model_parsers=False, draft=False, app_publish=False, app_build=False, **options):
     """Return the next host instruction without opening a project or contacting a service."""
     if intent not in INTENTS or focus not in (None, 'models', 'artifacts'):
         raise ValueError('Unknown work choice.')
@@ -964,6 +1040,7 @@ def _start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                                  manifest=manifest, source_route=source_route, omni_route=omni_route,
                                  operation_route=operation_route, interview=interview, required=required,
                                  new_artifact=new_artifact, model_parsers=model_parsers, draft=draft,
+                                 app_publish=app_publish, app_build=app_build,
                                  clarify_save=intent in ('net-new', 'repair', 'resume') and focus != 'models',
                                  build=intent == 'net-new' and not save_only)
     except OSError as exc:
@@ -1043,6 +1120,8 @@ def _start(intent='welcome', *, focus=None, workspace=None, inspect_root=None,
                         message='Which saved migration should I use for a read-only branch review?')
         return dict(result, next_action='check_saved_branch',
                     message='Which saved migration and existing branch should I check against main?')
+    if 'app_delivery' in setup:
+        result.update(app_delivery=setup.pop('app_delivery'), authorizes_read=False)
     if intent == 'resume':
         if resume_request is not None:
             result['authorizes_read'] = False
@@ -1396,6 +1475,51 @@ def _local_draft_steps(entry, request, stream=None):
         yield dict(status='pending', authorizes_write=False, message=_DRAFT_HELP['unknown'])
 
 
+def _local_publish_steps(entry, request, stream=None):
+    """Use only the local verified Artifact Accelerator for a single App publish request."""
+    setup = entry.get('setup', {})
+    task = setup.get('task', {})
+    if (sys.platform != 'win32' or Path(__file__).parents[1].name != NAMES['oaa']
+            or entry.get('next_action') != 'check_app_publish_access'
+            or entry.get('authorizes_read') is not False or entry.get('authorizes_write') is not False
+            or setup.get('oaa', {}).get('status') != 'ready' or setup.get('pair') == 'entry_mismatch'
+            or task.get('platform') != 'win32' or task.get('holds') != [] or task.get('first_hold')
+            or task.get('operations') != {'publish': dict(route='api', status='requires_verification',
+                                                          local_app_publish=True)}
+            or entry.get('publish_step') != dict(surface='app', action='publish', route='api', available=True,
+                                                  delivery='artifact_accelerator')):
+        yield dict(status='pending', authorizes_read=False, authorizes_write=False,
+                   message='Recheck App publishing in the matching Artifact Accelerator. Keep the existing draft.')
+        return
+    try:
+        file = Path(__file__).resolve().parents[2] / 'omni-app-engineer/scripts/windows_app_publish.py'
+        spec = importlib.util.spec_from_file_location('_start_local_publish', file)
+        host = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(host)
+        if stream is None:
+            yield host.local_step(entry, request)
+        else:
+            yield from host.local_session(entry, stream)
+    except (Exception, KeyboardInterrupt):
+        yield dict(status='pending', authorizes_read=False, authorizes_write=False,
+                   message='I couldn’t verify the publishing result. Check the saved outcome before trying again.')
+
+
+def _private_request(limit, build=False):
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise SetupSelectionError('Supply each request field once.')
+        return dict(pairs)
+
+    raw = sys.stdin.buffer.read(limit + 1)
+    if len(raw) > limit:
+        raise SetupSelectionError('Shorten the build context.' if build else 'Use a shorter request.')
+    request = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique)
+    if type(request) is not dict:
+        raise SetupSelectionError('Supply one request.')
+    return request
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--intent', choices=INTENTS, default='welcome')
@@ -1433,6 +1557,12 @@ def main(argv=None):
     for side in ('source', 'omni'):
         parser.add_argument('--' + side + '-route', choices=('auto', 'mcp', 'cli', 'api', 'offline'))
     parser.add_argument('--operation-route', action='append', default=[], help='Override one OPERATION=ROUTE')
+    parser.add_argument('--app-publish', action='store_true',
+                        help='Check publishing separately for a reviewed draft of an existing App on main.')
+    parser.add_argument('--publish-request-stdin', action='store_true',
+                        help='One Windows App publishing step. Requires separate interactive verification.')
+    parser.add_argument('--publish-session-stdin', action='store_true',
+                        help='One interactive Windows App publish task. Send one private JSON line per turn.')
     parser.add_argument('--draft-request-stdin', action='store_true',
                         help='One selected Windows draft step. Requires separate interactive verification.')
     parser.add_argument('--draft-session-stdin', action='store_true',
@@ -1455,29 +1585,24 @@ def main(argv=None):
         build = args.pop('continue_build_stdin')
         local = args.pop('draft_request_stdin')
         session = args.pop('draft_session_stdin')
+        publish = args.pop('publish_request_stdin')
+        publish_session = args.pop('publish_session_stdin')
+        if ((publish or publish_session) and (not args['app_publish'] or args['route'] != 'api'
+                                              or (publish and publish_session))
+                or args['app_publish'] and (local or session or args['draft'] or stdin or resume or build
+                                             or (publish or publish_session) and redacted)):
+            raise SetupSelectionError('Check one App publication separately with the selected API connection.')
         if (local or session) and (not args['draft'] or args['route'] != 'api' or stdin or redacted
                                    or resume or build or (local and session)):
             raise SetupSelectionError('Use one draft with the selected API connection and no other request.')
-        if resume or build or local:
+        if resume or build:
             if stdin or redacted or resume and build:
                 raise SetupSelectionError('Keep private interview answers separate from setup exports and connections.')
             if build and args['intent'] != 'net-new':
                 raise SetupSelectionError('Continue the original new build only.')
             if resume and args['intent'] != 'resume':
                 raise SetupSelectionError('Use named resume on its own without connections or diagnostics.')
-            limit = 65536 if build or local else 4096
-            raw = sys.stdin.buffer.read(limit + 1)
-            if len(raw) > limit:
-                raise SetupSelectionError('Shorten the build context.' if build else 'Use a short saved name.')
-            def unique(pairs):
-                if len(dict(pairs)) != len(pairs):
-                    raise SetupSelectionError('Supply each interview field once.')
-                return dict(pairs)
-            request = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique)
-            if type(request) is not dict:
-                raise SetupSelectionError('Supply one interview request.')
-            if not local:
-                args['continue_build' if build else 'resume_request'] = request
+            args['continue_build' if build else 'resume_request'] = _private_request(65536 if build else 4096, build)
         if stdin and args['save_only']:
             raise SetupSelectionError('Keep a saved interview offline, without connection details.')
         if stdin and not args['tour_choices'] and args['intent'] in MIGRATIONS and args['source']:
@@ -1486,12 +1611,20 @@ def main(argv=None):
                 raise SetupSelectionError('Use a smaller nonsecret account summary.')
             args['connections'] = json.loads(raw.decode('utf-8-sig'))
         result = start(**args)
+        if (publish or publish_session) and result.get('next_action') == 'check_app_publish_access':
+            request = _private_request(65536) if publish else None
+            for reply in _local_publish_steps(result, request, sys.stdin.buffer if publish_session else None):
+                print(json.dumps(reply, allow_nan=False), flush=True)
+            return 0
         if session and result.get('next_action') == 'check_draft_access':
             for reply in _local_draft_steps(result, None, sys.stdin.buffer):
                 print(json.dumps(reply, allow_nan=False), flush=True)
             return 0
         if local and result.get('next_action') == 'check_draft_access':
-            result = local_draft_step(result, request)
+            step = result['draft_step']
+            consume = (sys.platform == 'win32' and Path(__file__).parents[1].name == NAMES['oaa']
+                       and step.get('delivery') == 'artifact_accelerator' and step['route'] == 'api')
+            result = local_draft_step(result, _private_request(65536) if consume else None)
         if redacted:
             result = diagnostic(result)
     except (OSError, ValueError, ImportError, SyntaxError, RecursionError) as error:

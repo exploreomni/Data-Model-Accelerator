@@ -603,6 +603,135 @@ class BuildResumeTests(unittest.TestCase):
                 self.assertEqual(held['draft_step']['route'], 'cli')
                 self.assertFalse(held['draft_step']['available'])
 
+    def test_windows_app_readiness_is_separate_from_draft_and_publish(self):
+        for role, path in self.entries.items():
+            entry = load(path)
+            advice = self.windows_start(entry, [], ['api:app-write'], route='api', build_surfaces=['app'])
+            self.assertEqual(advice['app_delivery'], advice['build_handoff']['app_delivery'])
+            self.assertEqual(advice['app_delivery']['draft']['status'], 'requires_verification')
+            self.assertEqual(advice['app_delivery']['publish']['status'], 'unavailable')
+            self.assertIn('Windows Hello', advice['app_delivery']['message'])
+            self.assertFalse(advice['setup']['task']['operations'])
+            self.assertFalse(advice['authorizes_read'] or advice['authorizes_write'])
+            for surface in ('dashboard', 'report'):
+                other = self.windows_start(entry, [], [], build_surfaces=[surface])
+                self.assertNotIn('app_delivery', other)
+            for intent in ('net-new', 'repair', 'resume'):
+                check = self.windows_start(entry, [], ['api:publish'], route='api', intent=intent, app_publish=True)
+                self.assertEqual(check['app_delivery']['draft']['status'], 'unavailable')
+                self.assertEqual(check['app_delivery']['publish']['status'], 'requires_verification')
+                self.assertEqual(check['setup']['task']['operations'], {
+                    'publish': dict(route='api', status='requires_verification', local_app_publish=True)})
+                self.assertFalse(check['authorizes_read'] or check['authorizes_write'])
+                self.assertNotIn('draft_step', check)
+                if role == 'oaa':
+                    self.assertEqual(check['next_action'], 'check_app_publish_access')
+                    self.assertEqual(check['publish_step'], dict(surface='app', action='publish', route='api',
+                                                                  available=True, delivery='artifact_accelerator'))
+                else:
+                    self.assertEqual(check['next_action'], 'artifact_accelerator')
+                    self.assertNotIn('publish_step', check)
+
+    def test_windows_no_implicit_publish_or_connection_fallback(self):
+        for path in self.entries.values():
+            entry = load(path)
+            draft = self.windows_start(entry, [], ['api:publish'], route='api', draft='create-app')
+            self.assertEqual(draft['next_action'], 'recover_draft')
+            self.assertFalse(draft['draft_step']['available'])
+            self.assertNotIn('runner_required', json.dumps(draft))
+            generic = self.windows_start(entry, ['publish'], ['api:publish'], route='api')
+            self.assertEqual(generic['setup']['task']['operations']['publish']['status'], 'runner_required')
+            self.assertNotIn('publish_step', generic)
+            for route in ('offline', 'auto', 'mcp', 'cli', 'api'):
+                seen = ['api:app-write', 'cli:publish', 'mcp:publish']
+                if route != 'api':
+                    seen.append('api:publish')
+                held = self.windows_start(entry, [], seen, route=route, app_publish=True)
+                self.assertEqual(held['next_action'], 'recover_app_publish')
+                self.assertNotIn('runner_required', json.dumps(held))
+                self.assertEqual(held['setup']['task']['operations']['publish']['status'],
+                                 held['app_delivery']['publish']['status'])
+                self.assertNotIn('publish_step', held)
+                self.assertIn('Publish manually in Omni', held['choices'])
+                self.assertFalse(held['authorizes_read'] or held['authorizes_write'])
+            for route in ('mcp', 'cli'):
+                backed = self.windows_start(entry, [], ['runner:publish', route + ':publish', 'api:publish'],
+                                            route='api', operation_route=['publish=' + route], app_publish=True)
+                op = backed['setup']['task']['operations']['publish']
+                self.assertTrue(op['runner_observed'])
+                self.assertEqual(op['route'], route)
+                self.assertNotIn('publish_step', backed)
+            for options in (dict(draft='update-app'), dict(need=['app-write']), dict(check_branch=True),
+                            dict(intent='migration'), dict(build_surfaces=['app']), dict(focus='models')):
+                with self.assertRaises(entry.SetupSelectionError):
+                    entry.start(**dict(dict(intent='net-new', app_publish=True), **options))
+
+    def test_app_publish_respects_setup_holds_and_existing_mac_workflow(self):
+        for path in self.entries.values():
+            entry = load(path)
+            held = self.windows_start(entry, [], ['api:publish'], route='api', host='unknown', app_publish=True)
+            self.assertEqual(held['next_action'], 'recover')
+            self.assertNotIn('publish_step', held)
+            self.assertFalse(held['authorizes_read'] or held['authorizes_write'])
+            verifier = entry._verifier()
+            with patch.object(entry, '_verifier', return_value=verifier), patch.object(verifier, '_windows',
+                    return_value=None), patch.object(sys, 'platform', 'darwin'):
+                mac = entry.start('resume', app_publish=True, route='api', observed=['api:publish'],
+                                  host='cursor', workspace=self.folder)
+                self.assertEqual(mac['next_action'], 'resume_existing')
+                self.assertNotIn('app_delivery', mac)
+                self.assertNotIn('publish_step', mac)
+                self.assertFalse(mac['authorizes_read'] or mac['authorizes_write'])
+                self.assertNotIn('local_app_publish', mac['setup']['task']['operations']['publish'])
+
+    def test_publish_dispatch_consumes_private_input_only_in_artifact_accelerator(self):
+        import contextlib
+        import io
+        for role, path in self.entries.items():
+            entry = load(path)
+            args = ['--intent', 'resume', '--app-publish', '--route', 'api', '--observed', 'api:publish']
+            ready = self.windows_start(entry, [], ['api:publish'], route='api', intent='resume', app_publish=True)
+            owner = role == 'oaa'
+            for mode in ('--publish-request-stdin', '--publish-session-stdin'):
+                contents = io.BytesIO(b'{"step":"status"}\n')
+                with contextlib.ExitStack() as stack:
+                    stack.enter_context(patch.object(entry, 'start', return_value=ready))
+                    stack.enter_context(patch.object(sys, 'platform', 'win32'))
+                    stack.enter_context(patch.object(sys, 'stdin', buffer=contents))
+                    spec = stack.enter_context(patch.object(entry.importlib.util, 'spec_from_file_location'))
+                    factory = stack.enter_context(patch.object(entry.importlib.util, 'module_from_spec'))
+                    output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                    host = factory.return_value
+                    host.local_step.return_value = {'status': 'checked'}
+                    host.local_session.return_value = iter([{'status': 'pending'}])
+                    self.assertEqual(entry.main(args + [mode]), 0)
+                    result = json.loads(output.getvalue())
+                if not owner:
+                    self.assertEqual(result['next_action'], 'artifact_accelerator')
+                    self.assertEqual(contents.tell(), 0)
+                    spec.assert_not_called()
+                    continue
+                self.assertEqual(spec.call_args.args[1].name, 'windows_app_publish.py')
+                if mode == '--publish-request-stdin':
+                    host.local_step.assert_called_once_with(ready, {'step': 'status'})
+                    host.local_session.assert_not_called()
+                else:
+                    host.local_session.assert_called_once_with(ready, contents)
+                    host.local_step.assert_not_called()
+            if not owner:
+                saved = self.windows_start(entry, [], ['api:app-write'], route='api', draft='update-app')
+                with patch.object(entry, 'start', return_value=saved), patch.object(sys, 'platform', 'win32'), \
+                        patch.object(sys, 'stdin') as stdin, contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(entry.main(['--intent', 'net-new', '--route', 'api', '--draft', 'update-app',
+                                                 '--draft-request-stdin']), 0)
+                    self.assertEqual(json.loads(output.getvalue())['next_action'], 'artifact_accelerator')
+                    stdin.buffer.read.assert_not_called()
+            for extra in (['--diagnostic'], ['--publish-session-stdin'], ['--draft', 'create-app'],
+                          ['--continue-build-stdin'], ['--draft-request-stdin'], ['--connections-stdin']):
+                with patch.object(sys, 'stdin') as stdin, contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(entry.main(args + ['--publish-request-stdin'] + extra), 2)
+                    stdin.buffer.read.assert_not_called()
+
     def test_published_query_requires_a_selected_capable_connector(self):
         for path in self.entries.values():
             entry = load(path)
