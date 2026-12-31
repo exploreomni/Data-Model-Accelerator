@@ -345,6 +345,34 @@ class StartTests(unittest.TestCase):
         self.assertEqual(artifact['coordinator'], 'oaa')
         self.assertIn('reuse only', artifact['joint_assessment']['actions']['dma'])
 
+    def test_explicit_build_handoff_is_scoped_and_read_only(self):
+        for role in self.entries:
+            result = self.cli(role, '--intent', 'net-new', '--host', 'cursor', '--workspace', self.folder,
+                              '--build-surface', 'report', '--build-surface', 'app', '--build-surface', 'dashboard')
+            packet = result['build_handoff']
+            self.assertEqual(packet['surfaces'], {'app': 'app_authoring', 'dashboard': 'dashboard_authoring',
+                                                 'report': 'report_preparation'})
+            self.assertEqual(packet['package_sha256'], result['setup']['oaa']['identity_sha256'])
+            self.assertNotIn(str(self.folder), json.dumps(packet))
+            self.assertEqual(packet['host_activation'], 'unknown')
+            self.assertFalse(packet['authorizes_read'] or packet['authorizes_write'] or result['paired_assessment'])
+            self.assertIsNone(packet['package_match'])
+            held = self.cli(role, '--intent', 'net-new', '--host', 'codex', '--workspace', self.folder,
+                            '--build-surface', 'report', '--need', 'render')
+            self.assertEqual(held['build_handoff']['next_action'], 'recover')
+            self.assertEqual(held['build_handoff']['hold'], 'render')
+            self.assertIn('renderer', held['build_handoff']['message'])
+            self.assertEqual(self.cli(role, '--intent', 'net-new', '--host', 'cursor', '--workspace', self.folder,
+                                     '--build-surface', 'report', '--need', 'dashboard-write',
+                                     expected=2)['next_action'], 'recover')
+        for intent in ('migration', 'refactor', 'repair', 'resume', 'tour', 'welcome', 'unsure'):
+            with self.assertRaises(ValueError):
+                START.start(intent, build_surfaces=['report'])
+        for options in (dict(build_surfaces=['other']), dict(build_surfaces=['report'], draft='update-app'),
+                        dict(build_package_sha256='unverified'), dict(build_surfaces=['app'], focus='models')):
+            with self.assertRaises(ValueError):
+                START.start('net-new', **options)
+
     def test_peer_missing_or_incomplete_keeps_owner_and_pending_review(self):
         peer = self.entries['oaa'].parents[3]
         renamed = peer.rename(self.folder / 'other checkout')
@@ -735,6 +763,42 @@ class BuildResumeTests(unittest.TestCase):
         pair['packages']['oaa']['identity_sha256'] = other['oaa']['identity_sha256']
         FIXTURES.put(manifest, json.dumps(pair))
         self.assertEqual(current.start('net-new', **args, release_manifest=manifest)['next_action'], 'recover')
+
+    def test_package_handoff_detects_guide_changes_and_recovers_without_reasking(self):
+        original = load(self.entries['oaa'])
+        reference = shutil.copytree(self.folder, self.folder.parent / 'Reference')
+        clean = shutil.copytree(self.folder, self.folder.parent / 'Clean')
+        trusted = load(clean / self.entries['oaa'].relative_to(self.folder))
+        args = dict(self.options, build_surfaces=['report'], observed=['mcp:omni-read'])
+        check = original.start('net-new', **args)
+        args['build_package_sha256'] = check['build_handoff']['package_sha256']
+        for host in ('codex', 'cursor', 'claude_code'):
+            for role, path in self.entries.items():
+                with self.subTest(host=host, role=role):
+                    result = load(path).start('net-new', **dict(args, host=host))
+                    packet = result['build_handoff']
+                    self.assertEqual((packet['next_action'], packet['surfaces']),
+                                     ('verify_build_access', {'report': 'report_preparation'}))
+                    self.assertTrue(packet['package_match'])
+                    self.assertFalse(result['authorizes_read'] or result['authorizes_write'])
+                    self.assertNotIn('draft_step', result)
+        FIXTURES.put(self.entries['oaa'].parents[1] / 'references/start-omni.md', 'Updated guidance')
+        held = original.start('net-new', **args)
+        self.assertEqual(held['next_action'], 'recover')
+        self.assertFalse(held['build_handoff']['package_match'])
+        with self.assertRaises(ValueError):
+            original.build_checkpoint(held, dict(items=self.items))
+        packet = trusted.build_checkpoint(held, dict(items=self.items))
+        args.update(workspace=clean, continue_build=packet,
+                    reference_root=reference / START.CHECKOUTS['oaa'] / 'skills',
+                    companion_reference_root=reference / START.CHECKOUTS['dma'] / 'skills')
+        for changed in (dict(build_surfaces=['app']), dict(build_package_sha256=None)):
+            with self.assertRaises(ValueError):
+                trusted.start('net-new', **dict(args, **changed))
+        ready = trusted.start('net-new', **args)
+        self.assertEqual(ready['next_action'], 'verify_build_access')
+        self.assertEqual(ready['build_context']['items'], self.items)
+        self.assertNotIn(self.items[0]['value'], json.dumps(ready['build_handoff']))
 
     def test_new_build_offers_setup_and_resumes_only_the_selected_read(self):
         for role, path in self.entries.items():

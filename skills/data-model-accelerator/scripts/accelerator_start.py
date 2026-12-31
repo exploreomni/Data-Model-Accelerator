@@ -454,7 +454,8 @@ def build_checkpoint(entry, document):
     for key in NAMES:
         row = setup[key]
         if (row.get('root') and Path(row['root']) == Path(__file__).absolute().parents[2]
-                and (row['status'] != 'ready' or key in setup.get('release', {}).get('mismatch', []))):
+                and (row['status'] != 'ready' or key in setup.get('release', {}).get('mismatch', [])
+                     or key == 'oaa' and entry.get('build_handoff', {}).get('package_match') is False)):
             raise SetupSelectionError('Keep the answers in chat until the reviewed copy is available.')
     return dict(retry=entry['build_retry'], items=_drafts().build_items(document))
 
@@ -606,10 +607,66 @@ def resume_draft(entry, checkpoint):
     return resumed
 
 
-def start(intent='welcome', *, continue_build=None, draft=None, **options):
+_BUILD_SURFACES = {
+    'app': 'app_authoring',
+    'dashboard': 'dashboard_authoring',
+    'report': 'report_preparation',
+}
+
+
+def _build_handoff(entry, surfaces, expected):
+    """Reuse setup's measured package identity. A match never grants access."""
+    setup = entry.get('setup', {})
+    if not setup:
+        return  # The existing setup recovery takes precedence.
+    package = setup['oaa']
+    actual = package.get('identity_sha256')
+    task = setup.get('task', {})
+    compatible = (package['status'] == 'ready' and
+                  (Path(__file__).parents[1].name == NAMES['oaa'] or setup['pair'] == 'compatible_entry'))
+    mismatch = expected is not None and expected != actual
+    if entry['next_action'] != 'recover' and (mismatch or not compatible):
+        entry.update(next_action='recover', pending_setup=['oaa'],
+                     message='Reopen the matching Artifact Accelerator and its guide. '
+                             'Keep the brief and paused step. Confirm any update separately.')
+    elif entry['next_action'] != 'recover' and 'render' in task.get('operations', {}) and task.get('first_hold'):
+        entry.update(next_action='recover', message=task['first_hold']['recovery'])
+    entry['authorizes_read'] = False
+    entry['build_handoff'] = dict(
+        schema='omni-build-entry.v1', owner='oaa', host=setup['host'],
+        version=package.get('version'), revision=package.get('revision'),
+        package_sha256=actual, package_match=None if expected is None else not mismatch,
+        surfaces={key: _BUILD_SURFACES[key] for key in surfaces},
+        operations={key: dict(route=value['route'], status=value['status'])
+                    for key, value in task.get('operations', {}).items()},
+        host_activation=setup['host_activation'], authorizes_read=False, authorizes_write=False)
+
+
+def start(intent='welcome', *, continue_build=None, draft=None, build_surfaces=(),
+          build_package_sha256=None, **options):
     """Check just the requested draft operation before starting connected work."""
+    if build_surfaces or build_package_sha256 is not None:
+        if (intent != 'net-new' or options.get('focus') == 'models' or options.get('save_only')
+                or options.get('host', 'unknown') not in ('codex', 'claude_code', 'cursor', 'unknown')
+                or draft is not None or type(build_surfaces) not in (tuple, list)
+                or any(type(k) is not str or k not in _BUILD_SURFACES for k in build_surfaces)
+                or build_package_sha256 is not None and (type(build_package_sha256) is not str
+                    or not re.fullmatch('[0-9a-f]{64}', build_package_sha256))):
+            raise SetupSelectionError('Check the selected new artifact separately from other work.')
+        surfaces = tuple(sorted(set(build_surfaces)))
+        if any(k not in (*BUILD_READS, 'render') for k in options.get('need', ())):
+            raise SetupSelectionError('Check delivery separately for each output. Reports use their own preparation workflow.')
+        options.update(focus='artifacts', build_surfaces=surfaces, build_package_sha256=build_package_sha256)
     if draft is None:
-        return _query_entry(_start_work(intent, continue_build=continue_build, **options))
+        result = _query_entry(_start_work(intent, continue_build=continue_build, **options))
+        if 'build_handoff' in result:
+            task = result['setup'].get('task', {})
+            hold = task.get('first_hold') or {}
+            result['build_handoff'].update(next_action=result['next_action'], message=result['message'],
+                hold='setup' if result.get('pending_setup') else hold.get('step'))
+            if 'choices' in result:
+                result['build_handoff']['choices'] = list(result['choices'])
+        return result
     if (draft not in ('create-app', 'update-app', 'create-dashboard', 'update-dashboard')
             or intent not in ('net-new', 'repair', 'resume') or options.get('focus') == 'models'
             or continue_build is not None or any(options.get(k) for k in
@@ -699,7 +756,7 @@ def connector_query_step(entry, connector, scope):
     return pending
 
 
-def _start_work(intent='welcome', *, continue_build=None, **options):
+def _start_work(intent='welcome', *, continue_build=None, build_surfaces=(), build_package_sha256=None, **options):
     """Continue an interrupted build only in the original host's explicit net-new flow."""
     if intent != 'net-new' or options.get('save_only'):
         if continue_build is not None:
@@ -718,6 +775,8 @@ def _start_work(intent='welcome', *, continue_build=None, **options):
     result = _draft_entry(_start(intent, **options))
     setup = result.get('setup', {})
     routes = setup.pop('build_routes', {})
+    if build_surfaces or build_package_sha256 is not None:
+        _build_handoff(result, build_surfaces, build_package_sha256)
     if not discovery and continue_build is None and result['next_action'] != 'recover':
         return result
     result['authorizes_read'] = False
@@ -757,6 +816,8 @@ def _start_work(intent='welcome', *, continue_build=None, **options):
                              if 'choices' in result else
                              'Verify the selected account and access for the requested read first.'))
     scope = dict(host=setup['host'], focus=focus, needs=needs, routes=routes, managed='release' in setup)
+    if build_surfaces or build_package_sha256 is not None:
+        scope.update(surfaces=list(build_surfaces), build_package_sha256=build_package_sha256)
     retry = _build_retry(result, scope, required, continue_build)
     if result['next_action'] == 'recover':
         return dict(result, build_retry=retry, message=result['message'] +
@@ -780,6 +841,11 @@ def _build_retry(result, scope, required, continue_build):
         pins[key] = dict(revision=release.get('revisions', {}).get(key) or row.get('revision'),
                          digest=expected or (row.get('identity_sha256') if row.get('status') == 'ready' else None),
                          verify=row.get('status') != 'ready' or row.get('comparison') == 'match')
+        # Never pin a locally changed copy as the expected version on recovery.
+        if key == 'oaa' and not expected and scope.get('build_package_sha256'):
+            previous_digest = scope['build_package_sha256']
+            if previous_digest != row.get('identity_sha256'):
+                pins[key] = dict(revision=None, digest=previous_digest, verify=True)
     if continue_build is not None:
         previous = continue_build['retry']
         saved = previous.get('scope')
@@ -1350,6 +1416,9 @@ def main(argv=None):
     parser.add_argument('--connections-stdin', action='store_true',
                         help='Read nonsecret connector labels and observations as JSON from the host')
     parser.add_argument('--focus', choices=('models', 'artifacts'), help='Explicit limited scope only')
+    parser.add_argument('--build-surface', dest='build_surfaces', action='append', choices=tuple(_BUILD_SURFACES),
+                        default=[], help='Only confirmed new outputs. Repeat for combined work.')
+    parser.add_argument('--build-package-sha256', help='Expected Artifact Accelerator bundle from the trusted handoff.')
     parser.add_argument('--refactor-next', choices=('preserve', 'audience', 'review'),
                         help='First unresolved refactor question after the user has stated the goal.')
     parser.add_argument('--report-needed', action='store_true',
