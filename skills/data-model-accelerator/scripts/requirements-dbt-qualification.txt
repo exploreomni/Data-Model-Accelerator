@@ -5,5 +5,5 @@ sqlparse==0.6.1
 # dbt-core's OpenTelemetry dependency needs the fix for GHSA-mf5v-w3w3-f6cg.
 opentelemetry-api>=1.46.2
 dbt-duckdb==1.11.1
-duckdb==1.5.5
+duckdb==2.0.1
 PyYAML==6.0.5
